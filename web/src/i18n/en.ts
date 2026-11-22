@@ -445,6 +445,10 @@ const en = {
       title: 'Indexer relays',
       note: 'Where the server looks up the relays and Blossom servers of other keys, and where domain keys publish their lists. Saving publishes the lists of every domain key again.',
     },
+    dnsbl: {
+      title: 'DNS blocklists',
+      note: 'Mail from a server these zones list is refused when it arrives, except complaints to abuse@. Spamhaus refuses queries that come through public resolvers: name a resolver of your own in DNS_SERVERS, or use the zone of a Spamhaus DQS key, like yourkey.zen.dq.spamhaus.net. Leave it empty to check none.',
+    },
     onePerLine: (title: string) => `${title}, one per line`,
   },
 
@@ -484,6 +488,7 @@ const en = {
       invalid_max_blob_storage_bytes: 'Enter a size between 1 MB and 1 TB.',
       invalid_blossom_servers: 'Enter at least one https:// URL of a public server, one per line.',
       invalid_indexer_relays: 'Enter at least one wss:// URL of a public relay, one per line.',
+      invalid_dnsbl_zones: 'Enter at most five zone names, like zen.spamhaus.org, one per line.',
       invalid_quotas: 'Enter whole numbers, or leave a field empty.',
       key_quotas_not_found: 'This key no longer has quotas of its own. Reload the page.',
       pending_domain_quota:

@@ -460,6 +460,10 @@ const fr: Messages = {
       title: "Relais d'indexation",
       note: 'Là où le serveur cherche les relais et les serveurs Blossom des autres clés, et où les clés de domaine publient leurs listes. Enregistrer republie les listes de chaque clé de domaine.',
     },
+    dnsbl: {
+      title: 'Listes de blocage DNS',
+      note: "Le courrier d'un serveur que ces zones listent est refusé à son arrivée, sauf les plaintes à abuse@. Spamhaus refuse les requêtes qui passent par un résolveur public : indiquez votre propre résolveur dans DNS_SERVERS, ou utilisez la zone d'une clé Spamhaus DQS, comme votrecle.zen.dq.spamhaus.net. Laissez vide pour n'en consulter aucune.",
+    },
     onePerLine: (title: string) => `${title}, un par ligne`,
   },
 
@@ -512,6 +516,7 @@ const fr: Messages = {
         "Cette adresse a autant de clés que ce serveur le permet. Retirez-en une d'abord, ou demandez-en plus à son admin.",
       invalid_blossom_servers: "Saisissez au moins une URL https:// d'un serveur public, une par ligne.",
       invalid_indexer_relays: "Saisissez au moins une URL wss:// d'un relais public, une par ligne.",
+      invalid_dnsbl_zones: 'Saisissez au plus cinq noms de zone, comme zen.spamhaus.org, un par ligne.',
       no_extension: 'Aucune extension Nostr trouvée dans ce navigateur.',
       invalid_bunker: 'Saisissez un lien bunker://, le nom@domaine de votre bunker, un nsec ou un ncryptsec.',
       bunker_timeout: "Votre bunker n'a pas répondu à temps.",

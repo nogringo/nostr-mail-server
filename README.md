@@ -1,47 +1,41 @@
 # nostr-mail-server
 
-Connect your own domain to [Nostr Mail](https://github.com/nogringo/nostr-mail),
-then send and receive SMTP email at `you@yourdomain.com` over Nostr.
+SimpleLogin for Nostr: connect your own domain to
+[Nostr Mail](https://github.com/nogringo/nostr-mail), then send and receive
+SMTP email at `you@yourdomain.com` over Nostr. One server runs it for many
+domain owners, as a public service or self-hosted.
 
-The project is built in small steps. What exists today:
+## What it does
 
-| Step | Status |
-|------|--------|
-| Claim a domain with a Nostr key, get its DNS records, check them live | done |
-| Addresses on the domain (`local part -> npub`, plus `npub...@domain`) and NIP-05 on the domain | done |
-| Receive mail over SMTP and deliver it over Nostr, large mail through Blossom | done |
-| STARTTLS on incoming mail | done |
-| Check SPF, DKIM and DMARC on incoming mail | done |
-| Send mail over SMTP, DKIM signed, with a retry queue | done |
-| Website: sign in with Nostr, connect a domain, check its records | done |
-| Deploy on one machine: HTTPS site and API, SMTP on port 25 | done |
-| Website: named addresses (`alice@domain` to any npub) | done |
-| NIP-05 over HTTPS on the connected domains (A record, certificate on demand) | done |
-| Admin page: every connected domain, its owner, addresses and records | done |
-| Admin page: suspend a domain, which stops its mail and NIP-05 | done |
-| Website: a list of your domains, then one page per domain in tabs | done |
-| Website: a home page that explains the service before the sign-in | done |
-| Admin page: domains, suspensions, abuse reports and server DNS in tabs | done |
-| Website: a header linking your domains and, for an admin, the admin page | done |
-| Domain key: the owner shows its nsec or replaces it with their own nsec | done |
-| Domain key held by the owner's bunker (NIP-46) instead of the server | done |
-| Private addresses: they receive and send, but NIP-05 does not show their key | done |
-| Abuse reports: the admins and the domain owner each delete them for themselves | done |
-| Website: sign in with a signer app's QR code (Amber), an nsec or an ncryptsec | done |
-| NIP-05 served by the owner's own website instead, checked through `_smtp` | done |
-| NIP-05 relayed by the owner's website to this server, private addresses included | done |
-| Catch-all: mail to a new address (`shop@`, `you+news@`) creates it; deleted addresses stay deleted | done |
-| Disable an address without deleting it: its mail is dropped, the sender cannot tell, and it still sends | done |
-| Website in English and French, opened in the browser's language | done |
-| One address to several npubs, each receiving and sending; NIP-05 then shows none | done |
+- **Domains.** A Nostr key claims a domain, gets the DNS records to set and
+  checks them live. Each domain gets a key of its own, published as
+  `_smtp@<domain>`, which the server holds or the owner's NIP-46 bunker does.
+- **Addresses.** `npub1...@<domain>` works for any key. Named addresses deliver
+  to one npub or several, and can be private (hidden from NIP-05) or disabled
+  (mail dropped, sending kept). A catch-all creates the addresses mail arrives
+  for, and a shared domain lets anyone create addresses on it.
+- **NIP-05.** Served by this server once the domain's A record points here, with
+  a certificate on demand, or by the owner's own website, which can relay the
+  path to this server.
+- **Receiving.** SMTP on port 25 with STARTTLS. SPF, DKIM and DMARC are checked,
+  the DNS blocklists an admin picks refuse the servers they list, and each
+  message is gift wrapped to the recipients' inbox relays, large ones through
+  Blossom.
+- **Sending.** Clients gift wrap the mail to the domain key on the server's own
+  relay. The server DKIM signs it, delivers it to the recipients' MX, retries
+  for four days, and returns a bounce to the sender for the recipients that
+  failed.
+- **Operating.** An admin page lists every domain, suspends the abusive ones,
+  shows the abuse reports, checks the server's own DNS, and holds the settings
+  and quotas. The website is in English and French.
 
 ## Layout
 
 | Path | What |
 |------|------|
-| [`server/`](server/) | The API (TypeScript, Fastify, Postgres) |
+| [`server/`](server/) | The API, SMTP and relay (TypeScript, Fastify, Postgres), [documented here](server/README.md) |
 | [`web/`](web/) | The website (Astro, React, Tailwind) |
-| [`deploy/`](deploy/) | Docker Compose and Caddy for one machine |
+| [`deploy/`](deploy/) | Docker Compose and Caddy for one machine, [with the steps](deploy/README.md) |
 
 ## How mail flows
 
@@ -60,6 +54,38 @@ serves its `/.well-known/nostr.json` over HTTPS, or the owner's own website
 serves it and lists `_smtp` with the domain key, which the check then looks for.
 That website best relays the path to `/nip05/<domain>` on this server, which
 answers for every address and keeps the private ones hidden.
+
+## What the server sees
+
+The server is a bridge between SMTP and Nostr, so it reads the mail that goes
+through it. Pick an operator you trust with that, or run it yourself.
+
+- **Mail received.** SMTP reaches the server in the clear, or under STARTTLS,
+  which ends at the server. The server reads each message to check it, then
+  encrypts it to the recipients and keeps no copy. Mail to `abuse@` is the
+  exception: it is kept in Postgres for the admins and the domain owner.
+- **Mail sent.** The server opens each email with the domain key to send it
+  over SMTP. It is queued in Postgres, still gift wrapped, until every
+  recipient has an outcome, and the outcomes go a week later. A large email's
+  blob, which the client encrypts with a key the email carries, is deleted
+  soon after it is sent. Between mail servers, TLS is used when offered, without checking
+  the certificate, as is usual for SMTP.
+- **Keys.** The server holds the key of each domain unless its owner moves it
+  to a NIP-46 bunker, which then has to answer for every email. Whoever holds
+  a domain key writes the mail its users receive over SMTP, and can send mail
+  as the domain. The users' own keys stay with them: the website signs its
+  NIP-98 requests in the browser or through their signer.
+- **Metadata.** The server knows which npubs every address delivers to,
+  private ones included, and the recipients of the mail sent until its
+  outcomes go. The logs leave client IP addresses out, and the rate limit by
+  IP address is counted in memory only.
+
+## Development
+
+Each package has its own `npm` scripts: `check` (Biome), `typecheck`, `test`
+and `build`. The [CI](.github/workflows/ci.yml) runs them on every push and
+pull request, the server's repository tests against a real Postgres. See
+[`server/README.md`](server/README.md#development) to run the server locally.
 
 ## License
 

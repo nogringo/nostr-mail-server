@@ -14,7 +14,7 @@ interface Props {
 // Each setting is keyed by its value, so that a save shows what the server stored.
 export default function ServiceSettings({ settings, onSave }: Props) {
   const t = useMessages().settings
-  const { maxMessageBytes, maxBlobStorageBytes, blossomServers, indexerRelays } = settings
+  const { maxMessageBytes, maxBlobStorageBytes, blossomServers, indexerRelays, dnsblZones } = settings
 
   return (
     <div className="space-y-10">
@@ -34,23 +34,32 @@ export default function ServiceSettings({ settings, onSave }: Props) {
         bytes={maxBlobStorageBytes}
         onSave={(bytes) => onSave({ maxBlobStorageBytes: bytes })}
       />
-      <UrlsSetting
+      <ListSetting
         key={`blossom ${blossomServers.join(' ')}`}
         id="blossom-servers"
         title={t.blossom.title}
         note={t.blossom.note}
         placeholder="https://"
-        urls={blossomServers}
+        values={blossomServers}
         onSave={(urls) => onSave({ blossomServers: urls })}
       />
-      <UrlsSetting
+      <ListSetting
         key={`indexer ${indexerRelays.join(' ')}`}
         id="indexer-relays"
         title={t.indexerRelays.title}
         note={t.indexerRelays.note}
         placeholder="wss://"
-        urls={indexerRelays}
+        values={indexerRelays}
         onSave={(urls) => onSave({ indexerRelays: urls })}
+      />
+      <ListSetting
+        key={`dnsbl ${dnsblZones.join(' ')}`}
+        id="dnsbl-zones"
+        title={t.dnsbl.title}
+        note={t.dnsbl.note}
+        placeholder="zen.dq.spamhaus.net"
+        values={dnsblZones}
+        onSave={(zones) => onSave({ dnsblZones: zones })}
       />
     </div>
   )
@@ -99,23 +108,23 @@ function SizeSetting({
   )
 }
 
-function UrlsSetting({
+function ListSetting({
   id,
   title,
   note,
   placeholder,
-  urls,
+  values,
   onSave,
 }: {
   id: string
   title: string
   note: string
   placeholder: string
-  urls: string[]
-  onSave: (urls: string[]) => Promise<void>
+  values: string[]
+  onSave: (values: string[]) => Promise<void>
 }) {
   const t = useMessages().settings
-  const [text, setText] = useState(urls.join('\n'))
+  const [text, setText] = useState(values.join('\n'))
   const entered = text
     .split('\n')
     .map((line) => line.trim())
@@ -125,7 +134,7 @@ function UrlsSetting({
     <SettingForm
       title={title}
       note={note}
-      changed={entered.join('\n') !== urls.join('\n')}
+      changed={entered.join('\n') !== values.join('\n')}
       onSave={() => onSave(entered)}
     >
       <label htmlFor={id} className="sr-only">
@@ -133,7 +142,7 @@ function UrlsSetting({
       </label>
       <textarea
         id={id}
-        rows={Math.max(urls.length, entered.length, 2) + 1}
+        rows={Math.max(values.length, entered.length, 2) + 1}
         autoCapitalize="none"
         autoComplete="off"
         spellCheck={false}

@@ -98,7 +98,7 @@ function putFrom(app: App, user: Signer, path: string, client: string, payload?:
     remoteAddress: peer,
     headers: {
       host: API_HOST,
-      authorization: authorization(user.sk, { method: 'PUT', path }),
+      authorization: authorization(user.sk, { method: 'PUT', path, payload }),
       'x-forwarded-for': client,
     },
     payload,

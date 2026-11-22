@@ -4,9 +4,11 @@ import { dkimSign } from 'mailauth'
 import nodemailer from 'nodemailer'
 import { npubEncode } from 'nostr-tools/nip19'
 import type { NostrEvent } from 'nostr-tools/pure'
+import type { SMTPServerSession } from 'smtp-server'
 import { afterEach, expect, test } from 'vitest'
 import { DomainSigners } from '../src/bunker.js'
 import { generateDkimKeyPair } from '../src/dkim.js'
+import type { DnsblCheck } from '../src/dnsbl.js'
 import { MAX_BUNKER_INLINE_MIME_BYTES, MAX_INLINE_MIME_BYTES } from '../src/inbound.js'
 import { generateKeyPair } from '../src/nostr.js'
 import { createSmtpServer } from '../src/smtp.js'
@@ -50,10 +52,12 @@ async function setup({
   tls,
   adminPubkeys = [],
   bunker = new FakeBunker(),
+  dnsbl,
 }: {
   tls?: TlsCredentials
   adminPubkeys?: string[]
   bunker?: FakeBunker
+  dnsbl?: DnsblCheck
 } = {}) {
   const repo = new MemoryDomainRepository()
   const network = new FakeRelayNetwork()
@@ -68,7 +72,7 @@ async function setup({
     authDns.resolve,
     settings,
     { mxHost: 'mx.example.org', adminPubkeys, serverPrivateKey: serverKey.privateKey },
-    { tls, signers: new DomainSigners({ open: bunker.open, timeoutMs: 50 }) },
+    { tls, signers: new DomainSigners({ open: bunker.open, timeoutMs: 50 }), dnsbl },
   )
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const port = (server.server.address() as AddressInfo).port
@@ -87,7 +91,7 @@ async function setup({
   const send = (to: string[], raw = MESSAGE) =>
     transport.sendMail({ envelope: { from: 'alice@sender.example', to }, raw })
 
-  return { repo, network, blobs, authDns, port, serverKey, owner, domain, bob, send, settings }
+  return { repo, network, blobs, authDns, port, serverKey, owner, domain, bob, send, settings, server }
 }
 
 test('a message to a declared address is gift wrapped to its pubkey and published', async () => {
@@ -193,6 +197,28 @@ test('a catch-all creates no address past the quotas of its owner', async () => 
 
   expect(await repo.findAddress('example.com', 'news')).toBeNull()
   expect(repo.quotaUsage.map(({ quota, subject }) => [quota, subject])).toEqual([['addressesPerHour', owner.pubkey]])
+})
+
+test('a catch-all creates the address once a message to it is delivered, not when it is only named', async () => {
+  const { repo, network, authDns, port, owner, send } = await setup()
+  await repo.setCatchAll('example.com', owner.pubkey, true)
+  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+
+  const named = await converse(port, [
+    'EHLO client.example',
+    'MAIL FROM:<alice@sender.example>',
+    'RCPT TO:<shop@example.com>',
+    'QUIT',
+  ])
+  network.down.add('wss://inbox.owner.example/')
+  await expect(send(['news@example.com'])).rejects.toMatchObject({ responseCode: 451 })
+  network.down.clear()
+  forgedSender(authDns, 'v=DMARC1; p=reject')
+  await expect(send(['promo@example.com'])).rejects.toMatchObject({ responseCode: 550 })
+
+  expect(named[3]).toMatch(/^250 /)
+  expect((await repo.listAddresses('example.com')).map((address) => address.localPart)).toEqual(['bob'])
+  expect(repo.quotaUsage).toEqual([])
 })
 
 test('a catch-all does not take a disabled address back', async () => {
@@ -752,6 +778,55 @@ function decryptBlob(bytes: Buffer, rumor: NostrEvent): string {
 }
 
 // Sends each command once the previous reply is complete and returns every reply, greeting first.
+test('a client a blocklist lists is refused with 554, unless it complains to abuse@', async () => {
+  const listed: DnsblCheck = async (_, zones) => (zones.includes('bl.example') ? 'bl.example' : null)
+  const { network, send, settings } = await setup({ dnsbl: listed })
+
+  await send(['bob@example.com'])
+  await settings.update({ dnsblZones: ['bl.example'] })
+  const refused = send(['bob@example.com'])
+
+  await expect(refused).rejects.toMatchObject({
+    responseCode: 554,
+    response: expect.stringMatching(
+      /^554 5\.7\.1 Service unavailable; client host \[127\.0\.0\.1\] blocked using bl\.example/,
+    ),
+  })
+  expect((await send(['abuse@example.com'])).rejected).toEqual([])
+  expect(network.published).toHaveLength(1)
+})
+
+test('a client that names too many recipients it cannot have is let go', async () => {
+  const { port } = await setup()
+  const unknown = Array.from({ length: 21 }, (_, index) => `RCPT TO:<nobody${index}@example.com>`)
+
+  const replies = await converse(port, ['EHLO client.example', 'MAIL FROM:<alice@sender.example>', ...unknown])
+
+  expect(replies.slice(3, 23).every((reply) => reply.startsWith('550 '))).toBe(true)
+  expect(replies[23]).toMatch(/^421 4\.7\.0 Too many refused recipients/)
+})
+
+test('a public address opens twenty connections at once at most, a private one has no limit', async () => {
+  const { server } = await setup()
+  const open = (id: string, remoteAddress = '192.0.2.7') =>
+    new Promise<Error | null | undefined>((resolve) =>
+      server.onConnect({ id, remoteAddress } as SMTPServerSession, (error) => resolve(error)),
+    )
+
+  for (let index = 0; index < 20; index++) expect(await open(`a${index}`)).toBeFalsy()
+  const over = await open('a20')
+  server.onClose({ id: 'a0', remoteAddress: '192.0.2.7' } as SMTPServerSession, () => {})
+  const after = await open('a21')
+  const others = await Promise.all([
+    open('b', '198.51.100.1'),
+    ...Array.from({ length: 30 }, () => open('c', '172.18.0.2')),
+  ])
+
+  expect(over).toMatchObject({ responseCode: 421, message: expect.stringMatching(/^4\.7\.0 Too many connections/) })
+  expect(after).toBeFalsy()
+  expect(others.every((error) => !error)).toBe(true)
+})
+
 test('a new size limit applies from the next connection', async () => {
   const { network, port, settings } = await setup()
   await settings.update({ maxMessageBytes: 128 * 1024 })

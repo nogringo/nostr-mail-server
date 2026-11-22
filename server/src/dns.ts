@@ -55,7 +55,7 @@ function rawAnswers(resolver: Resolver): DNSResolver {
   return (name, rrtype) => resolver.resolve(name, rrtype) as ReturnType<DNSResolver>
 }
 
-function createResolver(servers: string[]): Resolver {
+export function createResolver(servers: string[]): Resolver {
   const resolver = new Resolver({ timeout: 5000, tries: 2 })
   if (servers.length) resolver.setServers(servers)
   return resolver

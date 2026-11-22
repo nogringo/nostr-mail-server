@@ -103,6 +103,7 @@ interface SettingsRow {
   domain_relays: string[]
   domain_blossom_server: string | null
   indexer_relays: string[]
+  dnsbl_zones: string[]
   quotas: Quotas
   retired_domain_relays: RetiredRelays
 }
@@ -444,7 +445,7 @@ export class PgDomainRepository implements DomainRepository {
   async findSettings(): Promise<StoredSettings> {
     const result = await this.pool.query<SettingsRow>(
       `select open_registration, max_message_bytes, max_blob_storage_bytes, blossom_servers, domain_relays,
-        domain_blossom_server, indexer_relays, quotas, retired_domain_relays from server_settings`,
+        domain_blossom_server, indexer_relays, dnsbl_zones, quotas, retired_domain_relays from server_settings`,
     )
     const row = result.rows[0]
     return {
@@ -455,6 +456,7 @@ export class PgDomainRepository implements DomainRepository {
       domainRelays: row.domain_relays,
       domainBlossomServer: row.domain_blossom_server,
       indexerRelays: row.indexer_relays,
+      dnsblZones: row.dnsbl_zones,
       quotas: row.quotas,
       retiredDomainRelays: row.retired_domain_relays,
     }
@@ -464,7 +466,7 @@ export class PgDomainRepository implements DomainRepository {
     await this.pool.query(
       `update server_settings set open_registration = $1, max_message_bytes = $2, blossom_servers = $3,
         domain_relays = $4, domain_blossom_server = $5, indexer_relays = $6, quotas = $7, retired_domain_relays = $8,
-        max_blob_storage_bytes = $9`,
+        max_blob_storage_bytes = $9, dnsbl_zones = $10`,
       [
         settings.openRegistration,
         settings.maxMessageBytes,
@@ -475,6 +477,7 @@ export class PgDomainRepository implements DomainRepository {
         JSON.stringify(settings.quotas),
         settings.retiredDomainRelays,
         settings.maxBlobStorageBytes,
+        settings.dnsblZones,
       ],
     )
   }
@@ -563,19 +566,17 @@ export class PgDomainRepository implements DomainRepository {
     return result.rows[0] ? toAddress(result.rows[0]) : null
   }
 
-  async createCatchAllAddress(domain: Domain, localPart: string): Promise<Address | null> {
-    // The no-op update returns the address created meanwhile, unchanged.
-    const result = await this.pool.query<AddressRow>(
+  async createCatchAllAddress(domain: Domain, localPart: string): Promise<boolean> {
+    const result = await this.pool.query(
       `
         insert into addresses (domain, local_part, pubkeys, owner_pubkey, created_by, private)
         select $1, $2, array[$3::text], $3, $3, true
         where not exists (select 1 from deleted_addresses where domain = $1 and local_part = $2)
-        on conflict (domain, local_part) do update set local_part = excluded.local_part
-        returning ${ADDRESS_COLUMNS}
+        on conflict (domain, local_part) do nothing
       `,
       [domain.domain, localPart, domain.pubkey],
     )
-    return result.rows[0] ? toAddress(result.rows[0]) : null
+    return (result.rowCount ?? 0) > 0
   }
 
   async deleteAddress(domain: string, localPart: string, createdBy?: string): Promise<boolean> {

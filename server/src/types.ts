@@ -115,6 +115,8 @@ export interface ServerSettings {
   blossomServers: string[]
   // Where the lists of other keys are looked up, and those of the domain keys published.
   indexerRelays: string[]
+  // RFC 5782 blocklists: mail from an address they list is refused, complaints to abuse@ excepted.
+  dnsblZones: string[]
   quotas: Quotas
 }
 
@@ -323,9 +325,8 @@ export interface DomainRepository {
   // Creates the address, or changes the privacy and state of one the same key created. Returns null when it is
   // another key's.
   putCreatedAddress(input: NewAddress & { createdBy: string }): Promise<Address | null>
-  // Creates the address for the owner of the domain, private, or returns the existing one. Returns null
-  // when it was deleted.
-  createCatchAllAddress(domain: Domain, localPart: string): Promise<Address | null>
+  // Creates the address for the owner of the domain, private. Returns false when it exists or was deleted.
+  createCatchAllAddress(domain: Domain, localPart: string): Promise<boolean>
   // With `createdBy`, only an address that key created. The address is kept among the deleted ones.
   deleteAddress(domain: string, localPart: string, createdBy?: string): Promise<boolean>
   listDeletedAddresses(domain: string): Promise<DeletedAddress[]>

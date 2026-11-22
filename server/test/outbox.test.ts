@@ -9,11 +9,13 @@ import { Outbox } from '../src/outbox.js'
 import { SignerUnavailable } from '../src/signer.js'
 import {
   claim,
+  domainConfig,
   FakeBlobStore,
   FakeBunker,
   FakeRelayNetwork,
   MemoryDomainRepository,
   newBridgeKey,
+  openWrap,
   outboundWrap,
   sendingDomain,
   settingsStore,
@@ -65,6 +67,7 @@ async function setup(bunker = new FakeBunker()) {
     blobs,
     transport,
     settings,
+    domainConfig.mxHost,
     logger,
     new DomainSigners({ open: bunker.open, timeoutMs: 50 }),
   )
@@ -293,7 +296,10 @@ test('a wrap from someone else than the owner of mail-from is refused once and f
 test('a domain without SPF and DKIM refuses to send', async () => {
   const { repo, network, blobs, transport, alice } = await setup()
   const domain = await verifyDomain(repo, 'quiet.example', signer().pubkey)
-  const outbox = new Outbox(repo, network, blobs, transport, settingsStore(repo), { info() {}, error() {} })
+  const outbox = new Outbox(repo, network, blobs, transport, settingsStore(repo), domainConfig.mxHost, {
+    info() {},
+    error() {},
+  })
   const wrap = outboundWrap(alice, domain.bridgePubkey, { mailFrom: `${npubEncode(alice.pubkey)}@quiet.example` })
 
   await outbox.receive(wrap, domain.bridgePubkey)
@@ -317,13 +323,77 @@ test('an email whose From is not the sender fails without being sent', async () 
   })
 })
 
+test('the sender gets a delivery report from the domain key for the recipients refused for good', async () => {
+  const { network, transport, alice, domain, receive } = await setup()
+  network.inboxRelays.set(alice.pubkey, ['wss://inbox.alice.example/'])
+  transport.answers.set('bob@remote.example', {
+    status: 'failed',
+    response: '550 5.1.1 <bob@remote.example>: Recipient address rejected',
+  })
+  transport.answers.set('busy@remote.example', { status: 'deferred', response: '451 4.7.1 Greylisted' })
+  const mailFrom = `${npubEncode(alice.pubkey)}@example.com`
+  const content = `From: Alice <${mailFrom}>\nTo: bob@remote.example\nSubject: Hi\nMessage-ID: <1@alice>\n\nHello\n`
+  const rcptTo = ['bob@remote.example', 'carol@remote.example', 'busy@remote.example']
+
+  await receive(outboundWrap(alice, domain.bridgePubkey, { rcptTo, content }))
+
+  expect(network.published.map(({ relays, auth }) => [relays, auth.pubkey])).toEqual([
+    [['wss://inbox.alice.example/'], domain.bridgePubkey],
+  ])
+  const { seal, rumor } = openWrap(network.published[0].event, alice.sk)
+  expect(seal.pubkey).toBe(domain.bridgePubkey)
+  expect(rumor.kind).toBe(1301)
+  expect(rumor.tags).toEqual([
+    ['email-id', expect.stringMatching(/^[0-9a-f]{64}$/)],
+    ['mail-from', ''],
+  ])
+  const report = rumor.content
+  expect(report).toMatch(/^From: Mail Delivery System <MAILER-DAEMON@example\.com>\r\n/)
+  expect(report).toContain(`\r\nTo: <${mailFrom}>\r\n`)
+  expect(report).toContain('\r\nIn-Reply-To: <1@alice>\r\n')
+  expect(report).toContain('Content-Type: multipart/report; report-type=delivery-status;')
+  expect(report).toContain('<bob@remote.example>: 550 5.1.1 <bob@remote.example>: Recipient address rejected\r\n')
+  expect(report).toMatch(/\r\nReporting-MTA: dns; mx\.example\.org\r\nArrival-Date: .+ \+0000\r\n/)
+  expect(report).toContain(
+    '\r\nFinal-Recipient: rfc822; bob@remote.example\r\nAction: failed\r\nStatus: 5.1.1\r\n' +
+      'Diagnostic-Code: smtp; 550 5.1.1 <bob@remote.example>: Recipient address rejected\r\n',
+  )
+  expect(report).toContain('Content-Type: text/rfc822-headers\r\nContent-Transfer-Encoding: 8bit\r\n\r\nFrom: Alice')
+  expect(report).not.toContain('carol@remote.example')
+  expect(report).not.toContain('busy@remote.example')
+})
+
+test('a refusal of the server is reported to the sender too, without an SMTP diagnostic', async () => {
+  const { network, alice, domain, receive } = await setup()
+  network.inboxRelays.set(alice.pubkey, ['wss://inbox.alice.example/'])
+
+  await receive(outboundWrap(alice, domain.bridgePubkey, { content: 'From: ceo@example.com\r\n\r\nPay this\r\n' }))
+
+  const report = openWrap(network.published[0].event, alice.sk).rumor.content
+  expect(report).toContain('<bob@remote.example>: From ceo@example.com is not an address of the sender\r\n')
+  expect(report).toContain('\r\nAction: failed\r\nStatus: 5.0.0\r\n\r\n--')
+})
+
+test('no report is written while every recipient gets the email or waits', async () => {
+  const { network, transport, alice, domain, receive } = await setup()
+  network.inboxRelays.set(alice.pubkey, ['wss://inbox.alice.example/'])
+  transport.answers.set('busy@remote.example', { status: 'deferred', response: '451 4.7.1 Greylisted' })
+
+  await receive(outboundWrap(alice, domain.bridgePubkey, { rcptTo: ['bob@remote.example', 'busy@remote.example'] }))
+
+  expect(network.published).toEqual([])
+})
+
 test('a wrap seen again, even by a new process, is not sent twice', async () => {
   const { repo, network, blobs, transport, alice, domain, outbox, receive } = await setup()
   const wrap = outboundWrap(alice, domain.bridgePubkey)
   await receive(wrap)
 
   await outbox.receive(wrap, domain.bridgePubkey)
-  const restarted = new Outbox(repo, network, blobs, transport, settingsStore(repo), { info() {}, error() {} })
+  const restarted = new Outbox(repo, network, blobs, transport, settingsStore(repo), domainConfig.mxHost, {
+    info() {},
+    error() {},
+  })
   await restarted.receive(wrap, domain.bridgePubkey)
   await restarted.deliverDue()
 

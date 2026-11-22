@@ -1,8 +1,10 @@
 import type { NostrEvent } from 'nostr-tools/pure'
 import { AUTH_TAG_BYTES, type BlobStore, decryptBlob } from './blossom.js'
+import { deliveryReport, type FailedRecipient } from './bounce.js'
 import { DomainSigners } from './bunker.js'
 import type { DeliveryResult, MailTransport } from './delivery.js'
 import { signMessage } from './dkim.js'
+import { emailIdOf, MAX_BUNKER_INLINE_MIME_BYTES, MAX_INLINE_MIME_BYTES, wrapInboundEmail } from './inbound.js'
 import { checkAuthor, checkSender, type OutboundEmail, openOutboundWrap, Refusal } from './outbound.js'
 import { QuotaKeeper } from './quotas.js'
 import type { RelayNetwork, Subscription } from './relays.js'
@@ -58,6 +60,8 @@ export class Outbox {
     private readonly blobs: BlobStore,
     private readonly transport: MailTransport,
     private readonly settings: SettingsStore,
+    // The name the server greets the recipients' servers with.
+    private readonly mxHost: string,
     private readonly logger: OutboxLogger,
     private readonly signers = new DomainSigners(),
     private readonly quotas = new QuotaKeeper(repo, settings, []),
@@ -214,11 +218,13 @@ export class Outbox {
     const addresses = message.recipients.map((recipient) => recipient.address)
     const domain = await this.repo.findVerifiedDomainByBridgePubkey(message.bridgePubkey)
 
+    let email: OutboundEmail | undefined
+    let mime: Buffer | undefined
     let results: Map<string, DeliveryResult>
     try {
       if (!domain) throw new Refusal('The domain is no longer connected')
-      const email = await openOutboundWrap(message.wrap, this.signers.forDomain(domain))
-      const mime = await this.loadMime(domain, email)
+      email = await openOutboundWrap(message.wrap, this.signers.forDomain(domain))
+      mime = await this.loadMime(domain, email)
       await checkAuthor(this.repo, domain, email.senderPubkey, mime)
       results = await this.send(email.mailFrom, addresses, await signMessage(mime, domain))
     } catch (error) {
@@ -243,6 +249,47 @@ export class Outbox {
       { wrapId: message.wrapId, domain: domain?.domain, ...counts, ...(responses.length ? { responses } : {}) },
       'Attempted an email',
     )
+
+    const failed = [...outcomes]
+      .filter(([, outcome]) => outcome.status === 'failed')
+      .map(([address, { response }]) => ({ address, response }))
+    if (domain && email && failed.length) {
+      await this.bounce(domain, email, { failed, original: mime, arrivalDate: new Date(message.receivedAt) })
+    }
+  }
+
+  // The sender gets the report in an email from the domain key, once: one that no relay takes is lost.
+  private async bounce(
+    domain: Domain,
+    email: OutboundEmail,
+    { failed, original, arrivalDate }: { failed: FailedRecipient[]; original?: Buffer; arrivalDate: Date },
+  ): Promise<void> {
+    try {
+      const signer = this.signers.forDomain(domain)
+      const report = deliveryReport({
+        domain: domain.domain,
+        reportingMta: this.mxHost,
+        mailFrom: email.mailFrom,
+        arrivalDate,
+        failed,
+        original,
+        maxBytes: domain.bridgeBunker ? MAX_BUNKER_INLINE_MIME_BYTES : MAX_INLINE_MIME_BYTES,
+      })
+      // RFC 5321 4.5.5: a report has a null reverse-path.
+      const wrap = await wrapInboundEmail(
+        { mailFrom: '', emailId: emailIdOf(report), body: { mime: report.toString('utf8') } },
+        signer,
+        email.senderPubkey,
+      )
+      const { relays } = await this.relays.findInbox(email.senderPubkey)
+      const accepted = await this.relays.publish(relays, wrap, signer)
+      this.logger.info(
+        { domain: domain.domain, recipients: failed.length, relays: accepted.length },
+        accepted.length ? 'Returned a delivery report to the sender' : 'No relay took the delivery report',
+      )
+    } catch (error) {
+      this.logger.error({ domain: domain.domain, error }, 'The delivery report could not be written')
+    }
   }
 
   // The blob is on the server when the client read the domain's current lists.

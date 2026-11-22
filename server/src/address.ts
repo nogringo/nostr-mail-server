@@ -77,21 +77,30 @@ export async function findMailbox(repo: DomainRepository, domain: string, localP
   return npubPubkey ? { pubkeys: [npubPubkey], enabled: true } : await repo.findAddress(domain, localPart)
 }
 
-// A catch-all domain creates the addresses it does not know for its owner, private, except the deleted
-// ones and those past the quotas of the owner. A shared domain catches nothing: its names are left for the
-// keys that create them.
+// A catch-all domain takes the addresses it does not know for its owner, except the deleted ones and those
+// past the quotas of the owner. A shared domain catches nothing: its names are left for the keys that create
+// them.
+export async function catchesAddress(
+  repo: DomainRepository,
+  quotas: QuotaKeeper,
+  domain: Domain,
+  localPart: string,
+): Promise<boolean> {
+  if (!domain.catchAll || domain.shared || isReservedLocalPart(localPart)) return false
+  if (await repo.isDeletedAddress(domain.domain, localPart)) return false
+  return (await quotas.refuseAddress(domain.pubkey)) === null
+}
+
+// Creates a caught address, private, once a message to it is delivered: a sender that only names it in
+// RCPT TO creates nothing, and so cannot use up the quotas of the owner.
 export async function catchAddress(
   repo: DomainRepository,
   quotas: QuotaKeeper,
   domain: Domain,
   localPart: string,
-): Promise<Mailbox | null> {
-  if (!domain.catchAll || domain.shared || isReservedLocalPart(localPart)) return null
-  if (await quotas.refuseAddress(domain.pubkey)) return null
-
-  const address = await repo.createCatchAllAddress(domain, localPart)
-  if (address) await quotas.recordAddress(domain.pubkey)
-  return address
+): Promise<void> {
+  if (await quotas.refuseAddress(domain.pubkey)) return
+  if (await repo.createCatchAllAddress(domain, localPart)) await quotas.recordAddress(domain.pubkey)
 }
 
 // A sender writes from the addresses of the domain that deliver to its key, private and disabled ones included.

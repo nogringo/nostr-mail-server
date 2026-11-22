@@ -1,4 +1,5 @@
 import { normalizeBlossomUrl } from './blossom.js'
+import { normalizeHostname } from './domain.js'
 import { normalizeRelayUrl } from './nostr.js'
 import { parseQuotas } from './quotas.js'
 import type { DomainRepository, Quotas, RetiredRelays, ServerSettings, StoredSettings } from './types.js'
@@ -9,6 +10,8 @@ const RETIRED_RELAY_MS = 7 * 24 * 3600_000
 const SMALLEST_SIZE_LIMIT = 64 * 1024
 const LARGEST_SIZE_LIMIT = 1024 * 1024 * 1024
 const LARGEST_STORAGE_LIMIT = 1024 * LARGEST_SIZE_LIMIT
+const DNS_NAME = /^(?=.{1,200}$)[a-z0-9_-]+(\.[a-z0-9_-]+)+$/
+const MAX_DNSBL_ZONES = 5
 
 const SIZE_SETTINGS = [
   ['maxMessageBytes', LARGEST_SIZE_LIMIT, 'invalid_max_message_bytes'],
@@ -110,6 +113,11 @@ export function parseSettingsChanges(body: unknown): { changes: SettingsChanges 
     if (!urls.length || urls.includes(null)) return { error }
     changes[name] = [...new Set(urls as string[])]
   }
+  if ('dnsblZones' in input) {
+    const zones = parseZones(input.dnsblZones)
+    if (!zones) return { error: 'invalid_dnsbl_zones' }
+    changes.dnsblZones = zones
+  }
   if ('quotas' in input) {
     const quotas = parseQuotas(input.quotas)
     if (!quotas) return { error: 'invalid_quotas' }
@@ -117,4 +125,15 @@ export function parseSettingsChanges(body: unknown): { changes: SettingsChanges 
   }
 
   return { changes }
+}
+
+// Each zone is queried for every client, so they are few. None turns the blocklists off.
+function parseZones(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null
+
+  const zones = value.map((zone) => (typeof zone === 'string' ? normalizeHostname(zone) : ''))
+  if (zones.some((zone) => !DNS_NAME.test(zone))) return null
+
+  const unique = [...new Set(zones)]
+  return unique.length <= MAX_DNSBL_ZONES ? unique : null
 }

@@ -9,6 +9,7 @@ import { registerBlossomRoutes } from '../src/handlers/blossom.js'
 import { Outbox } from '../src/outbox.js'
 import {
   apiConfig,
+  domainConfig,
   FakeBlobStore,
   FakeDns,
   FakeRelayNetwork,
@@ -36,7 +37,7 @@ async function setup(maxBlobStorageBytes = 16 * 1024 * 1024) {
   const settings = settingsStore(repo, { maxMessageBytes: 64 * 1024, maxBlobStorageBytes })
   const transport = new FakeTransport()
   const logger = { info: () => {}, error: () => {} }
-  const outbox = new Outbox(repo, network, new FakeBlobStore(), transport, settings, logger)
+  const outbox = new Outbox(repo, network, new FakeBlobStore(), transport, settings, domainConfig.mxHost, logger)
   const app = buildApp(repo, apiConfig, new FakeDns(), network, settings)
   registerBlossomRoutes(app, repo, { config: apiConfig, settings, outbox })
   await app.ready()

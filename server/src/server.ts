@@ -4,6 +4,7 @@ import { DomainSigners } from './bunker.js'
 import { loadConfig } from './config.js'
 import { createSmtpTransport } from './delivery.js'
 import { createAuthResolver, createDnsLookup, createExchangerLookup } from './dns.js'
+import { createDnsblCheck } from './dnsbl.js'
 import { registerBlossomRoutes } from './handlers/blossom.js'
 import { registerRelayRoutes } from './handlers/relay.js'
 import { listsTargets, publishEveryDomainLists } from './lists.js'
@@ -41,7 +42,7 @@ const smtp = createSmtpServer(
   createAuthResolver(config.dnsServers),
   settings,
   { ...config, serverPrivateKey: serverKey.privateKey },
-  { logger: smtpLogger, tls, signers, quotas },
+  { logger: smtpLogger, tls, signers, quotas, dnsbl: createDnsblCheck(config.dnsServers, smtpLogger) },
 )
 const tlsReload = config.tls && tls ? reloadTls(smtp, config.tls, tls, smtpLogger) : null
 // The address of this server should resolve back to MX_HOST, the name it greets with.
@@ -55,6 +56,7 @@ const outbox = new Outbox(
   blossom,
   transport,
   settings,
+  config.mxHost,
   app.log.child({ component: 'outbox' }),
   signers,
   quotas,

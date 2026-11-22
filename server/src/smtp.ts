@@ -6,10 +6,11 @@ import {
   type SMTPServerEnvelope,
   type SMTPServerSession,
 } from 'smtp-server'
-import { ABUSE_LOCAL_PART, catchAddress, findMailbox, parseEmailAddress } from './address.js'
+import { ABUSE_LOCAL_PART, catchAddress, catchesAddress, findMailbox, parseEmailAddress } from './address.js'
 import { authenticateMessage, dmarcRejection, removeForgedResults, summarize } from './authentication.js'
 import { type BlobStore, type EncryptedBlob, encryptBlob } from './blossom.js'
 import { DomainSigners } from './bunker.js'
+import { type DnsblCheck, isPublicAddress, NO_DNSBL } from './dnsbl.js'
 import {
   emailIdOf,
   type InboundEmail,
@@ -26,6 +27,12 @@ import type { TlsCredentials } from './tls.js'
 import type { AppConfig, Domain, DomainRepository } from './types.js'
 
 const MAX_RECIPIENTS = 50
+// A public address opens this many connections at once at most. Private ones, a proxy on the host for
+// instance, are not counted.
+const MAX_CONNECTIONS_PER_ADDRESS = 20
+// As Postfix's smtpd_hard_error_limit: a client that names so many recipients it cannot have is let go, so that
+// it cannot try addresses one after the other on one connection.
+const MAX_REFUSED_RECIPIENTS = 20
 // RFC 5321 4.5.3.2.7: a server waits 5 minutes for the next command. The timer
 // also runs while a message is delivered after DATA, uploads included.
 const SOCKET_TIMEOUT_MS = 5 * 60 * 1000
@@ -45,6 +52,17 @@ interface Target {
 }
 
 type Recipient = Target & Inbox
+
+interface Found {
+  targets: Target[]
+  // The catch-all domain that creates the address once a message to it is delivered.
+  catchingDomain?: Domain
+}
+
+interface CaughtAddress {
+  domain: Domain
+  localPart: string
+}
 
 type SmtpConfig = Pick<AppConfig, 'mxHost' | 'adminPubkeys'> & {
   // The server's own key, which writes the complaints no domain key is left for.
@@ -74,11 +92,22 @@ export function createSmtpServer(
     tls,
     signers = new DomainSigners(),
     quotas = new QuotaKeeper(repo, settings, adminPubkeys),
-  }: { logger?: SmtpLogger; tls?: TlsCredentials; signers?: DomainSigners; quotas?: QuotaKeeper } = {},
+    dnsbl = NO_DNSBL,
+  }: {
+    logger?: SmtpLogger
+    tls?: TlsCredentials
+    signers?: DomainSigners
+    quotas?: QuotaKeeper
+    dnsbl?: DnsblCheck
+  } = {},
 ): SMTPServer {
   // Keyed by envelope, which the server replaces for every transaction.
   const recipients = new WeakMap<SMTPServerEnvelope, Recipient[]>()
   const abuseDomains = new WeakMap<SMTPServerEnvelope, Set<string>>()
+  const caughtAddresses = new WeakMap<SMTPServerEnvelope, CaughtAddress[]>()
+  const refusedRecipients = new WeakMap<SMTPServerSession, number>()
+  const connections = new Map<string, number>()
+  const countedSessions = new Set<string>()
   const serverSigner = localSigner(serverPrivateKey)
 
   function serverWriter(): Writer {
@@ -97,18 +126,40 @@ export function createSmtpServer(
     }
   }
 
+  async function checkRecipient(address: SMTPServerAddress, session: SMTPServerSession): Promise<void> {
+    const refused = refusedRecipients.get(session) ?? 0
+    if (refused >= MAX_REFUSED_RECIPIENTS) throw smtpError(421, '4.7.0 Too many refused recipients, closing')
+
+    try {
+      await acceptRecipient(address, session)
+    } catch (error) {
+      refusedRecipients.set(session, refused + 1)
+      throw error
+    }
+  }
+
   async function acceptRecipient(address: SMTPServerAddress, session: SMTPServerSession): Promise<void> {
     const accepted = recipients.get(session.envelope) ?? []
     if (accepted.length >= MAX_RECIPIENTS) throw smtpError(452, '4.5.3 Too many recipients')
 
     const parsed = parseEmailAddress(address.address)
     const abuse = parsed?.localPart === ABUSE_LOCAL_PART
-    const targets = !parsed
+    // RFC 2142: a complaint gets through, even from a listed address.
+    const listedBy = abuse ? null : await dnsbl(session.remoteAddress, settings.current.dnsblZones)
+    if (listedBy) {
+      throw smtpError(
+        554,
+        `5.7.1 Service unavailable; client host [${session.remoteAddress}] blocked using ${listedBy}`,
+      )
+    }
+    const found = !parsed
       ? null
       : abuse
         ? await findComplaintTargets(parsed.domain)
         : await findTargets(parsed.domain, parsed.localPart)
-    if (!parsed || !targets) throw smtpError(550, '5.1.1 No such user here')
+    if (!parsed || !found) throw smtpError(550, '5.1.1 No such user here')
+
+    const { targets, catchingDomain } = found
 
     const added = targets.filter((target) => !accepted.some((recipient) => recipient.pubkey === target.pubkey))
     const inboxes = await Promise.all(added.map((target) => relays.findInbox(target.pubkey)))
@@ -126,32 +177,51 @@ export function createSmtpServer(
     if (abuse) {
       abuseDomains.set(session.envelope, (abuseDomains.get(session.envelope) ?? new Set()).add(parsed.domain))
     }
+    if (catchingDomain) {
+      const caught = caughtAddresses.get(session.envelope) ?? []
+      caughtAddresses.set(session.envelope, [...caught, { domain: catchingDomain, localPart: parsed.localPart }])
+    }
   }
 
-  async function findTargets(name: string, localPart: string): Promise<Target[] | null> {
+  async function findTargets(name: string, localPart: string): Promise<Found | null> {
     const domain = await repo.findVerifiedDomain(name)
     if (!domain) return null
 
-    const mailbox = (await findMailbox(repo, name, localPart)) ?? (await catchAddress(repo, quotas, domain, localPart))
-    if (!mailbox) return null
+    const mailbox = await findMailbox(repo, name, localPart)
+    if (!mailbox) {
+      if (!(await catchesAddress(repo, quotas, domain, localPart))) return null
+      return { targets: [{ writer: domainWriter(domain), pubkey: domain.pubkey }], catchingDomain: domain }
+    }
     // Accepted like the others, so the sender cannot tell the address is disabled.
-    return mailbox.enabled ? mailbox.pubkeys.map((pubkey) => ({ writer: domainWriter(domain), pubkey })) : []
+    if (!mailbox.enabled) return { targets: [] }
+    return { targets: mailbox.pubkeys.map((pubkey) => ({ writer: domainWriter(domain), pubkey })) }
   }
 
   // A complaint reaches the admins, and the owner of the domain while it has one,
   // whoever abuse@ is declared to. The server takes complaints about itself and
   // about every domain it sent mail for, suspended or released since.
-  async function findComplaintTargets(name: string): Promise<Target[] | null> {
+  async function findComplaintTargets(name: string): Promise<Found | null> {
     const owned = await repo.findOwnedDomain(name)
     if (owned) {
       const declared = await repo.findAddress(name, ABUSE_LOCAL_PART)
       const pubkeys = [...(declared?.enabled ? declared.pubkeys : []), owned.pubkey, ...adminPubkeys]
-      return [...new Set(pubkeys)].map((pubkey) => ({ writer: domainWriter(owned), pubkey }))
+      return { targets: [...new Set(pubkeys)].map((pubkey) => ({ writer: domainWriter(owned), pubkey })) }
     }
     if (name !== mxHost && !(await repo.hasServedDomain(name)) && !(await repo.findSuspension(name))) return null
 
     const writer = serverWriter()
-    return adminPubkeys.map((pubkey) => ({ writer, pubkey }))
+    return { targets: adminPubkeys.map((pubkey) => ({ writer, pubkey })) }
+  }
+
+  // An address that fails to be created only misses from the list: the message is delivered already.
+  async function createCaughtAddresses(session: SMTPServerSession): Promise<void> {
+    for (const { domain, localPart } of caughtAddresses.get(session.envelope) ?? []) {
+      try {
+        await catchAddress(repo, quotas, domain, localPart)
+      } catch (error) {
+        logger.error({ session: session.id, error }, 'A caught address could not be created')
+      }
+    }
   }
 
   async function deliver(stream: SMTPServerDataStream, session: SMTPServerSession): Promise<string> {
@@ -227,6 +297,7 @@ export function createSmtpServer(
     if (delivered.includes(false)) {
       throw smtpError(451, '4.4.0 The recipient relays did not take the message, try again later')
     }
+    await createCaughtAddresses(session)
 
     logger.info(
       {
@@ -282,11 +353,27 @@ export function createSmtpServer(
     socketTimeout: SOCKET_TIMEOUT_MS,
     logger: false,
     // The server reads its size limit on EHLO, MAIL FROM and DATA: a new limit applies from the next connection.
-    onConnect: (_session, callback) => {
+    onConnect: (session, callback) => {
       server.options.size = settings.current.maxMessageBytes
+      const address = session.remoteAddress
+      if (!isPublicAddress(address)) return callback()
+
+      const open = connections.get(address) ?? 0
+      if (open >= MAX_CONNECTIONS_PER_ADDRESS) {
+        return callback(smtpError(421, '4.7.0 Too many connections from your address, try again later'))
+      }
+      connections.set(address, open + 1)
+      countedSessions.add(session.id)
       callback()
     },
-    onRcptTo: (address, session, callback) => respond(session, acceptRecipient(address, session), callback),
+    onClose: (session) => {
+      if (!countedSessions.delete(session.id)) return
+
+      const open = (connections.get(session.remoteAddress) ?? 1) - 1
+      if (open > 0) connections.set(session.remoteAddress, open)
+      else connections.delete(session.remoteAddress)
+    },
+    onRcptTo: (address, session, callback) => respond(session, checkRecipient(address, session), callback),
     onData: (stream, session, callback) => respond(session, deliver(stream, session), callback),
   })
   return server

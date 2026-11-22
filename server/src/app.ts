@@ -3,6 +3,7 @@ import { DomainSigners } from './bunker.js'
 import { registerAbuseRoutes } from './handlers/abuse.js'
 import { registerAddressRoutes } from './handlers/addresses.js'
 import { registerAdminRoutes } from './handlers/admin.js'
+import { hashJsonBodies } from './handlers/auth.js'
 import { registerCertificateRoutes } from './handlers/certificates.js'
 import { registerDomainRoutes } from './handlers/domains.js'
 import { registerNip05Routes } from './handlers/nip05.js'
@@ -42,6 +43,7 @@ export function buildApp(
     return reply.code(500).send({ error: 'internal_error' })
   })
 
+  hashJsonBodies(app)
   app.get('/healthz', async () => 'ok')
   registerDomainRoutes(app, repo, { config, dns, nip05Lookup, relays, signers, settings, quotas })
   registerAddressRoutes(app, repo, quotas)

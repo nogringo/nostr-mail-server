@@ -11,7 +11,7 @@ import type { buildApp } from '../src/app.js'
 import type { BlobStore, EncryptedBlob } from '../src/blossom.js'
 import type { BunkerConnection, OpenBunker } from '../src/bunker.js'
 import { generateDkimKeyPair } from '../src/dkim.js'
-import { NIP98_KIND } from '../src/nip98.js'
+import { NIP98_KIND, sha256Hex } from '../src/nip98.js'
 import { generateKeyPair } from '../src/nostr.js'
 import { NO_QUOTAS } from '../src/quotas.js'
 import type { Inbox, RelayNetwork, Subscription } from '../src/relays.js'
@@ -75,6 +75,7 @@ export const testSettings: ServerSettings = {
   maxBlobStorageBytes: 16 * 1024 * 1024,
   blossomServers: ['https://blossom.example.org'],
   indexerRelays: ['wss://indexer.example.org/'],
+  dnsblZones: [],
   quotas: NO_QUOTAS,
 }
 
@@ -435,13 +436,12 @@ export class MemoryDomainRepository implements DomainRepository {
     return address
   }
 
-  async createCatchAllAddress(domain: Domain, localPart: string): Promise<Address | null> {
+  async createCatchAllAddress(domain: Domain, localPart: string): Promise<boolean> {
     this.assertAvailable()
-    const existing = this.addresses.get(key(domain.domain, localPart))
-    if (existing) return existing
-    if (this.deletedAddresses.has(key(domain.domain, localPart))) return null
+    if (this.addresses.has(key(domain.domain, localPart))) return false
+    if (this.deletedAddresses.has(key(domain.domain, localPart))) return false
 
-    const address = {
+    this.addresses.set(key(domain.domain, localPart), {
       domain: domain.domain,
       localPart,
       pubkeys: [domain.pubkey],
@@ -450,9 +450,8 @@ export class MemoryDomainRepository implements DomainRepository {
       private: true,
       enabled: true,
       createdAt: new Date().toISOString(),
-    }
-    this.addresses.set(key(domain.domain, localPart), address)
-    return address
+    })
+    return true
   }
 
   async deleteAddress(domain: string, localPart: string, createdBy?: string): Promise<boolean> {
@@ -998,6 +997,8 @@ interface TokenOptions {
   host?: string
   createdAt?: number
   kind?: number
+  // The JSON body, whose hash goes in a payload tag.
+  payload?: object
 }
 
 // The `Authorization: Nostr <base64>` value for a NIP-98 request on API_HOST.
@@ -1009,6 +1010,7 @@ export function authorization(sk: Uint8Array, options: TokenOptions): string {
       tags: [
         ['u', `https://${options.host ?? API_HOST}${options.path}`],
         ['method', options.method],
+        ...(options.payload ? [['payload', sha256Hex(JSON.stringify(options.payload))]] : []),
       ],
       content: '',
     },
@@ -1030,7 +1032,7 @@ export function request(
   return app.inject({
     method,
     url: path,
-    headers: { host: API_HOST, authorization: authorization(user.sk, { method, path }) },
+    headers: { host: API_HOST, authorization: authorization(user.sk, { method, path, payload }) },
     payload,
   })
 }

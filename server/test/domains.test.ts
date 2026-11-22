@@ -770,6 +770,43 @@ test.each([
   await app.close()
 })
 
+test.each([
+  { name: 'without its hash', signed: undefined, sent: { nip05: 'server' } },
+  { name: 'with the hash of another body', signed: { nip05: 'website' }, sent: { nip05: 'server' } },
+  { name: 'missing while its hash is signed', signed: { nip05: 'server' }, sent: undefined },
+])('a body $name is refused with payload_mismatch', async ({ signed, sent }) => {
+  const { app } = setup()
+  const path = '/domains/example.com/nip05'
+
+  const response = await app.inject({
+    method: 'PUT',
+    url: path,
+    headers: { host: API_HOST, authorization: authorization(alice.sk, { method: 'PUT', path, payload: signed }) },
+    payload: sent,
+  })
+
+  expect(response.statusCode).toBe(401)
+  expect(response.json()).toEqual({ error: 'payload_mismatch' })
+
+  await app.close()
+})
+
+test('a token is taken once', async () => {
+  const { app } = setup()
+  const headers = { host: API_HOST, authorization: authorization(alice.sk, { method: 'GET', path: '/domains' }) }
+
+  const first = await app.inject({ method: 'GET', url: '/domains', headers })
+  const again = await app.inject({ method: 'GET', url: '/domains', headers })
+  const fresh = await request(app, alice, 'GET', '/domains')
+
+  expect(first.statusCode).toBe(200)
+  expect(again.statusCode).toBe(401)
+  expect(again.json()).toEqual({ error: 'replayed_event' })
+  expect(fresh.statusCode).toBe(200)
+
+  await app.close()
+})
+
 test('a repository failure returns 500 without leaking the error', async () => {
   const { repo, app } = setup()
   repo.fail = true

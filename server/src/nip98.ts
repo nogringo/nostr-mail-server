@@ -1,12 +1,14 @@
+import { createHash } from 'node:crypto'
 import { type NostrEvent, verifyEvent } from 'nostr-tools/pure'
 import { normalizeHost } from './domain.js'
 import { asNostrEvent, findTagValue } from './nostr.js'
 
 // NIP-98 HTTP Auth: the client base64-encodes a signed kind-27235 event and
 // sends it as `Authorization: Nostr <base64>`. The event binds the request via
-// its `u` (absolute URL) and `method` tags and a fresh `created_at`.
+// its `u` (absolute URL), `method` and `payload` (body hash) tags and a fresh `created_at`.
 export const NIP98_KIND = 27235
 export const NIP98_MAX_AGE_SECONDS = 60
+const EMPTY_BODY_HASH = sha256Hex('')
 
 export type Nip98Reason =
   | 'missing_auth'
@@ -16,6 +18,8 @@ export type Nip98Reason =
   | 'stale_event'
   | 'method_mismatch'
   | 'url_mismatch'
+  | 'payload_mismatch'
+  | 'replayed_event'
 
 export type Nip98Result = { ok: true; pubkey: string } | { ok: false; reason: Nip98Reason }
 
@@ -25,10 +29,13 @@ export interface Nip98Request {
   host: string
   // request.url: the path, possibly with a query string.
   path: string
+  // The sha256 of the body, null without one.
+  bodyHash: string | null
   nowSeconds: number
 }
 
-export function verifyNip98(request: Nip98Request): Nip98Result {
+// A body is taken only with its hash signed, so a token cannot carry another body.
+export function verifyNip98(request: Nip98Request, used: UsedTokens): Nip98Result {
   const token = readToken(request.authorization)
   if (!token) return fail('missing_auth')
 
@@ -47,7 +54,39 @@ export function verifyNip98(request: Nip98Request): Nip98Result {
   if (normalizeHost(signed.host) !== normalizeHost(request.host)) return fail('url_mismatch')
   if (signed.pathname !== pathname(request.path)) return fail('url_mismatch')
 
+  const payload = findTagValue(event.tags, 'payload')?.toLowerCase()
+  if ((request.bodyHash !== null || payload !== undefined) && payload !== (request.bodyHash ?? EMPTY_BODY_HASH)) {
+    return fail('payload_mismatch')
+  }
+  if (!used.take(event, request.nowSeconds)) return fail('replayed_event')
+
   return { ok: true, pubkey: event.pubkey }
+}
+
+// The tokens taken while they are fresh, so that one that leaked, from a log or a proxy, cannot be sent again.
+// Keyed by signature: two requests alike in the same second have one id, and two signatures from a signer
+// that adds the BIP-340 randomness.
+export class UsedTokens {
+  private readonly expiries = new Map<string, number>()
+  private prunedAt = 0
+
+  // Returns false when the token was taken before.
+  take(event: NostrEvent, nowSeconds: number): boolean {
+    if (nowSeconds - this.prunedAt > NIP98_MAX_AGE_SECONDS) {
+      for (const [sig, expiry] of this.expiries) {
+        if (expiry < nowSeconds) this.expiries.delete(sig)
+      }
+      this.prunedAt = nowSeconds
+    }
+    if (this.expiries.has(event.sig)) return false
+
+    this.expiries.set(event.sig, event.created_at + NIP98_MAX_AGE_SECONDS)
+    return true
+  }
+}
+
+export function sha256Hex(body: string | Buffer): string {
+  return createHash('sha256').update(body).digest('hex')
 }
 
 // The event of an `Authorization: Nostr <base64>` header, which Blossom uses too.

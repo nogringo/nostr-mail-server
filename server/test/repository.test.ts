@@ -89,6 +89,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '021_add_address_keys.sql',
       '022_add_blobs.sql',
       '023_add_ip_quota.sql',
+      '024_add_dnsbl_zones.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -202,17 +203,19 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       { domain: 'example.com', localPart: 'alice', deletedAt: expect.any(String) },
     ])
     expect(await repo.isDeletedAddress('example.com', 'alice')).toBe(true)
-    expect(await repo.createCatchAllAddress(owner, 'alice')).toBeNull()
+    expect(await repo.createCatchAllAddress(owner, 'alice')).toBe(false)
 
-    const caught = await repo.createCatchAllAddress(owner, 'alice+shop')
-    expect(caught).toMatchObject({
+    expect(await repo.createCatchAllAddress(owner, 'alice+shop')).toBe(true)
+    expect(await repo.findAddress('example.com', 'alice+shop')).toMatchObject({
       localPart: 'alice+shop',
       pubkeys: [ALICE],
       createdBy: ALICE,
       private: true,
       enabled: true,
     })
-    expect(await repo.createCatchAllAddress(owner, 'bob')).toEqual(await repo.findAddress('example.com', 'bob'))
+    const bob = await repo.findAddress('example.com', 'bob')
+    expect(await repo.createCatchAllAddress(owner, 'bob')).toBe(false)
+    expect(await repo.findAddress('example.com', 'bob')).toEqual(bob)
 
     expect(await repo.deleteAddress('example.com', 'alice+shop')).toBe(true)
     expect(await repo.allowDeletedAddresses('example.com', 'alice')).toBe(1)
@@ -357,6 +360,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       domainRelays: ['wss://relay.nmail.li/', 'wss://relay.ditto.pub/', 'wss://nos.lol/', 'wss://relay.primal.net/'],
       domainBlossomServer: null,
       indexerRelays: ['wss://purplepag.es/', 'wss://user.kindpag.es/', 'wss://indexer.coracle.social/'],
+      dnsblZones: [],
       quotas: {
         addresses: null,
         addressesPerHour: null,
@@ -376,6 +380,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       domainRelays: ['wss://relay.example.com/'],
       domainBlossomServer: 'https://mx.example.com',
       indexerRelays: ['wss://indexer.example.com/'],
+      dnsblZones: ['zen.dq.spamhaus.net'],
       quotas: {
         addresses: 10,
         addressesPerHour: 5,

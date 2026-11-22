@@ -12,6 +12,14 @@ Every route is authenticated with
 (`Authorization: Nostr <base64 kind-27235 event>`), bound to the method and to
 the host and path of the request. The signing pubkey owns the claims it makes.
 
+A request with a body needs the SHA-256 of that exact body, hex, in a `payload`
+tag, and a `payload` tag on a request without one names the hash of an empty
+body: otherwise `401 payload_mismatch`. A token is taken once: sent again
+while it is fresh, it answers `401 replayed_event`, so one that leaked from a
+log or a proxy is no use. The other refusals are `401 missing_auth`,
+`invalid_token`, `invalid_event`, `invalid_signature`, `stale_event` (more than
+60 seconds off), `method_mismatch` and `url_mismatch`.
+
 | Method | Path | Action |
 |--------|------|--------|
 | `GET` | `/domains` | `{"domains": [...], "canClaim": true, "sharedDomains": [...], "addresses": [...], "quotas": {...}, "usage": {"addresses": 3}}`: the caller's claims, whether it may [claim a new domain](#who-can-claim), the [shared domains](#shared-domains) of other keys and the addresses it created there, its [quotas](#quotas), and the addresses it holds on every domain |
@@ -258,8 +266,10 @@ The deleted addresses go with the claim, like the addresses.
 ### Catch-all
 
 With the catch-all on, mail to an address the domain does not know creates it
-for the owner's key, private, the first time it arrives: `shop@` or
-`you+news@` need no declaring. A `+` is no separator: `you+news` is an address
+for the owner's key, private, once the first message to it is delivered:
+`shop@` or `you+news@` need no declaring. A sender that only names the address
+in `RCPT TO`, or whose message is refused, creates nothing, so nobody can use
+up the owner's [quotas](#quotas) by trying names. A `+` is no separator: `you+news` is an address
 of its own, which the owner can delete without touching `you`. Reserved names
 and deleted addresses are never created, nor any address past the
 [quotas](#quotas) of the owner: the mail is then refused like for an unknown
@@ -327,9 +337,10 @@ restart:
 | `maxBlobStorageBytes` | `1073741824` (1 GiB) | Largest size of the [blobs](#receiving-the-blobs) the server holds together, past which uploads are refused. Between 64 KiB and 1 TiB |
 | `blossomServers` | `https://blossom.nmail.li`, `https://blossom.yakihonne.com`, `https://blossom.ditto.pub` | `https://` Blossom servers given to new claims for the large mail they receive, and used by the server's own key; existing claims keep theirs |
 | `indexerRelays` | `wss://purplepag.es/`, `wss://user.kindpag.es/`, `wss://indexer.coracle.social/` | `wss://` relays where the lists of other pubkeys (kinds 10002, 10050 and 10063) are looked up, and where the domain keys publish their [lists](#lists-of-the-domain-key) |
+| `dnsblZones` | none | Five DNS [blocklists](#blocklists) at most, like `zen.spamhaus.org`, that refuse mail from the servers they list. Empty checks none |
 | `quotas` | every one `null` | The [quotas](#quotas) of every key |
 
-URLs must point at public hosts, and each list needs one at least.
+URLs must point at public hosts, and each list of URLs needs one at least.
 
 ### Quotas
 
@@ -432,10 +443,13 @@ answered with a temporary error so the sending server retries.
 
 | Step | Answer |
 |------|--------|
+| A connection from a public address that has 20 open already | `421 4.7.0`, closed |
+| `RCPT TO` from a client a [blocklist](#blocklists) lists, except to `abuse` | `554 5.7.1` |
 | `RCPT TO` on a domain that is not verified or is suspended, or a local part that is neither a declared address, an npub, `abuse`, nor one the [catch-all](#catch-all) creates (`abuse` is taken on a suspended domain, on one the server served once, and on `MX_HOST`) | `550 5.1.1` |
 | `RCPT TO` on an address none of whose pubkeys has inbox relays (neither DM relays in a kind 10050 nor read relays in a kind 10002), except to `abuse` | `450 4.2.0` |
 | `RCPT TO` on a [disabled](#addresses) address | `250`, and the message is dropped for it |
 | More than 50 recipients | `452 4.5.3` |
+| A 21st `RCPT TO` after 20 refused ones on the connection, as Postfix's `smtpd_hard_error_limit` | `421 4.7.0`, closed |
 | Message above [`maxMessageBytes`](#settings) | `552 5.3.4` |
 | Message failing DMARC from a domain whose policy is `reject` | `550 5.7.1` |
 | The same, while the SPF or a DKIM lookup failed | `451 4.7.0` |
@@ -451,6 +465,28 @@ for mail from a legacy sender:
 - `email-id` is the SHA-256 of the message as received, so a retried delivery
   keeps the same id.
 - `mail-from` is the SMTP envelope sender.
+
+The inbox of a pubkey is looked up once in five minutes, once a minute while it
+has no relays, so that a sender naming the addresses of a key over and over, or
+random npub addresses, makes no more queries to the relays.
+
+### Blocklists
+
+With [`dnsblZones`](#settings) set, the address of each client is looked up in
+those DNS blocklists (RFC 5782) at its first `RCPT TO`, the answer kept fifteen
+minutes. A client one of them lists is refused, except for its complaints to
+`abuse@`. Private addresses are never looked up, and a blocklist that fails or
+refuses the query lets the mail through, the refusal logged.
+
+Spamhaus refuses queries that come through public resolvers, and charges for
+commercial use: name a resolver of your own in `DNS_SERVERS`, or the zone of a
+Spamhaus DQS key, like `yourkey.zen.dq.spamhaus.net`, which works from any
+resolver. Over IPv6, Docker connects the client from its gateway, a private
+address: it is then neither looked up nor counted in the connection limit.
+
+There is no content filter yet: a message that passes these checks and DMARC
+reaches the recipient, its authentication results on top for its client to
+read.
 
 ### Abuse reports
 
@@ -681,8 +717,16 @@ recipient has an outcome. Delivery then:
 
 A temporary answer moves on to the next MX host, a permanent one stops. Each
 recipient keeps the last answer. Messages that wait for nothing are deleted a
-week after they arrived. Delivery status notifications (kind 7679) are not sent
-yet.
+week after they arrived.
+
+Once recipients fail, the sender gets a bounce, as from any mail server: a
+kind 1301 email written by the domain key from `MAILER-DAEMON@<domain>`,
+with an empty `mail-from` (RFC 5321 4.5.5), gift wrapped to the sender's
+inbox relays. It is a `multipart/report` (RFC 3464 and RFC 6522): a text
+part, a `message/delivery-status` part with the status and the SMTP answer of
+each failed recipient, and the headers of the email when they fit inline. A
+bounce no relay takes is not tried again. Delivery status notifications of the
+Nostr Mail protocol (kind 7679) are not sent yet.
 
 Receivers check SPF against the server's address, through `include:SPF_INCLUDE`
 in the domain's record, and many check that the address resolves back to
@@ -741,7 +785,9 @@ The Biome configuration is [`biome.json`](../biome.json) at the repository root,
 so it also covers the other packages.
 
 The repository test runs against a real Postgres when `TEST_DATABASE_URL` is
-set, inside a throwaway schema it drops afterwards:
+set, inside a throwaway schema it drops afterwards. The
+[CI](../.github/workflows/ci.yml) runs it on every push and pull request, with
+the checks, the tests and the build of both packages:
 
 ```sh
 TEST_DATABASE_URL=postgres://nostrmail:nostrmail@localhost:5432/nostrmail npm test

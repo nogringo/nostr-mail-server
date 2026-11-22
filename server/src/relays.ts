@@ -13,6 +13,10 @@ const PUBLISH_TIMEOUT_MS = 10000
 // A list is written by whoever holds the recipient key: cap how many relays or
 // servers one recipient makes us contact.
 const MAX_URLS = 8
+const INBOX_KEPT_MS = 5 * 60_000
+// A key without inbox relays may publish them any moment, its first mail waiting for them.
+const EMPTY_INBOX_KEPT_MS = 60_000
+const INBOX_CACHE_LIMIT = 10_000
 
 // Where a pubkey receives: its DM relays (kind 10050), else its NIP-65 read
 // relays (kind 10002), and its Blossom servers (kind 10063).
@@ -36,11 +40,16 @@ export interface RelayNetwork {
 
 export class NostrRelayNetwork implements RelayNetwork {
   private readonly pool = new SimplePool()
+  private readonly cachedInbox = cachedInboxLookup((pubkey) => this.lookUpInbox(pubkey))
 
   // The indexer relays are read on every lookup, as an admin may change them.
   constructor(private readonly indexerRelays: () => string[]) {}
 
-  async findInbox(pubkey: string): Promise<Inbox> {
+  findInbox(pubkey: string): Promise<Inbox> {
+    return this.cachedInbox(pubkey)
+  }
+
+  private async lookUpInbox(pubkey: string): Promise<Inbox> {
     const lists = await this.query(this.indexerRelays(), {
       kinds: [RELAY_LIST_KIND, DM_RELAY_LIST_KIND, BLOSSOM_SERVER_LIST_KIND],
       authors: [pubkey],
@@ -88,6 +97,32 @@ export class NostrRelayNetwork implements RelayNetwork {
 
   private async query(relays: string[], filter: Filter): Promise<NostrEvent[]> {
     return relays.length ? this.pool.querySync(relays, filter, { maxWait: QUERY_TIMEOUT_MS }) : []
+  }
+}
+
+// Each inbox is looked up once in a while, so that a sender naming the addresses of a key over and over, or
+// random npub addresses, does not make the server query the relays each time.
+export function cachedInboxLookup(
+  lookUp: (pubkey: string) => Promise<Inbox>,
+  now = Date.now,
+): (pubkey: string) => Promise<Inbox> {
+  const cache = new Map<string, { inbox: Promise<Inbox>; until: number }>()
+
+  return (pubkey) => {
+    const cached = cache.get(pubkey)
+    if (cached && cached.until > now()) return cached.inbox
+
+    const inbox = lookUp(pubkey)
+    if (cache.size >= INBOX_CACHE_LIMIT) cache.clear()
+    const entry = { inbox, until: now() + INBOX_KEPT_MS }
+    cache.set(pubkey, entry)
+    inbox.then(
+      ({ relays }) => {
+        if (!relays.length) entry.until = Math.min(entry.until, now() + EMPTY_INBOX_KEPT_MS)
+      },
+      () => cache.delete(pubkey),
+    )
+    return inbox
   }
 }
 

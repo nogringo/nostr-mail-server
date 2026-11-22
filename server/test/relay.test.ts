@@ -8,6 +8,7 @@ import { Outbox } from '../src/outbox.js'
 import { SignerUnavailable } from '../src/signer.js'
 import {
   apiConfig,
+  domainConfig,
   FakeBlobStore,
   FakeDns,
   FakeRelayNetwork,
@@ -32,7 +33,7 @@ async function setup(outbox?: Pick<Outbox, 'receive'>) {
   registerRelayRoutes(
     app,
     repo,
-    outbox ?? new Outbox(repo, network, new FakeBlobStore(), NO_DELIVERY, settings, logger),
+    outbox ?? new Outbox(repo, network, new FakeBlobStore(), NO_DELIVERY, settings, domainConfig.mxHost, logger),
   )
   await app.ready()
   const domain = await sendingDomain(repo, 'example.com', signer().pubkey)

@@ -174,6 +174,8 @@ export interface ServerSettings {
   blossomServers: string[]
   // Where the lists of other keys are looked up.
   indexerRelays: string[]
+  // Mail from an address these DNS blocklists list is refused.
+  dnsblZones: string[]
   quotas: Quotas
 }
 

@@ -1,7 +1,16 @@
 import { finalizeEvent } from 'nostr-tools/pure'
 import { expect, test } from 'vitest'
 import { normalizeRelayUrl } from '../src/nostr.js'
-import { blossomServersOf, dmRelaysOf, inboxOf, latest, readRelaysOf, writeRelaysOf } from '../src/relays.js'
+import {
+  blossomServersOf,
+  cachedInboxLookup,
+  dmRelaysOf,
+  type Inbox,
+  inboxOf,
+  latest,
+  readRelaysOf,
+  writeRelaysOf,
+} from '../src/relays.js'
 import { signer } from './helpers.js'
 
 const alice = signer()
@@ -97,4 +106,33 @@ test('blossomServersOf keeps public https:// servers', () => {
   ])
 
   expect(blossomServersOf(serverList)).toEqual(['https://blossom.example.com', 'https://cdn.example.org/blossom'])
+})
+
+test('an inbox is looked up once in five minutes, an empty one once a minute, and a failed lookup again', async () => {
+  const inboxes: Record<string, Inbox> = {
+    full: { relays: ['wss://inbox.example.org/'], blossomServers: [] },
+    empty: { relays: [], blossomServers: [] },
+  }
+  const lookups: string[] = []
+  let now = 0
+  const findInbox = cachedInboxLookup(
+    async (pubkey) => {
+      lookups.push(pubkey)
+      if (pubkey === 'failing') throw new Error('No relay answered')
+      return inboxes[pubkey]
+    },
+    () => now,
+  )
+
+  await findInbox('full')
+  await findInbox('empty')
+  await expect(findInbox('failing')).rejects.toThrow()
+  now += 2 * 60_000
+  expect(await findInbox('full')).toEqual(inboxes.full)
+  await findInbox('empty')
+  await expect(findInbox('failing')).rejects.toThrow()
+  now += 4 * 60_000
+  await findInbox('full')
+
+  expect(lookups).toEqual(['full', 'empty', 'failing', 'empty', 'failing', 'full'])
 })
