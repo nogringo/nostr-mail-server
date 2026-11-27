@@ -39,6 +39,10 @@ test('PUT creates an address from an npub and stores the hex pubkey', async () =
       createdBy: owner.pubkey,
       private: false,
       enabled: true,
+      receivedCount: 0,
+      blockedCount: 0,
+      sentCount: 0,
+      blockedSenders: [],
       createdAt: expect.any(String),
     },
   })
@@ -316,6 +320,128 @@ test('the addresses go away when the owner releases the domain', async () => {
   await request(app, owner, 'DELETE', '/domains/example.com')
 
   expect(await repo.listAddresses('example.com')).toEqual([])
+
+  await app.close()
+})
+
+test('POST creates an address with a random name, as PUT creates one', async () => {
+  const { repo, app, owner } = await setup()
+  const bob = signer()
+
+  const response = await request(app, owner, 'POST', '/domains/example.com/addresses', {
+    pubkeys: [npubEncode(bob.pubkey)],
+    private: true,
+  })
+
+  expect(response.statusCode).toBe(201)
+  const { address } = response.json()
+  expect(address.localPart).toMatch(/^[a-z]+_[a-z]+\d{3}$/)
+  expect(address).toMatchObject({ pubkeys: [bob.pubkey], createdBy: owner.pubkey, private: true, enabled: true })
+  expect(await repo.findAddress('example.com', address.localPart)).not.toBeNull()
+  expect(repo.quotaUsage.map(({ quota }) => quota)).toEqual(['addressesPerHour'])
+
+  await app.close()
+})
+
+test('POST takes the quotas and the settings of PUT', async () => {
+  const repo = new MemoryDomainRepository()
+  const settings = settingsStore(repo)
+  const app = buildApp(repo, apiConfig, new FakeDns(), new FakeRelayNetwork(), settings)
+  const owner = signer()
+  await verifyDomain(repo, 'example.com', owner.pubkey)
+  const path = '/domains/example.com/addresses'
+
+  const noKeys = await request(app, owner, 'POST', path, {})
+  const invalid = await request(app, owner, 'POST', path, { pubkeys: [owner.pubkey], enabled: 'no' })
+  const other = await request(app, signer(), 'POST', path, { pubkeys: [owner.pubkey] })
+  await settings.update({ quotas: { addresses: 0 } })
+  const full = await request(app, owner, 'POST', path, { pubkeys: [owner.pubkey] })
+
+  expect(noKeys.json()).toEqual({ error: 'invalid_pubkeys' })
+  expect(invalid.json()).toEqual({ error: 'invalid_enabled' })
+  expect(other.statusCode).toBe(404)
+  expect(full.statusCode).toBe(403)
+  expect(full.json()).toEqual({ error: 'address_quota' })
+  expect(await repo.listAddresses('example.com')).toEqual([])
+
+  await app.close()
+})
+
+test('the owner blocks senders on an address, and unblocks them', async () => {
+  const { repo, app, owner } = await setup()
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'shop',
+    pubkeys: [owner.pubkey],
+    ownerPubkey: owner.pubkey,
+  })
+  const path = '/domains/example.com/addresses/shop/blocked-senders'
+
+  const address = await request(app, owner, 'PUT', `${path}/${encodeURIComponent('Spam@Sender.Example')}`)
+  const domain = await request(app, owner, 'PUT', `${path}/Promo.Example.`)
+  const again = await request(app, owner, 'PUT', `${path}/promo.example`)
+  const removed = await request(app, owner, 'DELETE', `${path}/${encodeURIComponent('spam@sender.example')}`)
+  const missing = await request(app, owner, 'DELETE', `${path}/${encodeURIComponent('spam@sender.example')}`)
+
+  expect(address.statusCode).toBe(200)
+  expect(address.json().address.blockedSenders).toEqual(['spam@sender.example'])
+  expect(domain.json().address.blockedSenders).toEqual(['promo.example', 'spam@sender.example'])
+  expect(again.json().address.blockedSenders).toEqual(['promo.example', 'spam@sender.example'])
+  expect(removed.statusCode).toBe(204)
+  expect(missing.statusCode).toBe(404)
+  expect(missing.json()).toEqual({ error: 'blocked_sender_not_found' })
+  expect((await repo.findAddress('example.com', 'shop'))?.blockedSenders).toEqual(['promo.example'])
+
+  await app.close()
+})
+
+test.each(['localhost', 'a@b', '@example.com', 'two@at@example.com', 'a b@example.com'])(
+  'a blocked sender %j is refused with invalid_sender',
+  async (sender) => {
+    const { repo, app, owner } = await setup()
+    await repo.putAddress({
+      domain: 'example.com',
+      localPart: 'shop',
+      pubkeys: [owner.pubkey],
+      ownerPubkey: owner.pubkey,
+    })
+
+    const response = await request(
+      app,
+      owner,
+      'PUT',
+      `/domains/example.com/addresses/shop/blocked-senders/${encodeURIComponent(sender)}`,
+    )
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toEqual({ error: 'invalid_sender' })
+
+    await app.close()
+  },
+)
+
+test('only the owner blocks senders, on an address that exists, up to a limit', async () => {
+  const { repo, app, owner } = await setup()
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'shop',
+    pubkeys: [owner.pubkey],
+    ownerPubkey: owner.pubkey,
+  })
+  const address = await repo.findAddress('example.com', 'shop')
+  if (address) address.blockedSenders = Array.from({ length: 500 }, (_, index) => `sender${index}.example`)
+
+  const other = await request(app, signer(), 'PUT', '/domains/example.com/addresses/shop/blocked-senders/x.example')
+  const unknown = await request(app, owner, 'PUT', '/domains/example.com/addresses/none/blocked-senders/x.example')
+  const full = await request(app, owner, 'PUT', '/domains/example.com/addresses/shop/blocked-senders/x.example')
+  const known = await request(app, owner, 'PUT', '/domains/example.com/addresses/shop/blocked-senders/sender7.example')
+
+  expect(other.statusCode).toBe(404)
+  expect(unknown.statusCode).toBe(404)
+  expect(unknown.json()).toEqual({ error: 'address_not_found' })
+  expect(full.statusCode).toBe(403)
+  expect(full.json()).toEqual({ error: 'blocked_senders_limit' })
+  expect(known.statusCode).toBe(200)
 
   await app.close()
 })

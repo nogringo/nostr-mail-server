@@ -134,6 +134,8 @@ const en = {
       keysPerAddress: (limit: number) => `${count(Math.max(limit, 1), 'key')} per address`,
       addressesPerIpPerHour: (limit: number) =>
         `${count(limit, 'new address', 'new addresses')} an hour from one IP address, all keys together`,
+      recipientsPerIpPerHour: (limit: number) =>
+        `${count(limit, 'recipient')} an hour for the mail sent from one IP address, all keys together`,
       more: 'Ask the admin of this server if you need more.',
     },
   },
@@ -242,12 +244,27 @@ const en = {
     removeKey: 'Remove',
     removingKey: 'Removing',
     removeKeyLabel: (npub: string, address: string) => `Remove ${npub} from ${address}`,
+    counts: (received: number, blocked: number, sent: number) =>
+      `${received} received, ${blocked} blocked, ${sent} sent`,
+    senders: (n: number) => (n ? `Blocked senders (${n})` : 'Block senders'),
+    sendersLabel: (address: string) => `Change the senders ${address} blocks`,
+    sendersNote:
+      'Mail from these senders is taken and dropped without telling them, as a disabled address does. A domain blocks its subdomains too. Each message is checked against its From field and its envelope sender.',
+    newSender: 'Sender to block',
+    senderPlaceholder: 'spam@example.com or example.com',
+    block: 'Block',
+    blocking: 'Blocking',
+    unblock: 'Unblock',
+    unblocking: 'Unblocking',
+    unblockLabel: (sender: string, address: string) => `Unblock ${sender} on ${address}`,
     newAddress: 'New address',
     namePlaceholder: 'name',
     deliveredTo: 'Delivered to',
     privateNote: 'Mail still arrives, but nobody can look up the key it reaches.',
     adding: 'Adding',
     add: 'Add address',
+    addRandom: 'Add a random address',
+    randomNote: 'The server picks a name nobody holds, like ribbon_forest042.',
   },
 
   sharedAddresses: {
@@ -394,6 +411,7 @@ const en = {
       recipientsPerDay: 'Recipients per domain per day',
       keysPerAddress: 'Keys per address',
       addressesPerIpPerHour: 'Addresses created per hour from one IP address',
+      recipientsPerIpPerHour: 'Recipients per hour from one IP address',
     },
     notes: {
       addresses:
@@ -406,6 +424,8 @@ const en = {
         'The keys one address delivers to. One is always allowed, and an address keeps its keys when the quota goes down.',
       addressesPerIpPerHour:
         'Over the last hour, by every key together, deleted addresses included. IPv6 addresses count by /64. The count stays in memory: no IP address is stored, and a restart resets it.',
+      recipientsPerIpPerHour:
+        'The recipients of the mail sent through the relay of this server over the last hour, by every key together. A mail that would go over waits, and the client sends it again later. IPv6 addresses count by /64, and the count stays in memory only.',
     },
     serverTitle: 'Quotas of the server',
     serverNote: 'Every key gets them, except the admins, who have none. An empty field is no limit.',
@@ -499,6 +519,9 @@ const en = {
         'As many addresses were created from your IP address in the last hour as this server allows. Try again later.',
       keys_per_address_quota:
         'This address has as many keys as this server allows. Remove one first, or ask its admin for more.',
+      invalid_sender: 'Enter an address, like spam@example.com, or a domain, like example.com.',
+      blocked_senders_limit: 'This address blocks as many senders as it can. Unblock one first, or block their domain.',
+      blocked_sender_not_found: 'This sender is no longer blocked. Reload the page.',
       no_extension: 'No Nostr extension found in this browser.',
       invalid_bunker: 'Enter a bunker:// link, the name@domain of your bunker, an nsec or an ncryptsec.',
       bunker_timeout: 'Your bunker did not answer in time.',

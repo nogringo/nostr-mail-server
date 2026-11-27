@@ -14,6 +14,7 @@ import type {
   DomainSummary,
   KeyPair,
   KeyQuotas,
+  MailCount,
   NewAbuseReport,
   NewAddress,
   NewDomain,
@@ -35,7 +36,21 @@ const DOMAIN_COLUMNS = `
   verified_at, created_at
 `
 
-const ADDRESS_COLUMNS = 'domain, local_part, pubkeys, owner_pubkey, created_by, private, enabled, created_at'
+const ADDRESS_COLUMNS = `
+  domain, local_part, pubkeys, owner_pubkey, created_by, private, enabled, received_count, blocked_count, sent_count,
+  created_at,
+  array(
+    select sender from blocked_senders b
+    where b.domain = addresses.domain and b.local_part = addresses.local_part
+    order by sender
+  ) as blocked_senders
+`
+
+const COUNT_COLUMNS: Record<MailCount, string> = {
+  received: 'received_count',
+  blocked: 'blocked_count',
+  sent: 'sent_count',
+}
 
 const ABUSE_REPORT_COLUMNS = 'id, domain, mail_from, header_from, subject, octet_length(message) as size, received_at'
 
@@ -69,6 +84,10 @@ interface AddressRow {
   created_by: string
   private: boolean
   enabled: boolean
+  received_count: number
+  blocked_count: number
+  sent_count: number
+  blocked_senders: string[]
   created_at: Date
 }
 
@@ -623,6 +642,29 @@ export class PgDomainRepository implements DomainRepository {
     return result.rowCount ?? 0
   }
 
+  async countMail(domain: string, localPart: string, count: MailCount): Promise<void> {
+    const column = COUNT_COLUMNS[count]
+    await this.pool.query(`update addresses set ${column} = ${column} + 1 where domain = $1 and local_part = $2`, [
+      domain,
+      localPart,
+    ])
+  }
+
+  async blockSender(domain: string, localPart: string, sender: string): Promise<void> {
+    await this.pool.query(
+      'insert into blocked_senders (domain, local_part, sender) values ($1, $2, $3) on conflict do nothing',
+      [domain, localPart, sender],
+    )
+  }
+
+  async unblockSender(domain: string, localPart: string, sender: string): Promise<boolean> {
+    const result = await this.pool.query(
+      'delete from blocked_senders where domain = $1 and local_part = $2 and sender = $3',
+      [domain, localPart, sender],
+    )
+    return (result.rowCount ?? 0) > 0
+  }
+
   async hasOutboundMessage(wrapId: string): Promise<boolean> {
     const result = await this.pool.query('select 1 from outbound_messages where wrap_id = $1', [wrapId])
     return (result.rowCount ?? 0) > 0
@@ -922,6 +964,10 @@ function toAddress(row: AddressRow): Address {
     createdBy: row.created_by,
     private: row.private,
     enabled: row.enabled,
+    receivedCount: row.received_count,
+    blockedCount: row.blocked_count,
+    sentCount: row.sent_count,
+    blockedSenders: row.blocked_senders,
     createdAt: row.created_at.toISOString(),
   }
 }

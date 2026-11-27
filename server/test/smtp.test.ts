@@ -12,6 +12,7 @@ import type { DnsblCheck } from '../src/dnsbl.js'
 import { MAX_BUNKER_INLINE_MIME_BYTES, MAX_INLINE_MIME_BYTES } from '../src/inbound.js'
 import { generateKeyPair } from '../src/nostr.js'
 import { createSmtpServer } from '../src/smtp.js'
+import type { SpamCheck, SpamEnvelope, SpamVerdict } from '../src/spam.js'
 import type { TlsCredentials } from '../src/tls.js'
 import {
   claim,
@@ -53,11 +54,13 @@ async function setup({
   adminPubkeys = [],
   bunker = new FakeBunker(),
   dnsbl,
+  spamCheck,
 }: {
   tls?: TlsCredentials
   adminPubkeys?: string[]
   bunker?: FakeBunker
   dnsbl?: DnsblCheck
+  spamCheck?: SpamCheck
 } = {}) {
   const repo = new MemoryDomainRepository()
   const network = new FakeRelayNetwork()
@@ -72,7 +75,7 @@ async function setup({
     authDns.resolve,
     settings,
     { mxHost: 'mx.example.org', adminPubkeys, serverPrivateKey: serverKey.privateKey },
-    { tls, signers: new DomainSigners({ open: bunker.open, timeoutMs: 50 }), dnsbl },
+    { tls, signers: new DomainSigners({ open: bunker.open, timeoutMs: 50 }), dnsbl, spamCheck },
   )
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const port = (server.server.address() as AddressInfo).port
@@ -158,6 +161,77 @@ test('a disabled address takes the mail and drops it, answered like a delivery',
   expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([bob.pubkey])
 })
 
+test('an address counts the mail delivered to it, and the mail it drops while disabled', async () => {
+  const { repo, owner, bob, send } = await setup()
+
+  await send(['bob@example.com'])
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'bob',
+    pubkeys: [bob.pubkey],
+    ownerPubkey: owner.pubkey,
+    enabled: false,
+  })
+  await send(['bob@example.com'])
+  await send(['bob@example.com'])
+
+  expect(await repo.findAddress('example.com', 'bob')).toMatchObject({
+    receivedCount: 1,
+    blockedCount: 2,
+    sentCount: 0,
+  })
+})
+
+test('mail from a sender an address blocks is taken and dropped, and still reaches the other recipients', async () => {
+  const { repo, network, owner, send } = await setup()
+  const carol = signer()
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'carol',
+    pubkeys: [carol.pubkey],
+    ownerPubkey: owner.pubkey,
+  })
+  network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
+  await repo.blockSender('example.com', 'bob', 'alice@sender.example')
+
+  const dropped = await send(['bob@example.com'])
+  const mixed = await send(['bob@example.com', 'carol@example.com'])
+
+  expect(dropped.response).toMatch(/Delivered over Nostr/)
+  expect(mixed.rejected).toEqual([])
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([carol.pubkey])
+  expect(await repo.findAddress('example.com', 'bob')).toMatchObject({ receivedCount: 0, blockedCount: 2 })
+  expect(await repo.findAddress('example.com', 'carol')).toMatchObject({ receivedCount: 1, blockedCount: 0 })
+})
+
+test('a blocked domain covers its subdomains, and a sender is known by its From field and its envelope', async () => {
+  const { repo, network, send } = await setup()
+  const fromSubdomain = MESSAGE.replace('alice@sender.example', 'news@mail.list.example')
+
+  await repo.blockSender('example.com', 'bob', 'list.example')
+  await send(['bob@example.com'], fromSubdomain)
+  await repo.unblockSender('example.com', 'bob', 'list.example')
+  await repo.blockSender('example.com', 'bob', 'sender.example')
+  await send(['bob@example.com'], fromSubdomain)
+  await repo.unblockSender('example.com', 'bob', 'sender.example')
+  await send(['bob@example.com'], fromSubdomain)
+
+  expect(network.published).toHaveLength(1)
+  expect(await repo.findAddress('example.com', 'bob')).toMatchObject({ receivedCount: 1, blockedCount: 2 })
+})
+
+test('a key behind an address that blocks the sender still gets the mail through another address', async () => {
+  const { repo, network, owner, bob, send } = await setup()
+  await repo.putAddress({ domain: 'example.com', localPart: 'shop', pubkeys: [bob.pubkey], ownerPubkey: owner.pubkey })
+  await repo.blockSender('example.com', 'bob', 'sender.example')
+
+  await send(['bob@example.com', 'shop@example.com', 'shop@example.com'])
+
+  expect(network.published).toHaveLength(1)
+  expect(await repo.findAddress('example.com', 'shop')).toMatchObject({ receivedCount: 1, blockedCount: 0 })
+  expect(await repo.findAddress('example.com', 'bob')).toMatchObject({ receivedCount: 0, blockedCount: 1 })
+})
+
 test('an npub address is delivered without being declared', async () => {
   const { network, send } = await setup()
   const carol = signer()
@@ -180,6 +254,7 @@ test('a catch-all domain creates the address it does not know for its owner, pri
     pubkeys: [owner.pubkey],
     createdBy: owner.pubkey,
     private: true,
+    receivedCount: 1,
   })
   expect((await repo.findAddress('example.com', 'shop'))?.pubkeys).toEqual([owner.pubkey])
   expect(network.published).toHaveLength(1)
@@ -794,6 +869,78 @@ test('a client a blocklist lists is refused with 554, unless it complains to abu
   })
   expect((await send(['abuse@example.com'])).rejected).toEqual([])
   expect(network.published).toHaveLength(1)
+})
+
+// Gives each subject its verdict, and keeps what it was asked.
+function spamFilter(verdicts: Record<string, SpamVerdict | null>) {
+  const checked: SpamEnvelope[] = []
+  const check: SpamCheck = async (message, envelope) => {
+    checked.push(envelope)
+    const subject = /^Subject: (.*)$/m.exec(message.toString())?.[1] ?? ''
+    const verdict = subject.trim() in verdicts ? verdicts[subject.trim()] : 'ham'
+    return verdict && { verdict, score: 1 }
+  }
+  return { check, checked }
+}
+
+const withSubject = (subject: string, raw = MESSAGE) => raw.replace('Subject: Hello', `Subject: ${subject}`)
+
+test('the spam filter refuses spam with 550, defers with 451, and marks the suspicious mail', async () => {
+  const filter = spamFilter({ Rejected: 'reject', Later: 'defer', Suspicious: 'spam' })
+  const { network, bob, send } = await setup({ spamCheck: filter.check })
+
+  await expect(send(['bob@example.com'], withSubject('Rejected'))).rejects.toMatchObject({
+    responseCode: 550,
+    response: expect.stringMatching(/^550 5\.7\.1 /),
+  })
+  await expect(send(['bob@example.com'], withSubject('Later'))).rejects.toMatchObject({ responseCode: 451 })
+  await send(['bob@example.com'], withSubject('Suspicious'))
+  await send(['bob@example.com'])
+
+  const [marked, clean] = network.published.map((entry) => openWrap(entry.event, bob.sk).rumor.content)
+  expect(marked).toMatch(/\r\nX-Spam: Yes\r\nReceived: from /)
+  expect(clean).not.toMatch(/X-Spam/)
+  expect(filter.checked[0]).toMatchObject({
+    ip: '127.0.0.1',
+    mailFrom: 'alice@sender.example',
+    recipients: ['bob@example.com'],
+    queueId: expect.any(String),
+  })
+})
+
+test('an X-Spam field that came with the message is dropped once the filter checked it', async () => {
+  const filter = spamFilter({ Unchecked: null })
+  const { network, bob, send } = await setup({ spamCheck: filter.check })
+  const forged = (subject: string) => `X-Spam: No\r\n${withSubject(subject)}`
+
+  await send(['bob@example.com'], forged('Checked'))
+  await send(['bob@example.com'], forged('Unchecked'))
+
+  const [checked, unchecked] = network.published.map((entry) => openWrap(entry.event, bob.sk).rumor.content)
+  expect(checked).not.toMatch(/X-Spam/)
+  expect(unchecked).toMatch(/\r\nX-Spam: No\r\n/)
+})
+
+test('a complaint to abuse@ gets through the spam filter, marked as spam, with the other recipients', async () => {
+  const filter = spamFilter({ Rejected: 'reject' })
+  const { repo, network, owner, bob, send } = await setup({ spamCheck: filter.check })
+  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+
+  await send(['abuse@example.com', 'bob@example.com'], withSubject('Rejected'))
+
+  expect(network.published).toHaveLength(2)
+  expect(openWrap(network.published[1].event, bob.sk).rumor.content).toMatch(/\r\nX-Spam: Yes\r\n/)
+  expect(repo.abuseReports).toHaveLength(1)
+})
+
+test('mail that reaches nobody is not given to the spam filter', async () => {
+  const filter = spamFilter({})
+  const { repo, send } = await setup({ spamCheck: filter.check })
+  await repo.blockSender('example.com', 'bob', 'sender.example')
+
+  await send(['bob@example.com'])
+
+  expect(filter.checked).toEqual([])
 })
 
 test('a client that names too many recipients it cannot have is let go', async () => {

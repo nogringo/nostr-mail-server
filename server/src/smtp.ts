@@ -18,13 +18,15 @@ import {
   MAX_INLINE_MIME_BYTES,
   wrapInboundEmail,
 } from './inbound.js'
-import { decodedField } from './mime.js'
+import { decodedField, removeFields } from './mime.js'
 import { QuotaKeeper } from './quotas.js'
 import type { Inbox, RelayNetwork } from './relays.js'
+import { blocksSender, senderNames } from './senders.js'
 import type { SettingsStore } from './settings.js'
 import { type KeySigner, localSigner, SignerRefusal, SignerUnavailable } from './signer.js'
+import { NO_SPAM_CHECK, type SpamCheck, type SpamResult } from './spam.js'
 import type { TlsCredentials } from './tls.js'
-import type { AppConfig, Domain, DomainRepository } from './types.js'
+import type { AppConfig, Domain, DomainRepository, MailCount } from './types.js'
 
 const MAX_RECIPIENTS = 50
 // A public address opens this many connections at once at most. Private ones, a proxy on the host for
@@ -38,6 +40,8 @@ const MAX_REFUSED_RECIPIENTS = 20
 const SOCKET_TIMEOUT_MS = 5 * 60 * 1000
 // The From and Subject an abuse report is listed with on the site.
 const MAX_LISTED_CHARS = 300
+// Rspamd's own field, which clients file mail by: one the sender wrote is dropped once the filter checked.
+const SPAM_FIELD = 'X-Spam'
 
 // The key that writes the mail to Nostr, and the Blossom servers it lists.
 interface Writer {
@@ -53,10 +57,24 @@ interface Target {
 
 type Recipient = Target & Inbox
 
+// A stored address counts its mail, and drops the mail of the senders it blocks.
+interface StoredAddress {
+  domain: string
+  localPart: string
+  blockedSenders: string[]
+}
+
 interface Found {
   targets: Target[]
   // The catch-all domain that creates the address once a message to it is delivered.
   catchingDomain?: Domain
+  address?: StoredAddress
+}
+
+// What one recipient of the transaction stands for: the keys it reaches, none for a disabled address.
+interface Delivery {
+  pubkeys: string[]
+  address?: StoredAddress
 }
 
 interface CaughtAddress {
@@ -93,16 +111,19 @@ export function createSmtpServer(
     signers = new DomainSigners(),
     quotas = new QuotaKeeper(repo, settings, adminPubkeys),
     dnsbl = NO_DNSBL,
+    spamCheck = NO_SPAM_CHECK,
   }: {
     logger?: SmtpLogger
     tls?: TlsCredentials
     signers?: DomainSigners
     quotas?: QuotaKeeper
     dnsbl?: DnsblCheck
+    spamCheck?: SpamCheck
   } = {},
 ): SMTPServer {
   // Keyed by envelope, which the server replaces for every transaction.
   const recipients = new WeakMap<SMTPServerEnvelope, Recipient[]>()
+  const deliveries = new WeakMap<SMTPServerEnvelope, Delivery[]>()
   const abuseDomains = new WeakMap<SMTPServerEnvelope, Set<string>>()
   const caughtAddresses = new WeakMap<SMTPServerEnvelope, CaughtAddress[]>()
   const refusedRecipients = new WeakMap<SMTPServerSession, number>()
@@ -181,6 +202,16 @@ export function createSmtpServer(
       const caught = caughtAddresses.get(session.envelope) ?? []
       caughtAddresses.set(session.envelope, [...caught, { domain: catchingDomain, localPart: parsed.localPart }])
     }
+
+    const listed = deliveries.get(session.envelope) ?? []
+    const stored = found.address
+    const named = stored && listed.some((other) => other.address && sameAddress(other.address, stored))
+    if (!named) {
+      deliveries.set(session.envelope, [
+        ...listed,
+        { pubkeys: targets.map((target) => target.pubkey), address: stored },
+      ])
+    }
   }
 
   async function findTargets(name: string, localPart: string): Promise<Found | null> {
@@ -192,9 +223,10 @@ export function createSmtpServer(
       if (!(await catchesAddress(repo, quotas, domain, localPart))) return null
       return { targets: [{ writer: domainWriter(domain), pubkey: domain.pubkey }], catchingDomain: domain }
     }
+    const address = mailbox.stored ? { domain: name, localPart, blockedSenders: mailbox.blockedSenders } : undefined
     // Accepted like the others, so the sender cannot tell the address is disabled.
-    if (!mailbox.enabled) return { targets: [] }
-    return { targets: mailbox.pubkeys.map((pubkey) => ({ writer: domainWriter(domain), pubkey })) }
+    if (!mailbox.enabled) return { targets: [], address }
+    return { targets: mailbox.pubkeys.map((pubkey) => ({ writer: domainWriter(domain), pubkey })), address }
   }
 
   // A complaint reaches the admins, and the owner of the domain while it has one,
@@ -217,11 +249,45 @@ export function createSmtpServer(
   async function createCaughtAddresses(session: SMTPServerSession): Promise<void> {
     for (const { domain, localPart } of caughtAddresses.get(session.envelope) ?? []) {
       try {
-        await catchAddress(repo, quotas, domain, localPart)
+        if (await catchAddress(repo, quotas, domain, localPart)) {
+          await repo.countMail(domain.domain, localPart, 'received')
+        }
       } catch (error) {
         logger.error({ session: session.id, error }, 'A caught address could not be created')
       }
     }
+  }
+
+  // A count that fails to go up only misses from the site: the message is handled already.
+  async function countMail(session: SMTPServerSession, handled: Delivery[], count: MailCount): Promise<void> {
+    for (const { address } of handled) {
+      if (!address) continue
+      try {
+        await repo.countMail(address.domain, address.localPart, count)
+      } catch (error) {
+        logger.error({ session: session.id, error }, 'The mail of an address could not be counted')
+      }
+    }
+  }
+
+  // A complaint gets through whatever the filter says, marked as spam.
+  async function checkSpam(message: Buffer, session: SMTPServerSession, mailFrom: string): Promise<SpamResult | null> {
+    const result = await spamCheck(message, {
+      ip: session.remoteAddress,
+      helo: session.hostNameAppearsAs,
+      hostname: session.clientHostname.startsWith('[') ? null : session.clientHostname,
+      mailFrom,
+      recipients: session.envelope.rcptTo.map((recipient) => recipient.address),
+      queueId: session.id,
+    })
+    if (!result || abuseDomains.has(session.envelope)) return result
+
+    if (result.verdict === 'reject') {
+      logger.info({ session: session.id, score: result.score }, 'Rejected an email as spam')
+      throw smtpError(550, '5.7.1 This message looks like spam')
+    }
+    if (result.verdict === 'defer') throw smtpError(451, '4.7.1 This message cannot be taken now, try again later')
+    return result
   }
 
   async function deliver(stream: SMTPServerDataStream, session: SMTPServerSession): Promise<string> {
@@ -230,7 +296,6 @@ export function createSmtpServer(
       throw smtpError(552, `5.3.4 Messages are limited to ${settings.current.maxMessageBytes} bytes`)
     }
 
-    const targets = recipients.get(session.envelope) ?? []
     const mailFrom = session.envelope.mailFrom ? session.envelope.mailFrom.address : ''
     const authentication = await authenticateMessage(
       message,
@@ -247,9 +312,24 @@ export function createSmtpServer(
       throw smtpError(550, `5.7.1 The DMARC policy of ${rejection.domain} rejects this message`)
     }
 
+    const accepted = recipients.get(session.envelope) ?? []
+    const named = deliveries.get(session.envelope) ?? []
+    const senders = senderNames(message, mailFrom)
+    const blocked = named.filter(
+      ({ pubkeys, address }) => address && (!pubkeys.length || blocksSender(address.blockedSenders, senders)),
+    )
+    const delivered = named.filter((delivery) => !blocked.includes(delivery))
+    const reached = new Set(delivered.flatMap((delivery) => delivery.pubkeys))
+    const targets = accepted.filter((recipient) => reached.has(recipient.pubkey))
+
+    const filtered =
+      targets.length || abuseDomains.has(session.envelope) ? await checkSpam(message, session, mailFrom) : null
+    const spam = filtered !== null && filtered.verdict !== 'ham'
+    const results = authentication.headers + (spam ? `${SPAM_FIELD}: Yes\r\n` : '')
+    const received = removeForgedResults(message, mxHost)
     const mime = Buffer.concat([
-      Buffer.from(traceHeaders(session, mailFrom, mxHost, authentication.headers)),
-      removeForgedResults(message, mxHost),
+      Buffer.from(traceHeaders(session, mailFrom, mxHost, results)),
+      filtered ? removeFields(received, SPAM_FIELD) : received,
     ])
     const emailId = emailIdOf(message)
     // Kept before going to Nostr, so the site has the report even while the relays fail.
@@ -265,10 +345,11 @@ export function createSmtpServer(
       logger.info({ session: session.id, domain, emailId }, 'Kept an abuse report')
     }
     if (!targets.length) {
+      await countMail(session, blocked, 'blocked')
       // Only a complaint can reach nobody over Nostr: the copy above is then all there is.
       if (abuseDomains.has(session.envelope)) return 'Kept on this server'
 
-      logger.info({ session: session.id, emailId }, 'Dropped an email for a disabled address')
+      logger.info({ session: session.id, emailId }, 'Dropped an email for a disabled address or a blocked sender')
       return 'Delivered over Nostr'
     }
 
@@ -279,9 +360,9 @@ export function createSmtpServer(
       body: mime.length < maxInlineBytes ? { mime: mime.toString('utf8') } : { blob: await storeBlob(mime, targets) },
     }
 
-    let delivered: boolean[]
+    let published: boolean[]
     try {
-      delivered = await Promise.all(
+      published = await Promise.all(
         targets.map(async ({ writer, pubkey, relays: inboxRelays }) => {
           const wrap = await wrapInboundEmail(email, writer.signer, pubkey)
           const accepted = await relays.publish(inboxRelays, wrap, writer.signer)
@@ -294,9 +375,11 @@ export function createSmtpServer(
       throw smtpError(451, '4.4.0 The key of the recipient domain is not available, try again later')
     }
 
-    if (delivered.includes(false)) {
+    if (published.includes(false)) {
       throw smtpError(451, '4.4.0 The recipient relays did not take the message, try again later')
     }
+    await countMail(session, blocked, 'blocked')
+    await countMail(session, delivered, 'received')
     await createCaughtAddresses(session)
 
     logger.info(
@@ -399,6 +482,10 @@ function traceHeaders(session: SMTPServerSession, mailFrom: string, mxHost: stri
     `\tby ${mxHost} with ${session.transmissionType} id ${session.id};\r\n` +
     `\t${date}\r\n`
   )
+}
+
+function sameAddress(left: StoredAddress, right: StoredAddress): boolean {
+  return left.domain === right.domain && left.localPart === right.localPart
 }
 
 function smtpError(responseCode: number, message: string): SmtpError {

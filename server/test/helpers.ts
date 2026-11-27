@@ -34,6 +34,7 @@ import type {
   DomainSummary,
   KeyPair,
   KeyQuotas,
+  MailCount,
   MxRecord,
   NewAbuseReport,
   NewAddress,
@@ -109,6 +110,8 @@ export interface StoredAbuseReport {
   adminDeleted: boolean
   ownerDeleted: boolean
 }
+
+const NEW_ADDRESS_STATE = { receivedCount: 0, blockedCount: 0, sentCount: 0, blockedSenders: [] as string[] }
 
 export class MemoryDomainRepository implements DomainRepository {
   readonly domains = new Map<string, Domain>()
@@ -412,6 +415,8 @@ export class MemoryDomainRepository implements DomainRepository {
     this.assertAvailable()
     const existing = this.addresses.get(key(input.domain, input.localPart))
     const address = {
+      ...NEW_ADDRESS_STATE,
+      ...existing,
       ...input,
       createdBy:
         existing?.pubkeys.join() === input.pubkeys.join() ? existing.createdBy : (input.createdBy ?? input.ownerPubkey),
@@ -431,7 +436,7 @@ export class MemoryDomainRepository implements DomainRepository {
     const settings = { private: input.private ?? false, enabled: input.enabled ?? true }
     const address = existing
       ? { ...existing, ...settings }
-      : { ...input, ...settings, createdAt: new Date().toISOString() }
+      : { ...NEW_ADDRESS_STATE, ...input, ...settings, createdAt: new Date().toISOString() }
     this.addresses.set(key(input.domain, input.localPart), address)
     return address
   }
@@ -442,6 +447,7 @@ export class MemoryDomainRepository implements DomainRepository {
     if (this.deletedAddresses.has(key(domain.domain, localPart))) return false
 
     this.addresses.set(key(domain.domain, localPart), {
+      ...NEW_ADDRESS_STATE,
       domain: domain.domain,
       localPart,
       pubkeys: [domain.pubkey],
@@ -492,6 +498,28 @@ export class MemoryDomainRepository implements DomainRepository {
       }
     }
     return allowed
+  }
+
+  async countMail(domain: string, localPart: string, count: MailCount): Promise<void> {
+    this.assertAvailable()
+    const address = this.addresses.get(key(domain, localPart))
+    if (address) address[`${count}Count`]++
+  }
+
+  async blockSender(domain: string, localPart: string, sender: string): Promise<void> {
+    this.assertAvailable()
+    const address = this.addresses.get(key(domain, localPart))
+    if (!address) throw new Error('No such address')
+    if (!address.blockedSenders.includes(sender)) address.blockedSenders = [...address.blockedSenders, sender].sort()
+  }
+
+  async unblockSender(domain: string, localPart: string, sender: string): Promise<boolean> {
+    this.assertAvailable()
+    const address = this.addresses.get(key(domain, localPart))
+    if (!address?.blockedSenders.includes(sender)) return false
+
+    address.blockedSenders = address.blockedSenders.filter((other) => other !== sender)
+    return true
   }
 
   async hasOutboundMessage(wrapId: string): Promise<boolean> {

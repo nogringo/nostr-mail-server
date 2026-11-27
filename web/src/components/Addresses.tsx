@@ -44,6 +44,21 @@ export default function Addresses({ domain, api, ownPubkey }: Props) {
     keep(await api.putAddress(domain, localPart, [pubkey], { private: isPrivate }))
   }
 
+  async function addRandom({ pubkey, isPrivate }: RandomAddress) {
+    keep(await api.addRandomAddress(domain, [pubkey], { private: isPrivate }))
+  }
+
+  function senders(address: Address): Senders {
+    return {
+      blocked: address.blockedSenders,
+      onBlock: async (sender) => keep(await api.blockSender(domain, address.localPart, sender)),
+      onUnblock: async (sender) => {
+        await api.unblockSender(domain, address.localPart, sender)
+        setAddresses((list) => list.map((other) => withoutSender(other, address.localPart, sender)))
+      },
+    }
+  }
+
   async function save(address: Address, pubkeys: string[], settings: AddressSettings = {}) {
     keep(
       await api.putAddress(domain, address.localPart, pubkeys, {
@@ -116,12 +131,14 @@ export default function Addresses({ domain, api, ownPubkey }: Props) {
                 ownPubkey,
                 onSave: (pubkeys) => save(address, pubkeys),
               }}
+              counts={address}
+              senders={senders(address)}
             />
           )
         })}
       </ul>
       <ErrorText>{error}</ErrorText>
-      <AddressForm domains={[domain]} defaultPubkey={ownNpub} onAdd={add} />
+      <AddressForm domains={[domain]} defaultPubkey={ownNpub} onAdd={add} onAddRandom={addRandom} />
       {deleted.length > 0 && <DeletedAddresses deleted={deleted} onAllow={allow} />}
     </div>
   )
@@ -194,6 +211,24 @@ interface Keys {
   onSave: (pubkeys: string[]) => Promise<void>
 }
 
+// Each throws when the server refuses.
+export interface Senders {
+  blocked: string[]
+  onBlock: (sender: string) => Promise<void>
+  onUnblock: (sender: string) => Promise<void>
+}
+
+type Counts = Pick<Address, 'receivedCount' | 'blockedCount' | 'sentCount'>
+
+export function withoutSender<T extends Pick<Address, 'localPart' | 'blockedSenders'>>(
+  address: T,
+  localPart: string,
+  sender: string,
+): T {
+  if (address.localPart !== localPart) return address
+  return { ...address, blockedSenders: address.blockedSenders.filter((other) => other !== sender) }
+}
+
 export function AddressRow({
   address,
   deliveredTo,
@@ -203,6 +238,8 @@ export function AddressRow({
   onToggleEnabled,
   onRemove,
   keys,
+  counts,
+  senders,
 }: {
   address: string
   deliveredTo: string
@@ -212,11 +249,15 @@ export function AddressRow({
   onToggleEnabled?: () => Promise<void>
   onRemove?: () => Promise<void>
   keys?: Keys
+  counts?: Counts
+  senders?: Senders
 }) {
   const t = useMessages()
   const [pending, setPending] = useState<'privacy' | 'state' | 'removal' | null>(null)
   const [editingKeys, setEditingKeys] = useState(false)
+  const [editingSenders, setEditingSenders] = useState(false)
   const keysId = useId()
+  const sendersId = useId()
 
   async function run(action: 'privacy' | 'state' | 'removal', task: () => Promise<void>) {
     setPending(action)
@@ -234,6 +275,11 @@ export function AddressRow({
             {!enabled && <Tag>{t.addresses.disabled}</Tag>}
           </p>
           <p className="text-muted text-sm">{t.common.deliveredTo(deliveredTo)}</p>
+          {counts && (
+            <p className="text-muted text-sm">
+              {t.addresses.counts(counts.receivedCount, counts.blockedCount, counts.sentCount)}
+            </p>
+          )}
         </div>
         <div className="-ml-1.5 flex shrink-0 flex-wrap items-center gap-1 sm:ml-0">
           <CopyButton text={address} label={address} />
@@ -271,6 +317,18 @@ export function AddressRow({
               {t.addresses.keys}
             </button>
           )}
+          {senders && (
+            <button
+              type="button"
+              onClick={() => setEditingSenders(!editingSenders)}
+              aria-expanded={editingSenders}
+              aria-controls={sendersId}
+              aria-label={t.addresses.sendersLabel(address)}
+              className={`${ACTION} hover:text-ink`}
+            >
+              {t.addresses.senders(senders.blocked.length)}
+            </button>
+          )}
           {onRemove && (
             <button
               type="button"
@@ -285,6 +343,7 @@ export function AddressRow({
         </div>
       </div>
       {keys && editingKeys && <KeyEditor id={keysId} address={address} keys={keys} />}
+      {senders && editingSenders && <SenderEditor id={sendersId} address={address} senders={senders} />}
     </li>
   )
 }
@@ -374,6 +433,80 @@ function KeyEditor({ id, address, keys }: { id: string; address: string; keys: K
   )
 }
 
+function SenderEditor({ id, address, senders }: { id: string; address: string; senders: Senders }) {
+  const t = useMessages()
+  const [sender, setSender] = useState('')
+  const [pending, setPending] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const inputId = useId()
+
+  async function run(task: () => Promise<void>, action: string): Promise<boolean> {
+    setPending(action)
+    setError(null)
+    try {
+      await task()
+      return true
+    } catch (failure) {
+      setError(describeError(failure, t.errors))
+      return false
+    } finally {
+      setPending(null)
+    }
+  }
+
+  async function block(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const value = sender.trim()
+    if (value && (await run(() => senders.onBlock(value), 'block'))) setSender('')
+  }
+
+  return (
+    <div id={id} className="mt-3 border-rule border-t pt-3">
+      <p className="max-w-xl text-muted text-sm">{t.addresses.sendersNote}</p>
+      {senders.blocked.length > 0 && (
+        <ul className="mt-3 space-y-1">
+          {senders.blocked.map((blocked) => (
+            <li key={blocked} className="flex items-start justify-between gap-3">
+              <span className="min-w-0 break-all font-mono text-sm leading-6">{blocked}</span>
+              <button
+                type="button"
+                onClick={() => run(() => senders.onUnblock(blocked), blocked)}
+                disabled={pending !== null}
+                aria-label={t.addresses.unblockLabel(blocked, address)}
+                className={`${ACTION} shrink-0 hover:text-ink`}
+              >
+                {pending === blocked ? t.addresses.unblocking : t.addresses.unblock}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={block} className="mt-3">
+        <label htmlFor={inputId} className="block text-sm">
+          {t.addresses.newSender}
+        </label>
+        <div className="mt-1 flex flex-wrap gap-2">
+          <input
+            id={inputId}
+            type="text"
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={t.addresses.senderPlaceholder}
+            value={sender}
+            onChange={(event) => setSender(event.target.value)}
+            className="min-w-0 flex-1 basis-64 rounded-md border border-rule bg-surface px-3 py-2 font-mono text-sm"
+          />
+          <Button type="submit" variant="secondary" disabled={!sender.trim() || pending !== null}>
+            {pending === 'block' ? t.addresses.blocking : t.addresses.block}
+          </Button>
+        </div>
+      </form>
+      <ErrorText>{error}</ErrorText>
+    </div>
+  )
+}
+
 function Tag({ children }: { children: string }) {
   return (
     <span className="ml-2 whitespace-nowrap rounded border border-rule px-1.5 py-px font-sans text-muted text-xs">
@@ -389,41 +522,57 @@ export interface NewAddress {
   isPrivate: boolean
 }
 
+// The server picks its name.
+export type RandomAddress = Omit<NewAddress, 'localPart'>
+
 // Without a default pubkey, the form does not ask which key the address delivers to.
 export function AddressForm({
   domains,
   defaultPubkey,
   onAdd,
+  onAddRandom,
 }: {
   domains: string[]
   defaultPubkey?: string
   onAdd: (address: NewAddress) => Promise<void>
+  onAddRandom: (address: RandomAddress) => Promise<void>
 }) {
   const t = useMessages()
   const [localPart, setLocalPart] = useState('')
   const [domain, setDomain] = useState(domains[0])
   const [pubkey, setPubkey] = useState(defaultPubkey ?? '')
   const [isPrivate, setIsPrivate] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<'name' | 'random' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
   const asksPubkey = defaultPubkey !== undefined
-  const ready = localPart.trim() !== '' && (!asksPubkey || pubkey.trim() !== '')
+  const hasPubkey = !asksPubkey || pubkey.trim() !== ''
+  const ready = localPart.trim() !== '' && hasPubkey
+
+  async function run(action: 'name' | 'random', task: () => Promise<void>) {
+    setPending(action)
+    setError(null)
+    try {
+      await task()
+    } catch (failure) {
+      setError(describeError(failure, t.errors))
+    } finally {
+      setPending(null)
+    }
+  }
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!ready) return
 
-    setBusy(true)
-    setError(null)
-    try {
+    await run('name', async () => {
       await onAdd({ domain, localPart: localPart.trim().toLowerCase(), pubkey: pubkey.trim(), isPrivate })
       setLocalPart('')
-    } catch (failure) {
-      setError(describeError(failure, t.errors))
-    } finally {
-      setBusy(false)
-    }
+    })
+  }
+
+  function addRandom() {
+    if (hasPubkey) void run('random', () => onAddRandom({ domain, pubkey: pubkey.trim(), isPrivate }))
   }
 
   return (
@@ -497,11 +646,22 @@ export function AddressForm({
         </span>
       </label>
       <div className="flex flex-wrap items-center gap-4">
-        <Button type="submit" variant="secondary" disabled={!ready || busy}>
-          {busy ? t.addresses.adding : t.addresses.add}
+        <Button type="submit" variant="secondary" disabled={!ready || pending !== null}>
+          {pending === 'name' ? t.addresses.adding : t.addresses.add}
+        </Button>
+        <Button
+          variant="quiet"
+          onClick={addRandom}
+          disabled={!hasPubkey || pending !== null}
+          aria-describedby={`${id}-random`}
+        >
+          {pending === 'random' ? t.addresses.adding : t.addresses.addRandom}
         </Button>
         <ErrorText>{error}</ErrorText>
       </div>
+      <p id={`${id}-random`} className="text-muted text-sm">
+        {t.addresses.randomNote}
+      </p>
     </form>
   )
 }

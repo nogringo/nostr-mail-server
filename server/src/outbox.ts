@@ -1,4 +1,5 @@
 import type { NostrEvent } from 'nostr-tools/pure'
+import { parseEmailAddress } from './address.js'
 import { AUTH_TAG_BYTES, type BlobStore, decryptBlob } from './blossom.js'
 import { deliveryReport, type FailedRecipient } from './bounce.js'
 import { DomainSigners } from './bunker.js'
@@ -30,6 +31,9 @@ export const MAX_WRAP_AGE_SECONDS = 2 * 24 * 3600 + GIVE_UP_MS / 1000
 const KEEP_MS = 7 * 24 * 3600_000
 // A client may upload a blob well before its wrap gets through, a bunker that is away for instance.
 const UNCLAIMED_BLOB_MS = 24 * 3600_000
+
+// The wrap is not taken for now: the client sends it again later.
+export class RateLimited extends Error {}
 
 export interface OutboxLogger {
   info(details: object, message: string): void
@@ -125,13 +129,14 @@ export class Outbox {
   }
 
   // Returns why the wrap is refused, or null once it is queued or was handled before. A wrap that fails to
-  // be checked is not seen: the relays send it again with the next subscription.
-  receive(wrap: NostrEvent, bridgePubkey: string): Promise<string | null> {
+  // be checked is not seen: the relays send it again with the next subscription. The IP address is the
+  // client's, unknown for the wraps read from other relays.
+  receive(wrap: NostrEvent, bridgePubkey: string, ip?: string): Promise<string | null> {
     const handling = this.handling.get(wrap.id)
     if (handling) return handling
     if (this.seen.has(wrap.id) || checkWrapDate(wrap)) return Promise.resolve(null)
 
-    const answer = this.queue(wrap, bridgePubkey)
+    const answer = this.queue(wrap, bridgePubkey, ip)
       .then((refusal) => {
         this.seen.set(wrap.id, wrap.created_at)
         return refusal
@@ -181,7 +186,7 @@ export class Outbox {
     )
   }
 
-  private async queue(wrap: NostrEvent, bridgePubkey: string): Promise<string | null> {
+  private async queue(wrap: NostrEvent, bridgePubkey: string, ip?: string): Promise<string | null> {
     if (await this.repo.hasOutboundMessage(wrap.id)) return null
     const domain = await this.repo.findVerifiedDomainByBridgePubkey(bridgePubkey)
     if (!domain) return null
@@ -192,6 +197,7 @@ export class Outbox {
       await checkSender(this.repo, domain, email)
       const quota = await this.quotas.exceededRecipients(domain, email.recipients.length)
       if (quota !== null) throw new Refusal(`${domain.domain} sends mail to ${quota} recipients a day at most`)
+      await this.checkIpQuota(email, ip)
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
 
@@ -209,9 +215,23 @@ export class Outbox {
       blobSha256,
     })
     await this.quotas.recordRecipients(domain, email.recipients.length)
+    if (ip) this.quotas.recordIpRecipients(ip, email.recipients.length)
+    const sender = parseEmailAddress(email.mailFrom)
+    if (sender) await this.repo.countMail(domain.domain, sender.localPart, 'sent')
     this.logger.info({ wrapId: wrap.id, domain: domain.domain, recipients: email.recipients.length }, 'Queued an email')
     void this.deliverDue().catch((error) => this.logger.error({ error }, 'The outbox could not deliver'))
     return null
+  }
+
+  // A mail that could never fit in the hourly quota is refused, one that fits later waits.
+  private async checkIpQuota(email: OutboundEmail, ip: string | undefined): Promise<void> {
+    const recipients = email.recipients.length
+    const quota = ip ? await this.quotas.exceededIpRecipients(email.senderPubkey, ip, recipients) : null
+    if (quota === null) return
+
+    const limit = `One IP address sends mail to ${quota} recipients an hour at most`
+    if (recipients > quota) throw new Refusal(limit)
+    throw new RateLimited(`${limit}, try again later`)
   }
 
   private async attempt(message: OutboundMessage): Promise<void> {

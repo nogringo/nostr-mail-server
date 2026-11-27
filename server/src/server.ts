@@ -16,6 +16,7 @@ import { NostrRelayNetwork } from './relays.js'
 import { PgDomainRepository } from './repository.js'
 import { SettingsStore } from './settings.js'
 import { createSmtpServer } from './smtp.js'
+import { createRspamdCheck, NO_SPAM_CHECK } from './spam.js'
 import { readTls, reloadTls } from './tls.js'
 
 const config = loadConfig()
@@ -42,7 +43,14 @@ const smtp = createSmtpServer(
   createAuthResolver(config.dnsServers),
   settings,
   { ...config, serverPrivateKey: serverKey.privateKey },
-  { logger: smtpLogger, tls, signers, quotas, dnsbl: createDnsblCheck(config.dnsServers, smtpLogger) },
+  {
+    logger: smtpLogger,
+    tls,
+    signers,
+    quotas,
+    dnsbl: createDnsblCheck(config.dnsServers, smtpLogger),
+    spamCheck: config.rspamdUrl ? createRspamdCheck(config.rspamdUrl, smtpLogger) : NO_SPAM_CHECK,
+  },
 )
 const tlsReload = config.tls && tls ? reloadTls(smtp, config.tls, tls, smtpLogger) : null
 // The address of this server should resolve back to MX_HOST, the name it greets with.

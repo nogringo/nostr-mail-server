@@ -90,6 +90,10 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '022_add_blobs.sql',
       '023_add_ip_quota.sql',
       '024_add_dnsbl_zones.sql',
+      '025_drop_dead_relay.sql',
+      '026_add_address_counts.sql',
+      '027_create_blocked_senders.sql',
+      '028_add_ip_sending_quota.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -179,6 +183,10 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       createdBy: ALICE,
       private: false,
       enabled: true,
+      receivedCount: 0,
+      blockedCount: 0,
+      sentCount: 0,
+      blockedSenders: [],
       createdAt: expect.any(String),
     })
 
@@ -222,6 +230,38 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     expect(await repo.allowDeletedAddresses('example.com', 'alice')).toBe(0)
     expect(await repo.allowDeletedAddresses('example.com')).toBe(1)
     expect(await repo.listDeletedAddresses('example.com')).toEqual([])
+  })
+
+  test('counts the mail of an address and blocks senders on it, both kept until it is deleted', async () => {
+    const news = { domain: 'example.com', localPart: 'news', pubkeys: [BOB], ownerPubkey: ALICE }
+    await repo.putAddress(news)
+    for (const count of ['received', 'received', 'blocked', 'sent'] as const) {
+      await repo.countMail('example.com', 'news', count)
+    }
+    await repo.countMail('example.com', 'nobody', 'sent')
+    await repo.blockSender('example.com', 'news', 'spam.example')
+    await repo.blockSender('example.com', 'news', 'a@promo.example')
+    await repo.blockSender('example.com', 'news', 'spam.example')
+
+    const kept = {
+      receivedCount: 2,
+      blockedCount: 1,
+      sentCount: 1,
+      blockedSenders: ['a@promo.example', 'spam.example'],
+    }
+    expect(await repo.findAddress('example.com', 'news')).toMatchObject(kept)
+    expect(await repo.putAddress({ ...news, pubkeys: [CAROL] })).toMatchObject(kept)
+    expect(await repo.unblockSender('example.com', 'news', 'spam.example')).toBe(true)
+    expect(await repo.unblockSender('example.com', 'news', 'spam.example')).toBe(false)
+    expect((await repo.listAddresses('example.com')).find((address) => address.localPart === 'news')).toMatchObject({
+      blockedSenders: ['a@promo.example'],
+    })
+
+    expect(await repo.deleteAddress('example.com', 'news')).toBe(true)
+    expect(await repo.allowDeletedAddresses('example.com', 'news')).toBe(1)
+    expect(await repo.putAddress(news)).toMatchObject({ receivedCount: 0, sentCount: 0, blockedSenders: [] })
+    await repo.deleteAddress('example.com', 'news')
+    await repo.allowDeletedAddresses('example.com', 'news')
   })
 
   test('sets the catch-all of a claim', async () => {
@@ -357,7 +397,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       maxMessageBytes: 25 * 1024 * 1024,
       maxBlobStorageBytes: 1024 * 1024 * 1024,
       blossomServers: ['https://blossom.nmail.li', 'https://blossom.yakihonne.com', 'https://blossom.ditto.pub'],
-      domainRelays: ['wss://relay.nmail.li/', 'wss://relay.ditto.pub/', 'wss://nos.lol/', 'wss://relay.primal.net/'],
+      domainRelays: ['wss://relay.nmail.li/', 'wss://relay.ditto.pub/', 'wss://relay.primal.net/'],
       domainBlossomServer: null,
       indexerRelays: ['wss://purplepag.es/', 'wss://user.kindpag.es/', 'wss://indexer.coracle.social/'],
       dnsblZones: [],
@@ -368,6 +408,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
         recipientsPerDay: null,
         keysPerAddress: null,
         addressesPerIpPerHour: null,
+        recipientsPerIpPerHour: null,
       },
       retiredDomainRelays: {},
     })
@@ -388,6 +429,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
         recipientsPerDay: null,
         keysPerAddress: 3,
         addressesPerIpPerHour: 20,
+        recipientsPerIpPerHour: 100,
       },
       retiredDomainRelays: { 'wss://relay.nmail.li/': '2026-10-28T12:00:00.000Z' },
     }

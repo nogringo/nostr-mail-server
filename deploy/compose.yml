@@ -33,10 +33,38 @@ services:
       SMTP_PORT: 2525
       TLS_CERT_FILE: /caddy/caddy/certificates/acme-v02.api.letsencrypt.org-directory/${SITE_HOST}/${SITE_HOST}.crt
       TLS_KEY_FILE: /caddy/caddy/certificates/acme-v02.api.letsencrypt.org-directory/${SITE_HOST}/${SITE_HOST}.key
+      RSPAMD_URL: http://rspamd:11333
+      # Unbound, so that the blocklists answer, then Docker's own resolver while Unbound does not.
+      DNS_SERVERS: 192.0.2.254,127.0.0.11
     ports:
       - "25:2525"
     volumes:
       - caddy-data:/caddy:ro
+    networks:
+      - default
+      - resolver
+
+  rspamd:
+    image: rspamd/rspamd:4.3.1
+    restart: unless-stopped
+    depends_on:
+      - unbound
+    volumes:
+      - ./rspamd:/etc/rspamd/local.d:ro
+      - rspamd-data:/var/lib/rspamd
+    networks:
+      - default
+      - resolver
+
+  unbound:
+    image: alpinelinux/unbound:latest
+    restart: unless-stopped
+    volumes:
+      - ./unbound.conf:/etc/unbound/unbound.conf:ro
+    networks:
+      resolver:
+        # Rspamd and the server name their resolver by address.
+        ipv4_address: 192.0.2.254
 
   web:
     build: ../web
@@ -52,7 +80,14 @@ services:
       - caddy-data:/data
       - caddy-config:/config
 
+networks:
+  resolver:
+    ipam:
+      config:
+        - subnet: 192.0.2.0/24
+
 volumes:
   postgres:
   caddy-data:
   caddy-config:
+  rspamd-data:

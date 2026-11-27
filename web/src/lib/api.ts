@@ -85,6 +85,7 @@ export type QuotaName =
   | 'recipientsPerDay'
   | 'keysPerAddress'
   | 'addressesPerIpPerHour'
+  | 'recipientsPerIpPerHour'
 
 export const QUOTA_NAMES: QuotaName[] = [
   'addresses',
@@ -93,6 +94,7 @@ export const QUOTA_NAMES: QuotaName[] = [
   'recipientsPerDay',
   'keysPerAddress',
   'addressesPerIpPerHour',
+  'recipientsPerIpPerHour',
 ]
 
 // What a key may do, null for no limit. The admins have none.
@@ -122,6 +124,12 @@ export interface Address {
   private: boolean
   // Mail to it is taken and dropped, without the sender knowing. It still sends.
   enabled: boolean
+  // Mail delivered to its keys, mail it dropped, and mail sent from it.
+  receivedCount: number
+  blockedCount: number
+  sentCount: number
+  // Mail from these addresses, or from these domains and their subdomains, is dropped.
+  blockedSenders: string[]
   createdAt: string
 }
 
@@ -244,6 +252,7 @@ export function createApi(
     `${domainPath(name)}/addresses/${encodeURIComponent(localPart)}`
   const createdAddressPath = (name: string, localPart: string) =>
     `/addresses/${encodeURIComponent(name)}/${encodeURIComponent(localPart)}`
+  const senderPath = (path: string, sender: string) => `${path}/blocked-senders/${encodeURIComponent(sender)}`
 
   return {
     listDomains: (): Promise<DomainList> => call('GET', '/domains'),
@@ -270,8 +279,17 @@ export function createApi(
       pubkeys: string[],
       settings: AddressSettings,
     ): Promise<Address> => (await call('PUT', addressPath(name, localPart), { pubkeys, ...settings })).address,
+    // The server picks a name nobody holds.
+    addRandomAddress: async (name: string, pubkeys: string[], settings: AddressSettings): Promise<Address> =>
+      (await call('POST', `${domainPath(name)}/addresses`, { pubkeys, ...settings })).address,
     removeAddress: async (name: string, localPart: string): Promise<void> => {
       await call('DELETE', addressPath(name, localPart))
+    },
+    // A sender is an address, or a domain with its subdomains.
+    blockSender: async (name: string, localPart: string, sender: string): Promise<Address> =>
+      (await call('PUT', senderPath(addressPath(name, localPart), sender))).address,
+    unblockSender: async (name: string, localPart: string, sender: string): Promise<void> => {
+      await call('DELETE', senderPath(addressPath(name, localPart), sender))
     },
     // Without a local part, every deleted address of the domain.
     allowDeletedAddresses: async (name: string, localPart?: string): Promise<void> => {
@@ -281,8 +299,15 @@ export function createApi(
     // An address on a shared domain, delivered to the signing key.
     putCreatedAddress: async (name: string, localPart: string, settings: AddressSettings): Promise<Address> =>
       (await call('PUT', createdAddressPath(name, localPart), settings)).address,
+    addRandomCreatedAddress: async (name: string, settings: AddressSettings): Promise<Address> =>
+      (await call('POST', `/addresses/${encodeURIComponent(name)}`, settings)).address,
     removeCreatedAddress: async (name: string, localPart: string): Promise<void> => {
       await call('DELETE', createdAddressPath(name, localPart))
+    },
+    blockCreatedSender: async (name: string, localPart: string, sender: string): Promise<Address> =>
+      (await call('PUT', senderPath(createdAddressPath(name, localPart), sender))).address,
+    unblockCreatedSender: async (name: string, localPart: string, sender: string): Promise<void> => {
+      await call('DELETE', senderPath(createdAddressPath(name, localPart), sender))
     },
     abuseMessage: async (name: string, id: number): Promise<Blob> =>
       (await send('GET', `${domainPath(name)}/abuse-reports/${id}`)).blob(),

@@ -1,3 +1,5 @@
+import { randomInt } from 'node:crypto'
+import { wordlist } from '@scure/bip39/wordlists/english.js'
 import { normalizeDomain } from './domain.js'
 import { decodeNpub } from './nostr.js'
 import type { QuotaKeeper } from './quotas.js'
@@ -68,13 +70,23 @@ export function parseEmailAddress(value: string): { localPart: string; domain: s
   return localPart && domain ? { localPart, domain } : null
 }
 
-type Mailbox = Pick<Address, 'pubkeys' | 'enabled'>
+// An npub address is not stored: it keeps no counts and blocks no sender.
+type Mailbox = Pick<Address, 'pubkeys' | 'enabled' | 'blockedSenders'> & { stored: boolean }
 
 // The pubkeys behind an address of a verified domain: an npub local part is its
 // own pubkey, anything else has to be declared.
 export async function findMailbox(repo: DomainRepository, domain: string, localPart: string): Promise<Mailbox | null> {
   const npubPubkey = decodeNpub(localPart)
-  return npubPubkey ? { pubkeys: [npubPubkey], enabled: true } : await repo.findAddress(domain, localPart)
+  if (npubPubkey) return { pubkeys: [npubPubkey], enabled: true, blockedSenders: [], stored: false }
+
+  const address = await repo.findAddress(domain, localPart)
+  return address && { ...address, stored: true }
+}
+
+// SimpleLogin's word scheme: two words and three digits, like ribbon_forest042.
+export function randomLocalPart(): string {
+  const word = () => wordlist[randomInt(wordlist.length)]
+  return `${word()}_${word()}${String(randomInt(1000)).padStart(3, '0')}`
 }
 
 // A catch-all domain takes the addresses it does not know for its owner, except the deleted ones and those
@@ -92,15 +104,18 @@ export async function catchesAddress(
 }
 
 // Creates a caught address, private, once a message to it is delivered: a sender that only names it in
-// RCPT TO creates nothing, and so cannot use up the quotas of the owner.
+// RCPT TO creates nothing, and so cannot use up the quotas of the owner. Returns whether it created it.
 export async function catchAddress(
   repo: DomainRepository,
   quotas: QuotaKeeper,
   domain: Domain,
   localPart: string,
-): Promise<void> {
-  if (await quotas.refuseAddress(domain.pubkey)) return
-  if (await repo.createCatchAllAddress(domain, localPart)) await quotas.recordAddress(domain.pubkey)
+): Promise<boolean> {
+  if (await quotas.refuseAddress(domain.pubkey)) return false
+  if (!(await repo.createCatchAllAddress(domain, localPart))) return false
+
+  await quotas.recordAddress(domain.pubkey)
+  return true
 }
 
 // A sender writes from the addresses of the domain that deliver to its key, private and disabled ones included.

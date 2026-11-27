@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMessages } from '../i18n'
 import type { Address, AddressSettings, Api } from '../lib/api'
 import { describeError } from '../lib/errors'
-import { AddressForm, AddressRow, type NewAddress } from './Addresses'
+import { AddressForm, AddressRow, type NewAddress, type RandomAddress, type Senders, withoutSender } from './Addresses'
 import { ErrorText } from './ui'
 
 // The addresses this key creates for itself on the domains other keys share. Each one it adds or removes
@@ -34,6 +34,25 @@ export default function SharedAddresses({
     const address = await api.putCreatedAddress(domain, localPart, { private: isPrivate })
     if (!addresses.some((other) => other.address === address.address)) onCountChange(1)
     keep(address)
+  }
+
+  async function addRandom({ domain, isPrivate }: RandomAddress) {
+    keep(await api.addRandomCreatedAddress(domain, { private: isPrivate }))
+    onCountChange(1)
+  }
+
+  function senders(address: Address): Senders {
+    const { domain, localPart } = address
+    return {
+      blocked: address.blockedSenders,
+      onBlock: async (sender) => keep(await api.blockCreatedSender(domain, localPart, sender)),
+      onUnblock: async (sender) => {
+        await api.unblockCreatedSender(domain, localPart, sender)
+        setAddresses((list) =>
+          list.map((other) => (other.domain === domain ? withoutSender(other, localPart, sender) : other)),
+        )
+      },
+    }
   }
 
   async function change(address: Address, settings: AddressSettings) {
@@ -80,12 +99,14 @@ export default function SharedAddresses({
               onTogglePrivacy={() => change(address, { private: !address.private })}
               onToggleEnabled={() => change(address, { enabled: !address.enabled })}
               onRemove={() => remove(address)}
+              counts={address}
+              senders={senders(address)}
             />
           ))}
         </ul>
       )}
       <ErrorText>{error}</ErrorText>
-      {domains.length > 0 && <AddressForm domains={domains} onAdd={add} />}
+      {domains.length > 0 && <AddressForm domains={domains} onAdd={add} onAddRandom={addRandom} />}
     </section>
   )
 }

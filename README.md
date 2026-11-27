@@ -12,15 +12,17 @@ domain owners, as a public service or self-hosted.
   `_smtp@<domain>`, which the server holds or the owner's NIP-46 bunker does.
 - **Addresses.** `npub1...@<domain>` works for any key. Named addresses deliver
   to one npub or several, and can be private (hidden from NIP-05) or disabled
-  (mail dropped, sending kept). A catch-all creates the addresses mail arrives
-  for, and a shared domain lets anyone create addresses on it.
+  (mail dropped, sending kept). Each one counts the mail it received, blocked
+  and sent, and drops the mail of the senders it blocks. The server picks a
+  random name on request. A catch-all creates the addresses mail arrives for,
+  and a shared domain lets anyone create addresses on it.
 - **NIP-05.** Served by this server once the domain's A record points here, with
   a certificate on demand, or by the owner's own website, which can relay the
   path to this server.
 - **Receiving.** SMTP on port 25 with STARTTLS. SPF, DKIM and DMARC are checked,
-  the DNS blocklists an admin picks refuse the servers they list, and each
-  message is gift wrapped to the recipients' inbox relays, large ones through
-  Blossom.
+  the DNS blocklists an admin picks refuse the servers they list, Rspamd
+  refuses spam and marks the suspicious mail, and each message is gift wrapped
+  to the recipients' inbox relays, large ones through Blossom.
 - **Sending.** Clients gift wrap the mail to the domain key on the server's own
   relay. The server DKIM signs it, delivers it to the recipients' MX, retries
   for four days, and returns a bounce to the sender for the recipients that
@@ -61,8 +63,11 @@ The server is a bridge between SMTP and Nostr, so it reads the mail that goes
 through it. Pick an operator you trust with that, or run it yourself.
 
 - **Mail received.** SMTP reaches the server in the clear, or under STARTTLS,
-  which ends at the server. The server reads each message to check it, then
-  encrypts it to the recipients and keeps no copy. Mail to `abuse@` is the
+  which ends at the server. The server reads each message to check it, hands
+  it to Rspamd on the same machine, then encrypts it to the recipients and
+  keeps no copy. Rspamd logs no line per message, but asks DNS blocklists about
+  the sending server and the links in the message, and sends hashes of its
+  parts to the public fuzzy storage of rspamd.com. Mail to `abuse@` is the
   exception: it is kept in Postgres for the admins and the domain owner.
 - **Mail sent.** The server opens each email with the domain key to send it
   over SMTP. It is queued in Postgres, still gift wrapped, until every
@@ -76,9 +81,10 @@ through it. Pick an operator you trust with that, or run it yourself.
   as the domain. The users' own keys stay with them: the website signs its
   NIP-98 requests in the browser or through their signer.
 - **Metadata.** The server knows which npubs every address delivers to,
-  private ones included, and the recipients of the mail sent until its
-  outcomes go. The logs leave client IP addresses out, and the rate limit by
-  IP address is counted in memory only.
+  private ones included, the senders each address blocks, how many messages it
+  received, blocked and sent, and the recipients of the mail sent until its
+  outcomes go. The logs leave client IP addresses out, and the rate limits by
+  IP address are counted in memory only.
 
 ## Development
 

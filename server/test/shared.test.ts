@@ -68,6 +68,10 @@ test('a key creates an address for itself on a shared domain', async () => {
       createdBy: member.pubkey,
       private: true,
       enabled: true,
+      receivedCount: 0,
+      blockedCount: 0,
+      sentCount: 0,
+      blockedSenders: [],
       createdAt: expect.any(String),
     },
   })
@@ -230,6 +234,43 @@ test('an address created on a shared domain resolves in NIP-05 and goes away wit
 
   await request(app, owner, 'DELETE', '/domains/example.com')
   expect(await repo.findAddress('example.com', 'alice')).toBeNull()
+
+  await app.close()
+})
+
+test('a key creates an address with a random name on a shared domain only', async () => {
+  const { repo, app, owner, member } = await setup()
+
+  const created = await request(app, member, 'POST', '/addresses/example.com', { private: true })
+  await repo.setShared('example.com', owner.pubkey, false)
+  const closed = await request(app, member, 'POST', '/addresses/example.com', {})
+  const unknown = await request(app, member, 'POST', '/addresses/other.example', {})
+
+  expect(created.statusCode).toBe(201)
+  const { address } = created.json()
+  expect(address.localPart).toMatch(/^[a-z]+_[a-z]+\d{3}$/)
+  expect(address).toMatchObject({ pubkeys: [member.pubkey], createdBy: member.pubkey, private: true })
+  expect((await repo.findAddress('example.com', address.localPart))?.ownerPubkey).toBe(owner.pubkey)
+  expect(closed.statusCode).toBe(403)
+  expect(unknown.json()).toEqual({ error: 'domain_not_shared' })
+
+  await app.close()
+})
+
+test('a key blocks senders on the addresses it created, and the owner of the domain does too', async () => {
+  const { repo, app, owner, member } = await setup()
+  await request(app, member, 'PUT', '/addresses/example.com/alice', {})
+
+  const blocked = await request(app, member, 'PUT', '/addresses/example.com/alice/blocked-senders/spam.example')
+  const byOwner = await request(app, owner, 'PUT', '/domains/example.com/addresses/alice/blocked-senders/x.example')
+  const byOther = await request(app, signer(), 'PUT', '/addresses/example.com/alice/blocked-senders/y.example')
+  const unblocked = await request(app, member, 'DELETE', '/addresses/example.com/alice/blocked-senders/x.example')
+
+  expect(blocked.json().address.blockedSenders).toEqual(['spam.example'])
+  expect(byOwner.json().address.blockedSenders).toEqual(['spam.example', 'x.example'])
+  expect(byOther.statusCode).toBe(404)
+  expect(unblocked.statusCode).toBe(204)
+  expect((await repo.findAddress('example.com', 'alice'))?.blockedSenders).toEqual(['spam.example'])
 
   await app.close()
 })

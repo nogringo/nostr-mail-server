@@ -2,7 +2,7 @@ import websocket from '@fastify/websocket'
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify'
 import { verifyEvent } from 'nostr-tools/pure'
 import { asNostrEvent, findTagValue } from '../nostr.js'
-import { checkWrapDate, GIFT_WRAP_KIND, type Outbox } from '../outbox.js'
+import { checkWrapDate, GIFT_WRAP_KIND, type Outbox, RateLimited } from '../outbox.js'
 import type { DomainRepository } from '../types.js'
 
 // Clients move mail over 32 KB to Blossom, so a wrap stays well under this.
@@ -14,6 +14,8 @@ interface Relay {
   repo: DomainRepository
   outbox: Pick<Outbox, 'receive'>
   log: FastifyBaseLogger
+  // The client's, behind the proxy.
+  ip?: string
 }
 
 // A NIP-01 relay that takes the gift wraps sent to the domain keys and serves
@@ -25,8 +27,10 @@ export function registerRelayRoutes(
 ): void {
   app.register(websocket, { options: { maxPayload: MAX_MESSAGE_BYTES } })
   app.register(async (instance) => {
-    instance.get('/', { websocket: true }, (socket, request) => {
-      const relay = { repo, outbox, log: request.log }
+    // Fastify's own HEAD route would call the handler without a socket.
+    instance.get('/', { websocket: true, exposeHeadRoute: false }, (socket, request) => {
+      // A websocket injected in tests has no socket to read the address of.
+      const relay = { repo, outbox, log: request.log, ip: request.socket ? request.ip : undefined }
       socket.on('message', (data) => {
         void answer(relay, String(data)).then((reply) => {
           if (reply) socket.send(JSON.stringify(reply))
@@ -52,7 +56,7 @@ async function answer(relay: Relay, message: string): Promise<Reply | null> {
   return ['NOTICE', 'invalid: this relay only takes EVENT messages']
 }
 
-async function take({ repo, outbox, log }: Relay, value: unknown): Promise<Reply> {
+async function take({ repo, outbox, log, ip }: Relay, value: unknown): Promise<Reply> {
   const wrap = asNostrEvent(value)
   if (!wrap) return ['NOTICE', 'invalid: not an event']
   if (!verifyEvent(wrap)) return ['OK', wrap.id, false, 'invalid: bad id or signature']
@@ -65,9 +69,11 @@ async function take({ repo, outbox, log }: Relay, value: unknown): Promise<Reply
     if (!bridgePubkey || !(await repo.findVerifiedDomainByBridgePubkey(bridgePubkey))) {
       return ['OK', wrap.id, false, 'blocked: not addressed to a domain of this server']
     }
-    const refusal = await outbox.receive(wrap, bridgePubkey)
+    const refusal = await outbox.receive(wrap, bridgePubkey, ip)
     return refusal ? ['OK', wrap.id, false, `blocked: ${refusal}`] : ['OK', wrap.id, true, '']
   } catch (error) {
+    if (error instanceof RateLimited) return ['OK', wrap.id, false, `rate-limited: ${error.message}`]
+
     log.error({ wrapId: wrap.id, error }, 'A gift wrap could not be queued')
     // Nostr Mail clients send a rate-limited event again later, and give up on an error.
     return ['OK', wrap.id, false, 'rate-limited: the email cannot be taken now, try again later']

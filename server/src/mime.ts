@@ -36,3 +36,11 @@ export function decodedField(message: Buffer, name: string): string {
   const [value = ''] = fieldValues(message, name)
   return libmime.decodeWords(Buffer.from(value, 'latin1').toString('utf8'))
 }
+
+// The message without the fields of this name.
+export function removeFields(message: Buffer, name: string): Buffer {
+  const prefix = new RegExp(`^${name}[ \\t]*:`, 'i')
+  const { fields, rest } = splitHeader(message)
+  const kept = fields.filter((field) => !prefix.test(field))
+  return kept.length === fields.length ? message : Buffer.from(kept.join('') + rest, 'latin1')
+}

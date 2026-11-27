@@ -24,6 +24,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     dnsServers: parseDnsServers(env.DNS_SERVERS),
     tls: parseTlsFiles(env.TLS_CERT_FILE, env.TLS_KEY_FILE),
     adminPubkeys: parseAdminPubkeys(env.ADMIN_PUBKEYS),
+    rspamdUrl: parseRspamdUrl(env.RSPAMD_URL),
     // Their own host, so that no uploaded blob shares the origin of the site.
     nostrHost: `nostr.${mxHost}`,
     relayUrl: `wss://nostr.${mxHost}/`,
@@ -44,6 +45,16 @@ function parseAdminPubkeys(value: string | undefined): string[] {
   }
 
   return [...new Set(keys as string[])]
+}
+
+function parseRspamdUrl(value: string | undefined): string | null {
+  const url = value?.trim()
+  if (!url) return null
+  if (!URL.canParse(url) || new URL(url).protocol !== 'http:') {
+    throw new Error('RSPAMD_URL must be the http:// URL of a Rspamd worker')
+  }
+
+  return url
 }
 
 function parseTlsFiles(cert: string | undefined, key: string | undefined): TlsFiles | null {

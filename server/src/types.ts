@@ -13,6 +13,8 @@ export interface AppConfig {
   tls: TlsFiles | null
   // Hex pubkeys allowed to see every domain of the server.
   adminPubkeys: string[]
+  // The Rspamd worker that checks the mail received, or null to check none.
+  rspamdUrl: string | null
   // Where the server's own relay and Blossom server answer, the only ones the domain keys announce.
   nostrHost: string
   relayUrl: string
@@ -134,6 +136,8 @@ export interface Quotas {
   keysPerAddress: number | null
   // Addresses created in an hour from one IP address, by every key together, deleted since or not.
   addressesPerIpPerHour: number | null
+  // Recipients of the mail sent in an hour from one IP address, by every key together.
+  recipientsPerIpPerHour: number | null
 }
 
 export type QuotaName = keyof Quotas
@@ -196,8 +200,16 @@ export interface Address {
   private: boolean
   // Mail to it is taken and dropped, so the sender cannot tell. It still sends.
   enabled: boolean
+  // Mail delivered to its keys, mail it dropped, and mail sent from it. Counts only: no message is kept.
+  receivedCount: number
+  blockedCount: number
+  sentCount: number
+  // Mail from these addresses, or from these domains and their subdomains, is taken and dropped.
+  blockedSenders: string[]
   createdAt: string
 }
+
+export type MailCount = 'received' | 'blocked' | 'sent'
 
 // Public, enabled and created by the owner unless said otherwise.
 export type NewAddress = Pick<Address, 'domain' | 'localPart' | 'pubkeys' | 'ownerPubkey'> &
@@ -333,6 +345,11 @@ export interface DomainRepository {
   isDeletedAddress(domain: string, localPart: string): Promise<boolean>
   // Lets the address be created again, or all of them without `localPart`. Returns how many it let go.
   allowDeletedAddresses(domain: string, localPart?: string): Promise<number>
+  // Does nothing for an address that is not stored.
+  countMail(domain: string, localPart: string, count: MailCount): Promise<void>
+  // Does nothing when the address already blocks the sender.
+  blockSender(domain: string, localPart: string, sender: string): Promise<void>
+  unblockSender(domain: string, localPart: string, sender: string): Promise<boolean>
   hasOutboundMessage(wrapId: string): Promise<boolean>
   // Does nothing when the wrap is already known.
   addOutboundMessage(input: NewOutboundMessage): Promise<void>

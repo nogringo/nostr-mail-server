@@ -5,7 +5,7 @@ import { expect, test, vi } from 'vitest'
 import { encryptBlob } from '../src/blossom.js'
 import { DomainSigners } from '../src/bunker.js'
 import type { DeliveryResult, MailTransport } from '../src/delivery.js'
-import { Outbox } from '../src/outbox.js'
+import { Outbox, RateLimited } from '../src/outbox.js'
 import { SignerUnavailable } from '../src/signer.js'
 import {
   claim,
@@ -262,7 +262,45 @@ test('a domain sends to its daily quota of recipients, and refuses the mail that
   expect(repo.outbound.get(over.id)?.refusal).toBe('example.com sends mail to 3 recipients a day at most')
 })
 
-test('a named address declared for the sender can send', async () => {
+test('one IP address sends mail to so many recipients an hour, every key together, and the rest waits', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const { repo, transport, outbox, alice, domain, settings } = await setup()
+    await settings.update({ quotas: { recipientsPerIpPerHour: 3 } })
+    const [bob, trusted] = [signer(), signer()]
+    await repo.putKeyQuotas(trusted.pubkey, { recipientsPerIpPerHour: null })
+    const to = (count: number) => Array.from({ length: count }, (_, index) => `r${index}@remote.example`)
+    const over = outboundWrap(bob, domain.bridgePubkey, { rcptTo: to(2) })
+    const tooMany = outboundWrap(bob, domain.bridgePubkey, { rcptTo: to(4) })
+
+    expect(
+      await outbox.receive(
+        outboundWrap(alice, domain.bridgePubkey, { rcptTo: to(2) }),
+        domain.bridgePubkey,
+        '203.0.113.7',
+      ),
+    ).toBeNull()
+    await expect(outbox.receive(over, domain.bridgePubkey, '203.0.113.7')).rejects.toBeInstanceOf(RateLimited)
+    expect(await outbox.receive(tooMany, domain.bridgePubkey, '198.51.100.4')).toBe(
+      'One IP address sends mail to 3 recipients an hour at most',
+    )
+    const unlimited = outboundWrap(trusted, domain.bridgePubkey, { rcptTo: to(5) })
+    expect(await outbox.receive(unlimited, domain.bridgePubkey, '203.0.113.7')).toBeNull()
+    vi.setSystemTime(Date.now() + 3601_000)
+    expect(await outbox.receive(over, domain.bridgePubkey, '203.0.113.7')).toBeNull()
+    expect(
+      await outbox.receive(outboundWrap(bob, domain.bridgePubkey, { rcptTo: to(3) }), domain.bridgePubkey),
+    ).toBeNull()
+    await outbox.deliverDue()
+
+    expect(transport.sent.map((sent) => sent.recipients.length)).toEqual([2, 5, 2, 3])
+    expect(repo.outbound.has(over.id)).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('a named address declared for the sender can send, and counts the mail it sends', async () => {
   const { repo, transport, alice, domain, receive } = await setup()
   await repo.putAddress({
     domain: 'example.com',
@@ -270,15 +308,16 @@ test('a named address declared for the sender can send', async () => {
     pubkeys: [alice.pubkey],
     ownerPubkey: domain.pubkey,
   })
+  const wrap = outboundWrap(alice, domain.bridgePubkey, {
+    mailFrom: 'alice@example.com',
+    content: 'From: alice@example.com\r\nSubject: Hi\r\n\r\nHello\r\n',
+  })
 
-  await receive(
-    outboundWrap(alice, domain.bridgePubkey, {
-      mailFrom: 'alice@example.com',
-      content: 'From: alice@example.com\r\nSubject: Hi\r\n\r\nHello\r\n',
-    }),
-  )
+  await receive(wrap)
+  await receive(wrap)
 
   expect(transport.sent).toHaveLength(1)
+  expect((await repo.findAddress('example.com', 'alice'))?.sentCount).toBe(1)
 })
 
 test('a wrap from someone else than the owner of mail-from is refused once and for all', async () => {

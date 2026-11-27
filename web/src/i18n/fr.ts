@@ -146,6 +146,8 @@ const fr: Messages = {
       keysPerAddress: (limit: number) => `${count(Math.max(limit, 1), 'clé', 'clés')} par adresse`,
       addressesPerIpPerHour: (limit: number) =>
         `${count(limit, 'nouvelle adresse', 'nouvelles adresses')} par heure depuis une même adresse IP, toutes clés confondues`,
+      recipientsPerIpPerHour: (limit: number) =>
+        `${count(limit, 'destinataire', 'destinataires')} par heure pour les e-mails envoyés depuis une même adresse IP, toutes clés confondues`,
       more: "Demandez à l'admin de ce serveur si vous avez besoin de plus.",
     },
   },
@@ -254,12 +256,27 @@ const fr: Messages = {
     removeKey: 'Retirer',
     removingKey: 'Retrait',
     removeKeyLabel: (npub: string, address: string) => `Retirer ${npub} de ${address}`,
+    counts: (received: number, blocked: number, sent: number) =>
+      `${count(received, 'reçu', 'reçus')}, ${count(blocked, 'bloqué', 'bloqués')}, ${count(sent, 'envoyé', 'envoyés')}`,
+    senders: (n: number) => (n ? `Expéditeurs bloqués (${n})` : 'Bloquer des expéditeurs'),
+    sendersLabel: (address: string) => `Modifier les expéditeurs que ${address} bloque`,
+    sendersNote:
+      "Les e-mails de ces expéditeurs sont acceptés puis jetés sans les prévenir, comme le fait une adresse désactivée. Un domaine bloque aussi ses sous-domaines. Chaque e-mail est comparé à son champ From et à l'expéditeur de son enveloppe.",
+    newSender: 'Expéditeur à bloquer',
+    senderPlaceholder: 'spam@example.com ou example.com',
+    block: 'Bloquer',
+    blocking: 'Blocage',
+    unblock: 'Débloquer',
+    unblocking: 'Déblocage',
+    unblockLabel: (sender: string, address: string) => `Débloquer ${sender} sur ${address}`,
     newAddress: 'Nouvelle adresse',
     namePlaceholder: 'nom',
     deliveredTo: 'Distribué à',
     privateNote: 'Les e-mails arrivent toujours, mais personne ne peut retrouver la clé qui les reçoit.',
     adding: 'Ajout',
     add: "Ajouter l'adresse",
+    addRandom: 'Ajouter une adresse aléatoire',
+    randomNote: 'Le serveur choisit un nom que personne ne détient, comme ribbon_forest042.',
   },
 
   sharedAddresses: {
@@ -408,6 +425,7 @@ const fr: Messages = {
       recipientsPerDay: 'Destinataires par domaine et par jour',
       keysPerAddress: 'Clés par adresse',
       addressesPerIpPerHour: 'Adresses créées par heure depuis une même adresse IP',
+      recipientsPerIpPerHour: 'Destinataires par heure depuis une même adresse IP',
     },
     notes: {
       addresses:
@@ -421,6 +439,8 @@ const fr: Messages = {
         'Les clés auxquelles une adresse est distribuée. Une clé est toujours permise, et une adresse garde ses clés quand le quota baisse.',
       addressesPerIpPerHour:
         "Sur la dernière heure, toutes clés confondues, adresses supprimées comprises. Les adresses IPv6 comptent par /64. Le compte reste en mémoire : aucune adresse IP n'est enregistrée, et un redémarrage le remet à zéro.",
+      recipientsPerIpPerHour:
+        'Les destinataires des e-mails envoyés par le relais de ce serveur sur la dernière heure, toutes clés confondues. Un e-mail qui dépasserait attend, et le client le renvoie plus tard. Les adresses IPv6 comptent par /64, et le compte reste en mémoire seulement.',
     },
     serverTitle: 'Quotas du serveur',
     serverNote: "Chaque clé y est soumise, sauf les admins, qui n'en ont aucun. Un champ vide signifie sans limite.",
@@ -514,6 +534,10 @@ const fr: Messages = {
         "Autant d'adresses ont été créées depuis votre adresse IP en une heure que ce serveur le permet. Réessayez plus tard.",
       keys_per_address_quota:
         "Cette adresse a autant de clés que ce serveur le permet. Retirez-en une d'abord, ou demandez-en plus à son admin.",
+      invalid_sender: 'Saisissez une adresse, comme spam@example.com, ou un domaine, comme example.com.',
+      blocked_senders_limit:
+        "Cette adresse bloque autant d'expéditeurs qu'elle le peut. Débloquez-en un d'abord, ou bloquez leur domaine.",
+      blocked_sender_not_found: "Cet expéditeur n'est plus bloqué. Rechargez la page.",
       invalid_blossom_servers: "Saisissez au moins une URL https:// d'un serveur public, une par ligne.",
       invalid_indexer_relays: "Saisissez au moins une URL wss:// d'un relais public, une par ligne.",
       invalid_dnsbl_zones: 'Saisissez au plus cinq noms de zone, comme zen.spamhaus.org, un par ligne.',

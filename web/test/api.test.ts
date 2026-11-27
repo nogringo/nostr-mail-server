@@ -72,6 +72,36 @@ test('creates and removes an address on a shared domain, without naming a key', 
   expect(removal.requests[0].init.method).toBe('DELETE')
 })
 
+test('asks the server for an address with a random name, on its own domain or a shared one', async () => {
+  const { api, requests } = recordingApi(() => Response.json({ address: { localPart: 'ribbon_forest042' } }))
+
+  await api.addRandomAddress('example.com', ['npub1alice'], { private: true })
+  await api.addRandomCreatedAddress('shared.example', {})
+
+  expect(requests.map(({ url, init }) => [init.method, url, init.body])).toEqual([
+    ['POST', `${ORIGIN}/domains/example.com/addresses`, '{"pubkeys":["npub1alice"],"private":true}'],
+    ['POST', `${ORIGIN}/addresses/shared.example`, '{}'],
+  ])
+})
+
+test('blocks and unblocks a sender on an address, its @ encoded in the path', async () => {
+  const { api, requests } = recordingApi(() =>
+    requests.length % 2 ? Response.json({ address: { blockedSenders: [] } }) : new Response(null, { status: 204 }),
+  )
+
+  await api.blockSender('example.com', 'shop', 'spam@sender.example')
+  await api.unblockSender('example.com', 'shop', 'spam@sender.example')
+  await api.blockCreatedSender('shared.example', 'alice', 'promo.example')
+  await api.unblockCreatedSender('shared.example', 'alice', 'promo.example')
+
+  expect(requests.map(({ url, init }) => [init.method, url])).toEqual([
+    ['PUT', `${ORIGIN}/domains/example.com/addresses/shop/blocked-senders/spam%40sender.example`],
+    ['DELETE', `${ORIGIN}/domains/example.com/addresses/shop/blocked-senders/spam%40sender.example`],
+    ['PUT', `${ORIGIN}/addresses/shared.example/alice/blocked-senders/promo.example`],
+    ['DELETE', `${ORIGIN}/addresses/shared.example/alice/blocked-senders/promo.example`],
+  ])
+})
+
 test('loads one domain by its name', async () => {
   const { api, requests } = recordingApi(() => Response.json({ domain: { domain: 'example.com' } }))
 

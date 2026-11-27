@@ -7,6 +7,8 @@ One machine runs everything with Docker Compose:
 | `postgres` | Postgres 18 | none |
 | `server` | The [API](../server/README.md), the inbound SMTP server and the sending of mail | 25, to the container's 2525 |
 | `web` | Caddy: HTTPS with Let's Encrypt, the [site](../web/README.md), the API routes proxied to `server` | 80, 443 |
+| `rspamd` | Rspamd, which [filters](../server/README.md#spam-filter) the mail `server` receives | none |
+| `unbound` | A recursive DNS resolver for `rspamd` and `server` | none |
 
 The site and the API share one origin, `SITE_HOST`, because NIP-98 binds each
 request to the URL the browser signs. Caddy sends `/domains`, `/domains/*`,
@@ -54,6 +56,23 @@ the certificate when it starts. To update, copy the new code and run `sudo docke
 
 The SMTP server waits for that certificate: on a first start it restarts until
 Caddy has it, which takes a few seconds once the A record resolves.
+
+## Spam
+
+`server` hands every message it receives to `rspamd`, which scores it with its
+default rules: `server` refuses what Rspamd rejects and marks as spam what it
+flags. While `rspamd` is down, mail goes through unchecked. There is no Redis,
+so Rspamd runs without Bayes, greylisting or rate limits, and keeps nothing
+between messages. `rspamd/` holds its settings: no log line per message, and
+Unbound as its resolver.
+
+DNS blocklists refuse the queries of public resolvers, the ones Docker would
+forward to otherwise, so `unbound` resolves from this machine, on its own
+network at `192.0.2.254`. `server` uses it too, for its record checks and the
+[blocklists](../server/README.md#blocklists) set on the admin page, with
+Docker's resolver behind it while `unbound` does not answer. Spamhaus, which
+Rspamd queries by default, is free for non-commercial use only: a paid service
+takes a [DQS key](https://github.com/spamhaus/rspamd-dqs).
 
 ## Sending
 

@@ -175,7 +175,10 @@ part at one pubkey or more. Same NIP-98 authentication as the domain routes.
 |--------|------|--------|
 | `GET` | `/domains/{domain}/addresses` | `{"addresses": [...], "deletedAddresses": [...]}`: the addresses of the domain and the [deleted](#deleted-addresses) ones |
 | `PUT` | `/domains/{domain}/addresses/{localPart}` | Body `{"pubkeys": ["<hex or npub>"], "private": false, "enabled": true}`: `201` when created, `200` when an existing address now points at these pubkeys with this privacy and state, `409 address_deleted` for a deleted one, `403 address_quota`, `429 address_rate_quota` or `429 address_ip_quota` for a new one past the caller's [quotas](#quotas), `403 keys_per_address_quota` for more pubkeys than they allow |
+| `POST` | `/domains/{domain}/addresses` | The same body: `201` with a new address under a [random name](#random-names), or the errors of `PUT` for a new one |
 | `DELETE` | `/domains/{domain}/addresses/{localPart}` | `204`, or `404 address_not_found`. The address joins the deleted ones |
+| `PUT` | `/domains/{domain}/addresses/{localPart}/blocked-senders/{sender}` | [Block a sender](#blocked-senders): `200` with the address, `404 address_not_found`, `400 invalid_sender`, `403 blocked_senders_limit` |
+| `DELETE` | `/domains/{domain}/addresses/{localPart}/blocked-senders/{sender}` | Unblock it: `204`, or `404 blocked_sender_not_found` |
 | `DELETE` | `/domains/{domain}/deleted-addresses/{localPart}` | Let a deleted address be created again: `204`, or `404 deleted_address_not_found` |
 | `DELETE` | `/domains/{domain}/deleted-addresses` | Let every deleted address be created again: `204` |
 
@@ -194,9 +197,18 @@ An address is returned as:
   "pubkeys": ["<hex>"],
   "private": false,
   "enabled": true,
+  "receivedCount": 12,
+  "blockedCount": 3,
+  "sentCount": 5,
+  "blockedSenders": ["promo.example", "spam@sender.example"],
   "createdAt": "2026-10-20T12:00:00.000Z"
 }
 ```
+
+The counts are those SimpleLogin shows for an alias: the messages delivered to
+its pubkeys, those it dropped because it is disabled or blocks the sender, and
+those sent from it. They are counts only: no message is kept. An npub address is
+not stored, so it counts nothing and blocks no sender.
 
 An address delivers its mail to every pubkey it lists, each in its own wrap,
 and each of them sends from it, as a SimpleLogin alias does with its
@@ -234,6 +246,27 @@ cannot be declared:
 The addresses belong to the owner's claim: they are deleted with it, when the
 owner releases the domain or when another key takes it over.
 
+### Random names
+
+`POST` creates an address under a name the server picks, as SimpleLogin's word
+scheme does: two words of the BIP-39 English list and three digits, like
+`ribbon_forest042`. The name is one nobody holds and that was never deleted.
+It counts in the quotas like any new address.
+
+### Blocked senders
+
+Whoever manages an address blocks senders on it, as SimpleLogin blocks a
+contact: mail from them is taken and dropped, answered `250` like a delivery so
+the sender cannot tell, and counted as blocked. A sender is an address, like
+`spam@sender.example`, or a domain, like `sender.example`, which blocks its
+subdomains too. Both are lowercased, the domain in ASCII, and URL-encoded in
+the path. A message is checked against the addresses of its `From` field and
+its envelope sender. An address blocks 500 senders at most, and they go with
+it when it is deleted.
+
+A key behind an address that blocks the sender still gets the message when
+another address of the same transaction reaches it.
+
 ### Shared domains
 
 On a domain its owner shares, any key creates addresses that deliver to itself,
@@ -243,7 +276,10 @@ still remove them.
 | Method | Path | Action |
 |--------|------|--------|
 | `PUT` | `/addresses/{domain}/{localPart}` | Body `{"private": false, "enabled": true}`: `201` when created, `200` when the caller changed one it created, `403 domain_not_shared`, `409 address_taken` when another key has it, `409 address_deleted`, `400 reserved_local_part` for `_smtp`, `npub1...` and the names only the owner gives (`abuse`, `postmaster`, `support`, `admin`, `noreply` and the like), `403 address_quota`, `429 address_rate_quota` or `429 address_ip_quota` for a new one past the caller's [quotas](#quotas) |
+| `POST` | `/addresses/{domain}` | Body `{"private": false, "enabled": true}`: `201` with a new address under a [random name](#random-names), `403 domain_not_shared`, or the quota errors of `PUT` |
 | `DELETE` | `/addresses/{domain}/{localPart}` | Delete an address the caller created: `204`, or `404 address_not_found`. It joins the [deleted](#deleted-addresses) ones |
+| `PUT` | `/addresses/{domain}/{localPart}/blocked-senders/{sender}` | [Block a sender](#blocked-senders) on an address the caller created, as the owner does |
+| `DELETE` | `/addresses/{domain}/{localPart}/blocked-senders/{sender}` | Unblock it |
 
 ### Deleted addresses
 
@@ -356,6 +392,7 @@ admins have none.
 | `recipientsPerDay` | The recipients each domain of the key sent to over the last 24 hours, whoever sent from it | A mail that would go over is [refused](#receiving-the-wraps) |
 | `keysPerAddress` | The pubkeys one address the key declares delivers to. One is always allowed, and an address keeps the pubkeys it has when the quota goes down | Giving an address more answers `403 keys_per_address_quota` |
 | `addressesPerIpPerHour` | The addresses every key created over the last hour from the [client](#client-address) of this request, deleted since or not. IPv6 addresses count by /64. The count stays in memory: no IP address is stored, and a restart starts it over | A new address answers `429 address_ip_quota`. The catch-all has no client and counts nothing |
+| `recipientsPerIpPerHour` | The recipients of the mail every key sent over the last hour from the client that gave the wraps to the [server relay](#receiving-the-wraps), counted like `addressesPerIpPerHour`. The quota applied is the sender's | A mail that would go over is answered `rate-limited`, and the client sends it again later. One with more recipients than the quota is refused. The wraps read from other relays have no client and count nothing |
 
 A key with quotas of its own is returned as
 `{"pubkey": "<hex>", "quotas": {"addresses": 100, "recipientsPerDay": null}, "updatedAt": "<date>"}`:
@@ -448,11 +485,13 @@ answered with a temporary error so the sending server retries.
 | `RCPT TO` on a domain that is not verified or is suspended, or a local part that is neither a declared address, an npub, `abuse`, nor one the [catch-all](#catch-all) creates (`abuse` is taken on a suspended domain, on one the server served once, and on `MX_HOST`) | `550 5.1.1` |
 | `RCPT TO` on an address none of whose pubkeys has inbox relays (neither DM relays in a kind 10050 nor read relays in a kind 10002), except to `abuse` | `450 4.2.0` |
 | `RCPT TO` on a [disabled](#addresses) address | `250`, and the message is dropped for it |
+| A message from a sender an address [blocks](#blocked-senders) | `250`, and the message is dropped for that address |
 | More than 50 recipients | `452 4.5.3` |
 | A 21st `RCPT TO` after 20 refused ones on the connection, as Postfix's `smtpd_hard_error_limit` | `421 4.7.0`, closed |
 | Message above [`maxMessageBytes`](#settings) | `552 5.3.4` |
 | Message failing DMARC from a domain whose policy is `reject` | `550 5.7.1` |
 | The same, while the SPF or a DKIM lookup failed | `451 4.7.0` |
+| Message the [spam filter](#spam-filter) rejects, or wants to see again later, except to `abuse` | `550 5.7.1`, or `451 4.7.1` |
 | No Blossom server stores a large message, a recipient's relays all refuse it, or the database fails | `451` |
 | Every recipient's wrap accepted by at least one of its relays | `250` |
 
@@ -461,7 +500,8 @@ the `_smtp` key of the recipient's domain, as the Nostr Mail protocol describes
 for mail from a legacy sender:
 
 - `content` is the MIME, after the `Return-Path`, `Received-SPF`,
-  `Authentication-Results` and `Received` headers the server adds on top.
+  `Authentication-Results`, `X-Spam` for suspicious mail, and `Received`
+  headers the server adds on top.
 - `email-id` is the SHA-256 of the message as received, so a retried delivery
   keeps the same id.
 - `mail-from` is the SMTP envelope sender.
@@ -479,14 +519,30 @@ minutes. A client one of them lists is refused, except for its complaints to
 refuses the query lets the mail through, the refusal logged.
 
 Spamhaus refuses queries that come through public resolvers, and charges for
-commercial use: name a resolver of your own in `DNS_SERVERS`, or the zone of a
-Spamhaus DQS key, like `yourkey.zen.dq.spamhaus.net`, which works from any
-resolver. Over IPv6, Docker connects the client from its gateway, a private
-address: it is then neither looked up nor counted in the connection limit.
+commercial use: name a resolver of your own in `DNS_SERVERS`, as `deploy/`
+does with Unbound, or the zone of a Spamhaus DQS key, like
+`yourkey.zen.dq.spamhaus.net`, which works from any resolver. Over IPv6, Docker
+connects the client from its gateway, a private address: it is then neither
+looked up nor counted in the connection limit.
 
-There is no content filter yet: a message that passes these checks and DMARC
-reaches the recipient, its authentication results on top for its client to
-read.
+### Spam filter
+
+With `RSPAMD_URL` set, each message that passes DMARC and reaches someone goes
+to Rspamd's `/checkv2` with its envelope: client address, HELO, reverse DNS
+name, sender and recipients. Its action decides:
+
+| Rspamd action | What the server does |
+|---------------|----------------------|
+| `reject` | `550 5.7.1` |
+| `soft reject` | `451 4.7.1`, so the sender retries |
+| `add header`, `rewrite subject` | Delivered with `X-Spam: Yes` on top, which clients file mail by |
+| `no action`, `greylist` | Delivered. Greylisting needs Redis, which `deploy/` does not run |
+
+Once Rspamd checked a message, an `X-Spam` field the sender wrote is dropped.
+A message to `abuse@` is never refused: it is delivered and kept marked as
+spam instead, for the other recipients of the transaction too. A filter that
+fails or does not answer in 20 seconds lets the message through unchecked and
+logs it, so that no mail is lost while Rspamd is down.
 
 ### Abuse reports
 
@@ -635,7 +691,7 @@ domain key, checks each one as it arrives, and answers `OK`:
 |--------|------|
 | `true` | The email is queued, or the wrap was taken before |
 | `false`, `blocked: <refusal>` | The wrap is refused, for one of the reasons below |
-| `false`, `rate-limited: ...` | The wrap cannot be checked now, a bunker that does not answer for instance: Nostr Mail clients send it again later |
+| `false`, `rate-limited: ...` | The wrap cannot be checked now, a bunker that does not answer for instance, or its client sent to as many recipients as its [quota](#quotas) allows this hour: Nostr Mail clients send it again later |
 | `false`, `blocked: ...` or `invalid: ...` | Another kind, a wrap tagged with no domain key of the server, a bad id or signature, or a date in the future |
 
 It serves nothing: a `REQ` is answered `CLOSED`. A wrap that comes again while
@@ -661,6 +717,7 @@ A wrap is refused, and never sent, when:
 | `mail-from` is an address of the domain that delivers to the author: a declared name among whose pubkeys the author is, private or not, or the author's own `npub1...` | `<address> is not an address of the sender` |
 | 1 to 50 `rcpt-to` tags, each `local@domain` with a dot-atom local part | Not an address mail can be relayed to |
 | The domain stays within the [quota](#quotas) of its owner: its recipients over the last 24 hours, this mail's included | `<domain> sends mail to <n> recipients a day at most` |
+| The mail has no more recipients than the hourly quota of its client | `One IP address sends mail to <n> recipients an hour at most` |
 
 The refusal is recorded with the wrap id and logged.
 
@@ -747,7 +804,8 @@ cp .env.example .env
 | `PUBLIC_IPV4` | yes | | IPv4 address that connected domains point their A record at, so that their HTTPS reaches this server |
 | `ADMIN_PUBKEYS` | no | nobody | Comma-separated npubs or hex public keys allowed to call the [admin routes](#admin), which also receive [abuse reports](#abuse-reports) |
 | `DKIM_SELECTOR` | no | `nostrmail` | Selector given to new claims; existing claims keep theirs |
-| `DNS_SERVERS` | no | system resolver | Comma-separated IP addresses used for the record checks and for SPF, DKIM and DMARC |
+| `DNS_SERVERS` | no | system resolver | Comma-separated IP addresses used for the record checks, SPF, DKIM, DMARC and the [blocklists](#blocklists) |
+| `RSPAMD_URL` | no | no filter | `http://` URL of the Rspamd worker that [filters spam](#spam-filter), like `http://rspamd:11333` |
 | `PORT` | no | `3000` | HTTP port |
 | `SMTP_PORT` | no | `2525` | SMTP port that receives mail for the connected domains |
 | `TLS_CERT_FILE` | no | | PEM certificate for `MX_HOST` offered with STARTTLS, set together with `TLS_KEY_FILE` |
