@@ -118,7 +118,8 @@ export class MemoryDomainRepository implements DomainRepository {
   readonly addresses = new Map<string, Address>()
   readonly deletedAddresses = new Map<string, DeletedAddress & { ownerPubkey: string }>()
   readonly outbound = new Map<string, StoredOutboundMessage>()
-  readonly blobs = new Map<string, StoredBlob & { uploader: string }>()
+  // Each blob with its pins, by key.
+  readonly blobs = new Map<string, StoredBlob & { pins: Map<string, string> }>()
   readonly suspensions = new Map<string, Suspension>()
   readonly allowedKeys = new Map<string, AllowedKey>()
   readonly keyQuotas = new Map<string, KeyQuotas>()
@@ -598,10 +599,40 @@ export class MemoryDomainRepository implements DomainRepository {
     return pruned
   }
 
-  async addBlob(sha256: string, data: Buffer, uploader: string): Promise<void> {
+  async addBlob(sha256: string, data: Buffer, pinFor: string[]): Promise<void> {
     this.assertAvailable()
-    if (!this.blobs.has(sha256))
-      this.blobs.set(sha256, { sha256, data, uploader, uploadedAt: new Date().toISOString() })
+    if (!this.blobs.has(sha256)) {
+      this.blobs.set(sha256, { sha256, data, uploadedAt: new Date().toISOString(), pins: new Map() })
+    }
+    await this.pinBlob(sha256, pinFor)
+  }
+
+  async pinBlob(sha256: string, pinFor: string[]): Promise<void> {
+    this.assertAvailable()
+    const blob = this.blobs.get(sha256)
+    if (!blob) throw new Error(`No blob ${sha256} to pin`)
+    for (const pubkey of pinFor) {
+      if (!blob.pins.has(pubkey)) blob.pins.set(pubkey, new Date().toISOString())
+    }
+  }
+
+  async findPin(sha256: string, pubkey: string): Promise<string | null> {
+    this.assertAvailable()
+    return this.blobs.get(sha256)?.pins.get(pubkey) ?? null
+  }
+
+  async unpinBlob(sha256: string, pubkey: string): Promise<boolean> {
+    this.assertAvailable()
+    const blob = this.blobs.get(sha256)
+    if (!blob?.pins.delete(pubkey)) return false
+
+    const waiting = [...this.outbound.values()].some(
+      (message) =>
+        message.blobSha256 === sha256 &&
+        [...message.recipients.values()].some((recipient) => recipient.status === 'pending'),
+    )
+    if (!blob.pins.size && !waiting) this.blobs.delete(sha256)
+    return true
   }
 
   async countBlobBytes(): Promise<number> {
@@ -858,12 +889,19 @@ export interface FakeSubscription {
 export class FakeRelayNetwork implements RelayNetwork {
   readonly inboxRelays = new Map<string, string[]>()
   readonly blossomServers = new Map<string, string[]>()
+  readonly inboxServers = new Map<string, string[]>()
   readonly down = new Set<string>()
   readonly published: { relays: string[]; event: NostrEvent; auth: KeySigner }[] = []
   readonly subscriptions: FakeSubscription[] = []
 
   async findInbox(pubkey: string): Promise<Inbox> {
-    return { relays: this.inboxRelays.get(pubkey) ?? [], blossomServers: this.blossomServers.get(pubkey) ?? [] }
+    const blossomServers = this.blossomServers.get(pubkey) ?? []
+    const inboxServers = this.inboxServers.get(pubkey) ?? []
+    return {
+      relays: this.inboxRelays.get(pubkey) ?? [],
+      blossomServers,
+      inboxServers: inboxServers.length ? inboxServers : blossomServers,
+    }
   }
 
   async publish(relays: string[], event: NostrEvent, auth: KeySigner): Promise<string[]> {
@@ -888,14 +926,14 @@ export class FakeRelayNetwork implements RelayNetwork {
 
 export class FakeBlobStore implements BlobStore {
   readonly down = new Set<string>()
-  readonly uploads: { servers: string[]; blob: EncryptedBlob; auth: KeySigner }[] = []
+  readonly uploads: { servers: Map<string, string[]>; blob: EncryptedBlob; auth: KeySigner }[] = []
   // What each server holds, by hash.
   readonly stored = new Map<string, Map<string, Buffer>>()
   readonly downloads: string[][] = []
 
-  async upload(servers: string[], blob: EncryptedBlob, auth: KeySigner): Promise<string[]> {
+  async upload(servers: Map<string, string[]>, blob: EncryptedBlob, auth: KeySigner): Promise<string[]> {
     this.uploads.push({ servers, blob, auth })
-    return servers.filter((server) => !this.down.has(server))
+    return [...servers.keys()].filter((server) => !this.down.has(server))
   }
 
   async download(servers: string[], sha256: string): Promise<Buffer | null> {

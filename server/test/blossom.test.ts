@@ -74,7 +74,7 @@ test('upload PUTs the blob with a BUD-11 token scoped to the server and the blob
   const uploader = signer()
   const blob = encryptBlob(Buffer.from('a large email'))
 
-  const stored = await blossom.upload([server.url], blob, keySigner(uploader))
+  const stored = await blossom.upload(new Map([[server.url, []]]), blob, keySigner(uploader))
 
   expect(stored).toEqual([server.url])
   const [upload] = server.uploads
@@ -92,7 +92,32 @@ test('upload PUTs the blob with a BUD-11 token scoped to the server and the blob
   expect(token.pubkey).toBe(uploader.pubkey)
   const tags = Object.fromEntries(token.tags.map(([name, value]) => [name, value]))
   expect(tags).toMatchObject({ t: 'upload', x: blob.sha256, server: '127.0.0.1' })
+  expect(tags).not.toHaveProperty('p')
   expect(Number(tags.expiration)).toBeGreaterThan(Date.now() / 1000)
+})
+
+test('upload pins the blob for the keys each server is an inbox server of', async () => {
+  const shared = await blossomServer(descriptor)
+  const own = await blossomServer(descriptor)
+  const [bob, carol] = [signer(), signer()]
+  const blob = encryptBlob(Buffer.from('a large email'))
+
+  await blossom.upload(
+    new Map([
+      [shared.url, [bob.pubkey, carol.pubkey]],
+      [own.url, [carol.pubkey]],
+    ]),
+    blob,
+    keySigner(signer()),
+  )
+
+  const pinned = (server: typeof shared) => {
+    const [, encoded] = (server.uploads[0].headers.authorization ?? '').split(' ')
+    const token: NostrEvent = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))
+    return token.tags.filter(([name]) => name === 'p').map(([, pubkey]) => pubkey)
+  }
+  expect(pinned(shared)).toEqual([bob.pubkey, carol.pubkey])
+  expect(pinned(own)).toEqual([carol.pubkey])
 })
 
 test('upload returns only the servers that stored the blob', async () => {
@@ -106,7 +131,7 @@ test('upload returns only the servers that stored the blob', async () => {
   await new Promise((resolve) => servers.pop()?.close(resolve))
 
   const stored = await blossom.upload(
-    [refusing.url, good.url, lying.url, closed.url],
+    new Map([refusing.url, good.url, lying.url, closed.url].map((url) => [url, []])),
     encryptBlob(Buffer.from('mail')),
     keySigner(signer()),
   )

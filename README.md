@@ -72,8 +72,8 @@ through it. Pick an operator you trust with that, or run it yourself.
 - **Mail sent.** The server opens each email with the domain key to send it
   over SMTP. It is queued in Postgres, still gift wrapped, until every
   recipient has an outcome, and the outcomes go a week later. A large email's
-  blob, which the client encrypts with a key the email carries, is deleted
-  soon after it is sent. Between mail servers, TLS is used when offered, without checking
+  blob, which the client encrypts with a key the email carries, is served to
+  no one but the keys that pin it and deleted soon after it is sent. Between mail servers, TLS is used when offered, without checking
   the certificate, as is usual for SMTP.
 - **Keys.** The server holds the key of each domain unless its owner moves it
   to a NIP-46 bunker, which then has to answer for every email. Whoever holds

@@ -23,7 +23,7 @@ const PROBE = 'nostr-mail'
 export const BUNKER_PERMISSIONS = [
   'nip44_encrypt',
   'nip44_decrypt',
-  ...[13, 22242, 24242, 10002, 10050, 10063].map((kind) => `sign_event:${kind}`),
+  ...[13, 22242, 24242, 10002, 10050, 10063, 11708].map((kind) => `sign_event:${kind}`),
 ].join(',')
 
 // What the server uses of a BunkerSigner of nostr-tools.

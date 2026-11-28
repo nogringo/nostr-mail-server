@@ -501,7 +501,7 @@ test('a large email is read on the server, or on the domain servers or the sende
   }
 
   const onServer = blobWrap(`From: ${mailFrom}\nSubject: Big\n\nOn the server\n`)
-  await repo.addBlob(onServer.blob.sha256, onServer.blob.bytes, alice.pubkey)
+  await repo.addBlob(onServer.blob.sha256, onServer.blob.bytes, [alice.pubkey])
   await receive(onServer.wrap)
   expect(blobs.downloads).toEqual([])
 
@@ -529,7 +529,7 @@ test('a public email in a blob in the clear goes out as it is', async () => {
   const { repo, transport, alice, domain, receive } = await setup()
   const mime = Buffer.from(`From: ${npubEncode(alice.pubkey)}@example.com\nSubject: Public\n\nFor everyone\n`)
   const sha256 = createHash('sha256').update(mime).digest('hex')
-  await repo.addBlob(sha256, mime, alice.pubkey)
+  await repo.addBlob(sha256, mime, [alice.pubkey])
 
   await receive(outboundWrap(alice, domain.bridgePubkey, { content: '', tags: [['x', sha256]] }))
 

@@ -94,6 +94,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '026_add_address_counts.sql',
       '027_create_blocked_senders.sql',
       '028_add_ip_sending_quota.sql',
+      '029_add_blob_pins.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -497,9 +498,9 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     const bridgePubkey = (await repo.findVerifiedDomain('example.com'))?.bridgePubkey ?? ''
     const sent = 'd'.repeat(64)
     const unclaimed = 'e'.repeat(64)
-    await repo.addBlob(sent, Buffer.from('mail'), ALICE)
-    await repo.addBlob(sent, Buffer.from('again'), BOB)
-    await repo.addBlob(unclaimed, Buffer.from('nothing'), ALICE)
+    await repo.addBlob(sent, Buffer.from('mail'), [ALICE])
+    await repo.addBlob(sent, Buffer.from('again'), [BOB])
+    await repo.addBlob(unclaimed, Buffer.from('nothing'), [ALICE])
     const wrap = outboundWrap(signer(), bridgePubkey)
     const recipients = ['a@remote.example']
     await repo.addOutboundMessage({ wrapId: wrap.id, bridgePubkey, wrap, recipients, blobSha256: sent })
@@ -520,6 +521,40 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     await repo.recordOutcomes(wrap.id, new Map([['a@remote.example', { status: 'delivered', response: '250 OK' }]]))
     expect(await repo.pruneBlobs(new Date(Date.now() - 60_000))).toBe(1)
     expect(await repo.findBlob(sent)).toBeNull()
+    expect(await repo.findPin(sent, ALICE)).toBeNull()
+  })
+
+  test('pins a blob for each key once, and drops it with its last pin unless an email waits for it', async () => {
+    const bridgePubkey = (await repo.findVerifiedDomain('example.com'))?.bridgePubkey ?? ''
+    const blob = 'f'.repeat(64)
+    await repo.addBlob(blob, Buffer.from('mail'), [ALICE, BOB])
+    const pinned = await repo.findPin(blob, ALICE)
+    expect(pinned).toEqual(expect.any(String))
+    await repo.pinBlob(blob, [ALICE, bridgePubkey])
+    expect(await repo.findPin(blob, ALICE)).toBe(pinned)
+    expect(await repo.findPin(blob, bridgePubkey)).toEqual(expect.any(String))
+    expect(await repo.findPin(blob, CAROL)).toBeNull()
+
+    expect(await repo.unpinBlob(blob, CAROL)).toBe(false)
+    expect(await repo.unpinBlob(blob, ALICE)).toBe(true)
+    expect(await repo.unpinBlob(blob, BOB)).toBe(true)
+    expect(await repo.findPin(blob, ALICE)).toBeNull()
+    const wrap = outboundWrap(signer(), bridgePubkey)
+    await repo.addOutboundMessage({
+      wrapId: wrap.id,
+      bridgePubkey,
+      wrap,
+      recipients: ['a@remote.example'],
+      blobSha256: blob,
+    })
+    expect(await repo.unpinBlob(blob, bridgePubkey)).toBe(true)
+    expect(await repo.findBlob(blob)).not.toBeNull()
+
+    await repo.recordOutcomes(wrap.id, new Map([['a@remote.example', { status: 'delivered', response: '250 OK' }]]))
+    expect(await repo.pruneBlobs(new Date(Date.now() - 60_000))).toBe(1)
+    await repo.addBlob(blob, Buffer.from('mail'), [ALICE])
+    expect(await repo.unpinBlob(blob, ALICE)).toBe(true)
+    expect(await repo.findBlob(blob)).toBeNull()
   })
 
   test('the outbound mail of a claim goes away with it', async () => {

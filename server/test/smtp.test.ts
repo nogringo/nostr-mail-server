@@ -386,7 +386,7 @@ test('abuse@ of a suspended domain nobody owns reaches the admins under the serv
   expect(network.published).toHaveLength(1)
   expect(openWrap(network.published[0].event, admin.sk).seal.pubkey).toBe(serverKey.pubkey)
   expect(network.published[0].auth.pubkey).toBe(serverKey.pubkey)
-  expect(blobs.uploads[0].servers).toContain(SERVER_BLOSSOM)
+  expect([...blobs.uploads[0].servers.keys()]).toContain(SERVER_BLOSSOM)
   expect(blobs.uploads[0].auth.pubkey).toBe(serverKey.pubkey)
   expect(repo.abuseReports.map(({ report }) => report.domain)).toEqual(['spam.example'])
 })
@@ -646,7 +646,12 @@ test('a message above the inline limit is stored on Blossom and referenced from 
   expect(blobs.uploads).toHaveLength(1)
   const [{ servers, blob, auth }] = blobs.uploads
   expect(domain.blossomServers).toEqual([DOMAIN_SERVER])
-  expect(servers).toEqual([DOMAIN_SERVER, 'https://blossom.bob.example'])
+  expect(servers).toEqual(
+    new Map([
+      ['https://blossom.bob.example', [bob.pubkey]],
+      [DOMAIN_SERVER, [bob.pubkey]],
+    ]),
+  )
   expect(auth.pubkey).toBe(domain.bridgePubkey)
 
   const { rumor } = openWrap(network.published[0].event, bob.sk)
@@ -681,6 +686,32 @@ test('every recipient references the same blob', async () => {
     openWrap(network.published.find((entry) => entry.event.tags[0][1] === pubkey)?.event ?? fail(), secretKey).rumor
       .tags
   expect(tagsOf(carol.sk, carol.pubkey)).toEqual(tagsOf(bob.sk, bob.pubkey))
+})
+
+test('a blob goes to the inbox servers of each recipient, pinned for those that list them', async () => {
+  const { repo, network, blobs, domain, bob, send } = await setup()
+  const carol = signer()
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'carol',
+    pubkeys: [carol.pubkey],
+    ownerPubkey: domain.pubkey,
+  })
+  network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
+  network.blossomServers.set(bob.pubkey, ['https://blossom.bob.example'])
+  network.inboxServers.set(bob.pubkey, ['https://inbox.shared.example'])
+  network.inboxServers.set(carol.pubkey, ['https://inbox.shared.example', 'https://inbox.carol.example'])
+
+  await send(['bob@example.com', 'carol@example.com'], largeMessage(MAX_INLINE_MIME_BYTES))
+
+  expect(blobs.uploads).toHaveLength(1)
+  expect(blobs.uploads[0].servers).toEqual(
+    new Map([
+      ['https://inbox.shared.example', [bob.pubkey, carol.pubkey]],
+      ['https://inbox.carol.example', [carol.pubkey]],
+      [DOMAIN_SERVER, []],
+    ]),
+  )
 })
 
 test('a message under the inline limit does not touch Blossom', async () => {

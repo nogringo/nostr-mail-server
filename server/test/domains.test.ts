@@ -267,7 +267,7 @@ test('a check that finds the domain verified publishes the lists of its key', as
   await request(app, alice, 'POST', '/domains/example.com/check')
 
   const claim = await repo.findDomain('example.com', alice.pubkey)
-  expect(network.published.map(({ event }) => event.kind)).toEqual([10002, 10050, 10063])
+  expect(network.published.map(({ event }) => event.kind)).toEqual([10002, 10050, 10063, 11708])
   for (const { relays, event, auth } of network.published) {
     expect(relays).toEqual(['wss://indexer.example.org/'])
     expect(event.pubkey).toBe(claim?.bridgePubkey)
@@ -469,6 +469,7 @@ test('the owner replaces the domain key with an nsec, whose lists are published 
     [10002, replacement.pubkey],
     [10050, replacement.pubkey],
     [10063, replacement.pubkey],
+    [11708, replacement.pubkey],
   ])
   const nip05 = await app.inject({
     method: 'GET',
@@ -575,6 +576,7 @@ test('the owner hands the domain key to a bunker, which then signs its lists', a
     'sign_event',
     'sign_event',
     'sign_event',
+    'sign_event',
   ])
   const clientPubkey = getPublicKey(hexToBytes(stored?.bridgeBunker?.clientKey ?? ''))
   expect(bunker.requests.every((request) => request.clientPubkey === clientPubkey)).toBe(true)
@@ -582,6 +584,7 @@ test('the owner hands the domain key to a bunker, which then signs its lists', a
     [10002, bunker.key.pubkey],
     [10050, bunker.key.pubkey],
     [10063, bunker.key.pubkey],
+    [11708, bunker.key.pubkey],
   ])
   expect(read.statusCode).toBe(409)
   expect(read.json()).toEqual({ error: 'key_in_bunker' })

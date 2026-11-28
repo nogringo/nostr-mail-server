@@ -1,6 +1,12 @@
 import type { NostrEvent } from 'nostr-tools/pure'
 import type { DomainSigners } from './bunker.js'
-import { BLOSSOM_SERVER_LIST_KIND, DM_RELAY_LIST_KIND, RELAY_LIST_KIND, type RelayNetwork } from './relays.js'
+import {
+  BLOSSOM_INBOX_LIST_KIND,
+  BLOSSOM_SERVER_LIST_KIND,
+  DM_RELAY_LIST_KIND,
+  RELAY_LIST_KIND,
+  type RelayNetwork,
+} from './relays.js'
 import { type KeySigner, SignerRefusal, SignerUnavailable } from './signer.js'
 import type { ApiConfig, DomainRepository, ServerSettings } from './types.js'
 
@@ -20,9 +26,10 @@ export function listsTargets(
 }
 
 // What clients read about a domain key: its relays (NIP-65), its DM relays
-// (NIP-17) where they send the mail it relays, and its Blossom servers (BUD-03)
-// where they upload the blobs of that mail. The server's relay only takes
-// mail, so it is a read relay alone.
+// (NIP-17) where they send the mail it relays, and its inbox servers (inbox
+// servers BUD) where they upload the blobs of that mail, or its Blossom servers
+// (BUD-03) for the clients that know no inbox server. The server's relay only
+// takes mail, so it is a read relay alone.
 export function domainLists(
   signer: KeySigner,
   { relay, blossomServer }: Pick<ListsTargets, 'relay' | 'blossomServer'>,
@@ -43,6 +50,12 @@ export function domainLists(
     }),
     signer.signEvent({
       kind: BLOSSOM_SERVER_LIST_KIND,
+      created_at: createdAt,
+      content: '',
+      tags: [['server', blossomServer]],
+    }),
+    signer.signEvent({
+      kind: BLOSSOM_INBOX_LIST_KIND,
       created_at: createdAt,
       content: '',
       tags: [['server', blossomServer]],

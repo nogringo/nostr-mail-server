@@ -310,9 +310,9 @@ test('new indexers make every verified domain key publish its lists on them', as
   expect(network.published).toEqual([])
 
   await request(app, admin, 'PATCH', '/admin/settings', { indexerRelays: ['wss://new.example.org'] })
-  await vi.waitFor(() => expect(network.published).toHaveLength(3))
+  await vi.waitFor(() => expect(network.published).toHaveLength(4))
 
-  expect(network.published.map(({ event }) => event.pubkey)).toEqual(Array(3).fill(verified.bridgePubkey))
+  expect(network.published.map(({ event }) => event.pubkey)).toEqual(Array(4).fill(verified.bridgePubkey))
   expect(network.published[0].relays).toEqual(['wss://new.example.org/'])
   expect(network.published[1].event.tags).toEqual([['relay', apiConfig.relayUrl]])
 

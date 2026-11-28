@@ -8,6 +8,8 @@ import type { KeySigner } from './signer.js'
 export const RELAY_LIST_KIND = 10002
 export const DM_RELAY_LIST_KIND = 10050
 export const BLOSSOM_SERVER_LIST_KIND = 10063
+// Inbox servers BUD.
+export const BLOSSOM_INBOX_LIST_KIND = 11708
 const QUERY_TIMEOUT_MS = 5000
 const PUBLISH_TIMEOUT_MS = 10000
 // A list is written by whoever holds the recipient key: cap how many relays or
@@ -19,10 +21,12 @@ const EMPTY_INBOX_KEPT_MS = 60_000
 const INBOX_CACHE_LIMIT = 10_000
 
 // Where a pubkey receives: its DM relays (kind 10050), else its NIP-65 read
-// relays (kind 10002), and its Blossom servers (kind 10063).
+// relays (kind 10002), and the Blossom servers that take the blobs sent to it,
+// its inbox servers (kind 11708) or else its own (kind 10063).
 export interface Inbox {
   relays: string[]
   blossomServers: string[]
+  inboxServers: string[]
 }
 
 export interface Subscription {
@@ -51,7 +55,7 @@ export class NostrRelayNetwork implements RelayNetwork {
 
   private async lookUpInbox(pubkey: string): Promise<Inbox> {
     const lists = await this.query(this.indexerRelays(), {
-      kinds: [RELAY_LIST_KIND, DM_RELAY_LIST_KIND, BLOSSOM_SERVER_LIST_KIND],
+      kinds: [RELAY_LIST_KIND, DM_RELAY_LIST_KIND, BLOSSOM_SERVER_LIST_KIND, BLOSSOM_INBOX_LIST_KIND],
       authors: [pubkey],
     })
 
@@ -59,7 +63,7 @@ export class NostrRelayNetwork implements RelayNetwork {
     const relayList = latest(lists, RELAY_LIST_KIND, pubkey)
     if (relayList) {
       const fromWriteRelays = await this.query(writeRelaysOf(relayList), {
-        kinds: [DM_RELAY_LIST_KIND, BLOSSOM_SERVER_LIST_KIND],
+        kinds: [DM_RELAY_LIST_KIND, BLOSSOM_SERVER_LIST_KIND, BLOSSOM_INBOX_LIST_KIND],
         authors: [pubkey],
       })
       lists.push(...fromWriteRelays)
@@ -140,11 +144,15 @@ export function inboxOf(lists: NostrEvent[], pubkey: string): Inbox {
   const relayList = latest(lists, RELAY_LIST_KIND, pubkey)
   const dmList = latest(lists, DM_RELAY_LIST_KIND, pubkey)
   const serverList = latest(lists, BLOSSOM_SERVER_LIST_KIND, pubkey)
+  const inboxList = latest(lists, BLOSSOM_INBOX_LIST_KIND, pubkey)
   const dmRelays = dmList ? dmRelaysOf(dmList) : []
   const readRelays = relayList ? readRelaysOf(relayList) : []
+  const blossomServers = serverList ? blossomServersOf(serverList) : []
+  const inboxServers = inboxList ? blossomServersOf(inboxList) : []
   return {
     relays: dmRelays.length ? dmRelays : readRelays,
-    blossomServers: serverList ? blossomServersOf(serverList) : [],
+    blossomServers,
+    inboxServers: inboxServers.length ? inboxServers : blossomServers,
   }
 }
 

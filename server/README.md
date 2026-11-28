@@ -115,7 +115,7 @@ key and replaces its lists), `409 key_in_use` for the key of another claim,
 The bunker URL needs at least one public `wss://` relay. The server connects
 with a client key of its own, sends the secret of the URL, asks for
 `nip44_encrypt`, `nip44_decrypt` and `sign_event` of kinds 13 (seals), 22242
-(NIP-42), 24242 (Blossom uploads), 10002, 10050 and 10063 (the lists), then
+(NIP-42), 24242 (Blossom uploads), 10002, 10050, 10063 and 11708 (the lists), then
 checks NIP-44 both ways. It then keeps the client key and the bunker's pubkey
 and relays, not the secret. It answers `400 invalid_bunker_url`,
 `504 bunker_timeout` after 60 seconds, `502 bunker_refused`, and
@@ -148,12 +148,14 @@ publishes, signed by that key, on the indexer relays of the
 |------|---------|
 | 10002 (NIP-65) | The [server's relay](#receiving-the-wraps), as a read relay only, since it serves nothing |
 | 10050 (NIP-17) | The server's relay, where clients send the mail the domain relays |
-| 10063 (BUD-03) | The server's [Blossom endpoint](#receiving-the-blobs), where clients upload the large mail the domain sends |
+| 10063 (BUD-03) | The server's [Blossom endpoint](#receiving-the-blobs), for the clients that know no inbox server |
+| 11708 ([inbox servers](https://openspecs.uid.ovh/spec/npub1kg4sdvz3l4fr99n2jdz2vdxe2mpacva87hkdetv76ywacsfq5leqquw5te/bud-inbox-servers)) | The server's Blossom endpoint, where clients upload the large mail the domain sends |
 
 A failed publication is logged and does not fail the check: checking again
 publishes the lists again. Every verified domain key publishes its lists again
 when an admin changes the indexer relays, and when the server starts with a
-relay its lists do not name yet (a new `MX_HOST`).
+relay or Blossom server its lists do not name yet (a new `MX_HOST`, or a
+release that adds a list).
 
 ### Ownership
 
@@ -606,25 +608,29 @@ Blossom, as Nostr Mail clients expect:
 
 1. The MIME is encrypted with AES-256-GCM under a random key and nonce. The
    blob is the ciphertext followed by the 16-byte tag.
-2. The blob is uploaded (BUD-02) to the Blossom servers of the recipient's
-   domain and to the ones the recipient lists in its own kind 10063, with a
-   BUD-11 token signed by a domain key and scoped to each server and to the
-   blob. One server storing it is enough.
+2. The blob is uploaded (BUD-02) to the inbox servers of each recipient (kind
+   11708, else its kind 10063) and to the Blossom servers of the recipient's
+   domain, with a BUD-11 token signed by a domain key and scoped to each server
+   and to the blob. On an inbox server, the token's `p` tags name the
+   recipients that list it, so that the server keeps the blob for them
+   ([blob pinning](https://openspecs.uid.ovh/spec/npub1kg4sdvz3l4fr99n2jdz2vdxe2mpacva87hkdetv76ywacsfq5leqquw5te/bud-blob-pinning))
+   and not for the domain key. One server storing it is enough.
 3. The rumor's `content` is empty and it carries `x` (SHA-256 of the blob),
    `encryption-algorithm` (`aes-gcm`), `decryption-key` and
    `decryption-nonce` (both base64). Every recipient gets the same blob.
 
-Clients look for the blob on the servers of the kind 10063 of the author (the
-domain key) and of the recipient, then on their own defaults. The domain key's
-list names the server's [Blossom endpoint](#receiving-the-blobs), which only
-holds the mail the domains send, so the blob is found on the recipient's
-servers or on the claim's: the default [Blossom servers](#settings) are the
-ones Nostr Mail clients always check as a last resort.
+A client that knows inbox servers looks for the blob on the recipient's. Other
+clients look on the servers of the kind 10063 of the author (the domain key)
+and of the recipient, then on their own defaults. The domain key's list names
+the server's [Blossom endpoint](#receiving-the-blobs), which only holds the
+mail the domains send, so the blob is found on the recipient's servers or on
+the claim's: the default [Blossom servers](#settings) are the ones Nostr Mail
+clients always check as a last resort.
 
 A recipient's wrap goes to its inbox relays: its DM relays (kind 10050) when it
 lists any, else the read relays of its NIP-65 list (kind 10002). The NIP-65
-list is looked up on the [indexer relays](#settings). The DM relays and the Blossom servers
-(kind 10063) are looked up there too and on the pubkey's NIP-65 write relays,
+list is looked up on the [indexer relays](#settings). The DM relays, the Blossom servers
+(kind 10063) and the inbox servers (kind 11708) are looked up there too and on the pubkey's NIP-65 write relays,
 and the most recent list wins. A list is written by
 whoever holds the key, so only public `wss://` and `https://` hosts are
 contacted, at most 8 of each per recipient. The server answers
@@ -724,26 +730,39 @@ The refusal is recorded with the wrap id and logged.
 ### Receiving the blobs
 
 Clients move the MIME of an email of 32 KB or more to a Blossom blob, uploaded
-to the servers of the domain key's kind 10063: the server's own,
+to the inbox servers of the domain key (kind 11708), or else to the servers of
+its kind 10063: in both lists the server's own,
 `https://nostr.MX_HOST`. It has a host name of its own, apart from the site,
 so that no blob anyone uploads shares the site's origin, and it serves every
 blob with `X-Content-Type-Options: nosniff`.
 
+It is a private inbox server
+([blob pinning](https://openspecs.uid.ovh/spec/npub1kg4sdvz3l4fr99n2jdz2vdxe2mpacva87hkdetv76ywacsfq5leqquw5te/bud-blob-pinning)):
+each blob is pinned for the keys the upload names in `p` tags, which must be
+domain keys of this server, or else for the key that signed the upload. A blob
+is served to the keys that pin it alone, and any other key is answered as if
+the server did not hold it.
+
 | Method | Path | Action |
 |--------|------|--------|
-| `PUT` | `/upload` | BUD-02 upload, the blob as the body: `200` with its descriptor (`url`, `sha256`, `size`, `type`, `uploaded`), `401 missing_auth`, `403 invalid_auth`, `400 empty_blob`, `413 blob_too_large` above [`maxMessageBytes`](#settings) and the 16-byte tag, or `507 blob_storage_full` when the blobs held would go past [`maxBlobStorageBytes`](#settings) |
-| `GET`, `HEAD` | `/<sha256>`, an extension allowed | The blob, or `404 blob_not_found` |
+| `PUT` | `/upload` | BUD-02 upload, the blob as the body: `200` with its descriptor (`url`, `sha256`, `size`, `type`, `uploaded`), `401 missing_auth` or `invalid_auth`, `403 pin_refused` when a `p` tag names no domain key of this server, `400 empty_blob`, `413 blob_too_large` above [`maxMessageBytes`](#settings) and the 16-byte tag, or `507 blob_storage_full` when the blobs held would go past [`maxBlobStorageBytes`](#settings) |
+| `HEAD` | `/upload` | BUD-06: answers as the upload would, from `X-SHA-256` (else `400`) and `X-Content-Length` (else `411`), with an `upload` token naming the hash |
+| `GET`, `HEAD` | `/<sha256>`, an extension allowed | With a `get` token from a key that pins it: the blob, or `404 blob_not_found` |
+| `DELETE` | `/<sha256>`, an extension allowed | BUD-12 with a `delete` token naming the hash: removes the signer's pin, `204`, or `404 blob_not_found` when it pins none. The blob goes with its last pin, unless an email waits for it |
+| `PUT` | `/pin/<sha256>` | With a `pin` token naming the hash, from a key that pins the blob: pins it for the token's `p` tags (domain keys of this server, else `403 pin_refused`), `200` with its descriptor, or `404 blob_not_found` |
+| `GET` | `/pin/<sha256>` | With a `pin` token naming the hash: `{"sha256", "pinned"}`, the Unix time the signer pinned the blob, or `404 pin_not_found` |
 
-An upload carries `Authorization: Nostr <base64 kind 24242 event>`, signed by
-any key since clients often use a throwaway one, with a `t` tag `upload`, an
-`expiration` in the future, `x` tags that name the blob if any, and `server`
-tags that name `MX_HOST` if any. A refusal gives its reason in `X-Reason`, and
-every answer lets any origin read it.
+A request carries `Authorization: Nostr <base64 kind 24242 event>` (BUD-11),
+signed by any key since clients often upload with a throwaway one, with a `t`
+tag for the verb, an `expiration` in the future, `x` tags that name the blob if
+any, and `server` tags that name `MX_HOST` if any. A refusal gives its reason
+in `X-Reason`, and every answer lets any origin read it. `OPTIONS` on each path
+lists its methods in `Allow` (BUD-01).
 
-A blob is kept while an email in it waits: the outbox reads it from here, and
-an email that was waiting for it goes out as soon as it comes. It is deleted
-within the hour once its email has an outcome for every recipient, or a day
-after its upload when no email took it.
+A pin does not keep a blob longer. A blob is kept while an email in it waits:
+the outbox reads it from here, and an email that was waiting for it goes out as
+soon as it comes. It is deleted within the hour once its email has an outcome
+for every recipient, or a day after its upload when no email took it.
 
 ### Delivery
 

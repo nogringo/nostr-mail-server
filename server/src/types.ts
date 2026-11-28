@@ -155,8 +155,8 @@ export interface KeyQuotas {
 // Relays the domain keys no longer announce, by the date the outbox stops listening to them.
 export type RetiredRelays = Record<string, string>
 
-// The relay (kinds 10002 and 10050) and the Blossom server (kind 10063) the domain keys announce, the server's
-// own: kept to see them change.
+// The relay (kinds 10002 and 10050) and the Blossom server (kinds 10063 and 11708) the domain keys announce, the
+// server's own: kept to see them change.
 export type StoredSettings = ServerSettings & {
   domainRelays: string[]
   domainBlossomServer: string | null
@@ -358,8 +358,15 @@ export interface DomainRepository {
   recordOutcomes(wrapId: string, outcomes: Map<string, RecipientOutcome>): Promise<void>
   // Deletes the messages received before `before` that wait for nothing.
   pruneOutboundMessages(before: Date): Promise<number>
-  // Does nothing when the blob is already stored.
-  addBlob(sha256: string, data: Buffer, uploader: string): Promise<void>
+  // Stores the blob unless it is there, and pins it for these keys. A pin already there keeps its date.
+  addBlob(sha256: string, data: Buffer, pinFor: string[]): Promise<void>
+  // Pins a stored blob for more keys, the same way.
+  pinBlob(sha256: string, pinFor: string[]): Promise<void>
+  // When the key pinned the blob, or null when it does not pin it.
+  findPin(sha256: string, pubkey: string): Promise<string | null>
+  // Removes the key's pin. The blob goes with its last pin, unless an email waits for it. Returns whether
+  // the key pinned it.
+  unpinBlob(sha256: string, pubkey: string): Promise<boolean>
   // The size of every blob stored.
   countBlobBytes(): Promise<number>
   findBlob(sha256: string): Promise<StoredBlob | null>

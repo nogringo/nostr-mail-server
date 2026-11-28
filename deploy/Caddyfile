@@ -32,7 +32,7 @@ nostr.{$SITE_HOST} {
 	}
 
 	# Blossom names a blob by its hash.
-	@blob path_regexp ^/[0-9a-f]{64}(\.[a-z0-9]+)?$
+	@blob path_regexp ^/(pin/[0-9a-f]{64}|[0-9a-f]{64}(\.[a-z0-9]+)?)$
 	handle @blob {
 		reverse_proxy server:3000
 	}

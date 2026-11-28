@@ -91,10 +91,31 @@ test('inboxOf prefers the DM relays and falls back on the NIP-65 read relays', (
   expect(inboxOf([relayList, dmList, serverList], alice.pubkey)).toEqual({
     relays: ['wss://dm.example.com/'],
     blossomServers: ['https://blossom.example.com'],
+    inboxServers: ['https://blossom.example.com'],
   })
-  expect(inboxOf([relayList], alice.pubkey)).toEqual({ relays: ['wss://read.example.com/'], blossomServers: [] })
+  expect(inboxOf([relayList], alice.pubkey)).toEqual({
+    relays: ['wss://read.example.com/'],
+    blossomServers: [],
+    inboxServers: [],
+  })
   expect(inboxOf([relayList, unusableDmList], alice.pubkey).relays).toEqual(['wss://read.example.com/'])
-  expect(inboxOf([], alice.pubkey)).toEqual({ relays: [], blossomServers: [] })
+  expect(inboxOf([], alice.pubkey)).toEqual({ relays: [], blossomServers: [], inboxServers: [] })
+})
+
+test('inboxOf takes the inbox servers for the blobs sent to the key, and else its own Blossom servers', () => {
+  const serverList = list(10063, [['server', 'https://blossom.example.com']])
+  const inboxList = list(11708, [['server', 'https://inbox.example.com/']])
+  const unusableInboxList = list(11708, [['server', 'http://plain.example.com']])
+
+  expect(inboxOf([serverList, inboxList], alice.pubkey)).toMatchObject({
+    blossomServers: ['https://blossom.example.com'],
+    inboxServers: ['https://inbox.example.com'],
+  })
+  expect(inboxOf([inboxList], alice.pubkey)).toMatchObject({
+    blossomServers: [],
+    inboxServers: ['https://inbox.example.com'],
+  })
+  expect(inboxOf([serverList, unusableInboxList], alice.pubkey).inboxServers).toEqual(['https://blossom.example.com'])
 })
 
 test('blossomServersOf keeps public https:// servers', () => {
@@ -110,8 +131,8 @@ test('blossomServersOf keeps public https:// servers', () => {
 
 test('an inbox is looked up once in five minutes, an empty one once a minute, and a failed lookup again', async () => {
   const inboxes: Record<string, Inbox> = {
-    full: { relays: ['wss://inbox.example.org/'], blossomServers: [] },
-    empty: { relays: [], blossomServers: [] },
+    full: { relays: ['wss://inbox.example.org/'], blossomServers: [], inboxServers: [] },
+    empty: { relays: [], blossomServers: [], inboxServers: [] },
   }
   const lookups: string[] = []
   let now = 0

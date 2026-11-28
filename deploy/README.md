@@ -19,8 +19,9 @@ and keeps the `Host` header. The site's pages are built as `<name>.html`, so
 The relay (`wss://nostr.SITE_HOST`) and the Blossom server
 (`https://nostr.SITE_HOST`) that clients send mail through have a host name of
 their own, so that no file anyone uploads shares the origin of the site, where
-signed-in accounts keep their keys. Caddy sends that name's `/`, `/upload` and
-blob paths (`/<sha256>`) to the server, and nothing else.
+signed-in accounts keep their keys. Caddy sends that name's `/`, `/upload`,
+blob paths (`/<sha256>`) and pin paths (`/pin/<sha256>`) to the server, and
+nothing else.
 
 The connected domains point their A record at `PUBLIC_IPV4`, this machine. For
 any other host name, Caddy gets a certificate on demand once the server says

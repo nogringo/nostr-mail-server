@@ -395,13 +395,21 @@ export function createSmtpServer(
     return 'Delivered over Nostr'
   }
 
-  // One blob for every recipient, on the servers of the keys that write the
-  // rumors and on the recipients' own: clients look in both.
+  // One blob for every recipient, on the inbox servers of each (inbox servers
+  // BUD), pinned for the recipients that list them, and on the servers of the
+  // keys that write the rumors, where clients that know no inbox server look.
   async function storeBlob(mime: Buffer, targets: Recipient[]): Promise<EncryptedBlob> {
     const blob = encryptBlob(mime)
-    const servers = [
-      ...new Set(targets.flatMap((target) => [...target.writer.blossomServers, ...target.blossomServers])),
-    ]
+    const servers = new Map<string, string[]>()
+    for (const { pubkey, inboxServers } of targets) {
+      for (const server of inboxServers) {
+        const pinFor = servers.get(server) ?? []
+        if (!pinFor.includes(pubkey)) servers.set(server, [...pinFor, pubkey])
+      }
+    }
+    for (const server of targets.flatMap((target) => target.writer.blossomServers)) {
+      if (!servers.has(server)) servers.set(server, [])
+    }
     // Any writing key can sign the upload: clients find the blob by its hash.
     const stored = await blobs.upload(servers, blob, targets[0].writer.signer)
     if (!stored.length) throw smtpError(451, '4.4.0 No Blossom server took the message, try again later')

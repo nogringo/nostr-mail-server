@@ -30,6 +30,9 @@ import type {
   Suspension,
 } from './types.js'
 
+const PIN_BLOB =
+  'insert into blob_pins (sha256, pubkey) select $1, unnest($2::text[]) on conflict (sha256, pubkey) do nothing'
+
 const DOMAIN_COLUMNS = `
   domain, pubkey, verification_token, dkim_selector, dkim_public_key, dkim_private_key,
   bridge_pubkey, bridge_private_key, bridge_bunker, blossom_servers, nip05, shared, catch_all, checks, checked_at,
@@ -761,11 +764,48 @@ export class PgDomainRepository implements DomainRepository {
     return result.rowCount ?? 0
   }
 
-  async addBlob(sha256: string, data: Buffer, uploader: string): Promise<void> {
-    await this.pool.query(
-      'insert into blobs (sha256, data, size, uploader) values ($1, $2, $3, $4) on conflict (sha256) do nothing',
-      [sha256, data, data.length, uploader],
+  async addBlob(sha256: string, data: Buffer, pinFor: string[]): Promise<void> {
+    await this.transaction(async (client) => {
+      await client.query('insert into blobs (sha256, data, size) values ($1, $2, $3) on conflict (sha256) do nothing', [
+        sha256,
+        data,
+        data.length,
+      ])
+      await client.query(PIN_BLOB, [sha256, pinFor])
+    })
+  }
+
+  async pinBlob(sha256: string, pinFor: string[]): Promise<void> {
+    await this.pool.query(PIN_BLOB, [sha256, pinFor])
+  }
+
+  async findPin(sha256: string, pubkey: string): Promise<string | null> {
+    const result = await this.pool.query<{ pinned_at: Date }>(
+      'select pinned_at from blob_pins where sha256 = $1 and pubkey = $2',
+      [sha256, pubkey],
     )
+    return result.rows[0]?.pinned_at.toISOString() ?? null
+  }
+
+  async unpinBlob(sha256: string, pubkey: string): Promise<boolean> {
+    return this.transaction(async (client) => {
+      const removed = await client.query('delete from blob_pins where sha256 = $1 and pubkey = $2', [sha256, pubkey])
+      if (!removed.rowCount) return false
+
+      await client.query(
+        `
+          delete from blobs b
+          where b.sha256 = $1
+            and not exists (select 1 from blob_pins p where p.sha256 = b.sha256)
+            and not exists (
+              select 1 from outbound_messages m join outbound_recipients r on r.wrap_id = m.wrap_id
+              where m.blob_sha256 = b.sha256 and r.status = 'pending'
+            )
+        `,
+        [sha256],
+      )
+      return true
+    })
   }
 
   async countBlobBytes(): Promise<number> {
