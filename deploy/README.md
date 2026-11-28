@@ -10,36 +10,17 @@ One machine runs everything with Docker Compose:
 | `rspamd` | Rspamd, which [filters](../server/README.md#spam-filter) the mail `server` receives | none |
 | `unbound` | A recursive DNS resolver for `rspamd` and `server` | none |
 
-The site and the API share one origin, `SITE_HOST`, because NIP-98 binds each
-request to the URL the browser signs. Caddy sends `/domains`, `/domains/*`,
-`/admin/*`, `/.well-known/nostr.json`, `/nip05/*` and `/healthz` to the server
-and keeps the `Host` header. The site's pages are built as `<name>.html`, so
-`/admin` is the admin page and `/admin/*` the API.
+The site and the API share one origin, `SITE_HOST`, because NIP-98 binds each request to the URL the browser signs. Caddy sends `/domains`, `/domains/*`, `/admin/*`, `/.well-known/nostr.json`, `/nip05/*` and `/healthz` to the server and keeps the `Host` header. The site's pages are built as `<name>.html`, so `/admin` is the admin page and `/admin/*` the API.
 
-The relay (`wss://nostr.SITE_HOST`) and the Blossom server
-(`https://nostr.SITE_HOST`) that clients send mail through have a host name of
-their own, so that no file anyone uploads shares the origin of the site, where
-signed-in accounts keep their keys. Caddy sends that name's `/`, `/upload`,
-blob paths (`/<sha256>`) and pin paths (`/pin/<sha256>`) to the server, and
-nothing else.
+The relay (`wss://nostr.SITE_HOST`) and the Blossom server (`https://nostr.SITE_HOST`) that clients send mail through have a host name of their own, so that no file anyone uploads shares the origin of the site, where signed-in accounts keep their keys. Caddy sends that name's `/`, `/upload`, blob paths (`/<sha256>`) and pin paths (`/pin/<sha256>`) to the server, and nothing else.
 
-The connected domains point their A record at `PUBLIC_IPV4`, this machine. For
-any other host name, Caddy gets a certificate on demand once the server says
-the domain is verified, serves `/.well-known/nostr.json` there and redirects
-every other path to `https://SITE_HOST/`. A domain that keeps its own website
-relays that path to `https://SITE_HOST/nip05/<domain>` instead.
+The connected domains point their A record at `PUBLIC_IPV4`, this machine. For any other host name, Caddy gets a certificate on demand once the server says the domain is verified, serves `/.well-known/nostr.json` there and redirects every other path to `https://SITE_HOST/`. A domain that keeps its own website relays that path to `https://SITE_HOST/nip05/<domain>` instead.
 
-`SITE_HOST` is also the MX that connected domains point at, and for now the
-SPF include they are given. The SMTP server offers STARTTLS with the
-certificate Caddy obtains for it: the server mounts Caddy's data read-only,
-both images run as uid 10001 since Caddy keeps its keys readable by their owner
-only, and Caddy uses Let's Encrypt alone so the files stay at the same path.
+`SITE_HOST` is also the MX that connected domains point at, and for now the SPF include they are given. The SMTP server offers STARTTLS with the certificate Caddy obtains for it: the server mounts Caddy's data read-only, both images run as uid 10001 since Caddy keeps its keys readable by their owner only, and Caddy uses Let's Encrypt alone so the files stay at the same path.
 
 ## Setup
 
-1. Point an A record for `SITE_HOST` at the machine, and `nostr.SITE_HOST` too,
-   with an A record or a CNAME to `SITE_HOST`. Open ports 25, 80 and 443.
-   Outbound port 25 has to be open too.
+1. Point an A record for `SITE_HOST` at the machine, and `nostr.SITE_HOST` too, with an A record or a CNAME to `SITE_HOST`. Open ports 25, 80 and 443. Outbound port 25 has to be open too.
 2. Copy the repository to the machine, then:
 
 ```sh
@@ -48,46 +29,23 @@ cp .env.example .env    # set SITE_HOST, PUBLIC_IPV4, POSTGRES_PASSWORD and ADMI
 sudo docker compose up -d --build
 ```
 
-`ADMIN_PUBKEYS` lists the npubs that can sign in at `https://SITE_HOST/admin`
-and see every domain connected to the server. They also receive the mail sent
-to `abuse@` on every domain. Only they, and the keys they allow on that page,
-can connect a domain, unless they open the server to any key there. Caddy gets
-the certificate when it starts. To update, copy the new code and run `sudo docker compose up -d --build` again. Logs:
-`sudo docker compose logs -f server`.
+`ADMIN_PUBKEYS` lists the npubs that can sign in at `https://SITE_HOST/admin` and see every domain connected to the server. They also receive the mail sent to `abuse@` on every domain. Only they, and the keys they allow on that page, can connect a domain, unless they open the server to any key there. Caddy gets the certificate when it starts. To update, copy the new code and run `sudo docker compose up -d --build` again. Logs: `sudo docker compose logs -f server`.
 
-The SMTP server waits for that certificate: on a first start it restarts until
-Caddy has it, which takes a few seconds once the A record resolves.
+The SMTP server waits for that certificate: on a first start it restarts until Caddy has it, which takes a few seconds once the A record resolves.
 
 ## Spam
 
-`server` hands every message it receives to `rspamd`, which scores it with its
-default rules: `server` refuses what Rspamd rejects and marks as spam what it
-flags. While `rspamd` is down, mail goes through unchecked. There is no Redis,
-so Rspamd runs without Bayes, greylisting or rate limits, and keeps nothing
-between messages. `rspamd/` holds its settings: no log line per message, and
-Unbound as its resolver.
+`server` hands every message it receives to `rspamd`, which scores it with its default rules: `server` refuses what Rspamd rejects and marks as spam what it flags. While `rspamd` is down, mail goes through unchecked. There is no Redis, so Rspamd runs without Bayes, greylisting or rate limits, and keeps nothing between messages. `rspamd/` holds its settings: no log line per message, and Unbound as its resolver.
 
-DNS blocklists refuse the queries of public resolvers, the ones Docker would
-forward to otherwise, so `unbound` resolves from this machine, on its own
-network at `192.0.2.254`. `server` uses it too, for its record checks and the
-[blocklists](../server/README.md#blocklists) set on the admin page, with
-Docker's resolver behind it while `unbound` does not answer. Spamhaus, which
-Rspamd queries by default, is free for non-commercial use only: a paid service
-takes a [DQS key](https://github.com/spamhaus/rspamd-dqs).
+DNS blocklists refuse the queries of public resolvers, the ones Docker would forward to otherwise, so `unbound` resolves from this machine, on its own network at `192.0.2.254`. `server` uses it too, for its record checks and the [blocklists](../server/README.md#blocklists) set on the admin page, with Docker's resolver behind it while `unbound` does not answer. Spamhaus, which Rspamd queries by default, is free for non-commercial use only: a paid service takes a [DQS key](https://github.com/spamhaus/rspamd-dqs).
 
 ## Sending
 
-The server sends mail itself, from `PUBLIC_IPV4`: Docker gives the container
-no IPv6, so it goes out over IPv4. Two records make receivers trust it:
+The server sends mail itself, from `PUBLIC_IPV4`: Docker gives the container no IPv6, so it goes out over IPv4. Two records make receivers trust it:
 
 | Record | Where | Value |
 |--------|-------|-------|
 | TXT (SPF) | `SITE_HOST` | `v=spf1 ip4:<PUBLIC_IPV4> -all` |
 | PTR | `PUBLIC_IPV4`, at the hosting provider | `SITE_HOST` |
 
-The connected domains include `SITE_HOST` in their own SPF record, so this one
-has to list the machine's address. The admin page, `https://SITE_HOST/admin`,
-checks both along with the A records of `SITE_HOST`, which should have no AAAA,
-and of `nostr.SITE_HOST`. No AAAA for `SITE_HOST`, because Docker hands the
-server the connections it gets over IPv6 from its own gateway address, so SPF
-would be checked against the wrong address.
+The connected domains include `SITE_HOST` in their own SPF record, so this one has to list the machine's address. The admin page, `https://SITE_HOST/admin`, checks both along with the A records of `SITE_HOST`, which should have no AAAA, and of `nostr.SITE_HOST`. No AAAA for `SITE_HOST`, because Docker hands the server the connections it gets over IPv6 from its own gateway address, so SPF would be checked against the wrong address.
