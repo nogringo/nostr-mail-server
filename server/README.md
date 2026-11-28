@@ -451,6 +451,8 @@ The domain keys announce one relay, the server's own: `wss://nostr.MX_HOST`. It 
 
 It serves nothing: a `REQ` is answered `CLOSED`. A wrap that comes again while it is checked gets the same answer.
 
+Each refusal is logged: a wrap refused before it is opened as `Refused an event`, with its id, its kind, the key its `p` tag names and the reason, so that a client still writing to a key the server no longer holds shows up, and an email the outbox refuses as `Refused an email`.
+
 The relays the domain keys announced before are still listened to for seven days, for the clients that have not read the new kind 10050. There, each verified domain key has its own subscription to the kind 1059 events tagged with it, on its own connections, answering NIP-42 AUTH with its key since a DM relay may serve the gift wraps of only one authenticated key per connection. NIP-59 dates a wrap up to two days back, so a subscription reaches two days back too, and every subscription is renewed every 10 minutes to recover from dropped connections. A wrap seen again is recognized by its id and handled once.
 
 A wrap is refused, and never sent, when:

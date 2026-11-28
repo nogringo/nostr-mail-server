@@ -59,20 +59,25 @@ async function answer(relay: Relay, message: string): Promise<Reply | null> {
 async function take({ repo, outbox, log, ip }: Relay, value: unknown): Promise<Reply> {
   const wrap = asNostrEvent(value)
   if (!wrap) return ['NOTICE', 'invalid: not an event']
-  if (!verifyEvent(wrap)) return ['OK', wrap.id, false, 'invalid: bad id or signature']
-  if (wrap.kind !== GIFT_WRAP_KIND) return ['OK', wrap.id, false, 'blocked: this relay only takes gift wraps']
+  const bridgePubkey = findTagValue(wrap.tags, 'p')
+  // The outbox writes down the emails it refuses itself.
+  const refuse = (reason: string): Reply => {
+    log.info({ wrapId: wrap.id, kind: wrap.kind, addressedTo: bridgePubkey ?? null, reason }, 'Refused an event')
+    return ['OK', wrap.id, false, reason]
+  }
+  if (!verifyEvent(wrap)) return refuse('invalid: bad id or signature')
+  if (wrap.kind !== GIFT_WRAP_KIND) return refuse('blocked: this relay only takes gift wraps')
   const dateProblem = checkWrapDate(wrap)
-  if (dateProblem) return ['OK', wrap.id, false, `invalid: ${dateProblem}`]
+  if (dateProblem) return refuse(`invalid: ${dateProblem}`)
 
   try {
-    const bridgePubkey = findTagValue(wrap.tags, 'p')
     if (!bridgePubkey || !(await repo.findVerifiedDomainByBridgePubkey(bridgePubkey))) {
-      return ['OK', wrap.id, false, 'blocked: not addressed to a domain of this server']
+      return refuse('blocked: not addressed to a domain of this server')
     }
     const refusal = await outbox.receive(wrap, bridgePubkey, ip)
     return refusal ? ['OK', wrap.id, false, `blocked: ${refusal}`] : ['OK', wrap.id, true, '']
   } catch (error) {
-    if (error instanceof RateLimited) return ['OK', wrap.id, false, `rate-limited: ${error.message}`]
+    if (error instanceof RateLimited) return refuse(`rate-limited: ${error.message}`)
 
     log.error({ wrapId: wrap.id, error }, 'A gift wrap could not be queued')
     // Nostr Mail clients send a rate-limited event again later, and give up on an error.

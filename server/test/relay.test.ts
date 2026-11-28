@@ -1,5 +1,5 @@
 import { finalizeEvent, type NostrEvent } from 'nostr-tools/pure'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import type { WebSocket } from 'ws'
 import { buildApp } from '../src/app.js'
 import type { DeliveryResult, MailTransport } from '../src/delivery.js'
@@ -108,6 +108,31 @@ test('only signed gift wraps to a domain of the server are taken', async () => {
   expect(await exchange(socket, ['EVENT', stale])).toEqual(['OK', stale.id, false, 'invalid: dated too far back'])
   expect(await exchange(socket, ['EVENT', forged])).toEqual(['OK', forged.id, false, 'invalid: bad id or signature'])
   expect(await exchange(socket, ['EVENT', { id: 'x' }])).toEqual(['NOTICE', 'invalid: not an event'])
+  socket.terminate()
+  await app.close()
+})
+
+test('the relay writes down each event it refuses, with the key it was addressed to', async () => {
+  const { app, domain, socket } = await setup()
+  const info = vi.spyOn(app.log, 'info')
+  const stranger = signer().pubkey
+  const elsewhere = giftWrap([['p', stranger]])
+  const refused = outboundWrap(signer(), domain.bridgePubkey, { mailFrom: 'bob@example.com' })
+
+  await exchange(socket, ['EVENT', elsewhere])
+  await exchange(socket, ['EVENT', refused])
+
+  expect(info).toHaveBeenCalledWith(
+    {
+      wrapId: elsewhere.id,
+      kind: 1059,
+      addressedTo: stranger,
+      reason: 'blocked: not addressed to a domain of this server',
+    },
+    'Refused an event',
+  )
+  expect(info.mock.calls.filter(([, message]) => message === 'Refused an event')).toHaveLength(1)
+  info.mockRestore()
   socket.terminate()
   await app.close()
 })
