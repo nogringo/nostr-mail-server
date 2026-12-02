@@ -14,6 +14,8 @@ const DOT_ATOM = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*
 export const SMTP_LOCAL_PART = '_smtp'
 // RFC 2142: where complaints about a domain go.
 export const ABUSE_LOCAL_PART = 'abuse'
+// RFC 5321 4.5.1: every domain a server delivers mail for takes mail to its postmaster.
+export const POSTMASTER_LOCAL_PART = 'postmaster'
 
 // The RFC 2142 mailboxes and the names that speak for a domain: on a shared domain only its owner gives them.
 const OWNER_LOCAL_PARTS = new Set([
@@ -24,7 +26,7 @@ const OWNER_LOCAL_PARTS = new Set([
   ABUSE_LOCAL_PART,
   'noc',
   'security',
-  'postmaster',
+  POSTMASTER_LOCAL_PART,
   'hostmaster',
   'usenet',
   'news',

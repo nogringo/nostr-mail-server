@@ -340,6 +340,9 @@ test.each([
   'bob@pending.example',
   'abuse@unknown.example',
   'abuse@pending.example',
+  'postmaster@unknown.example',
+  'postmaster@pending.example',
+  'postmaster@mx.example.org',
 ])('%s is refused with 550', async (address) => {
   const { repo, send } = await setup()
   await repo.createDomain(claim('pending.example', signer().pubkey))
@@ -596,6 +599,81 @@ test('abuse@ is taken even when nobody it reaches has inbox relays', async () =>
   expect(info.response).toMatch(/Kept on this server/)
   expect(network.published).toEqual([])
   expect(repo.abuseReports).toHaveLength(1)
+})
+
+test('postmaster@ reaches the domain owner and the keys it is declared to, not the admins', async () => {
+  const admin = signer()
+  const { repo, network, owner, domain, bob, send } = await setup({ adminPubkeys: [admin.pubkey] })
+  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
+
+  await send(['Postmaster@Example.com'])
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'postmaster',
+    pubkeys: [bob.pubkey],
+    ownerPubkey: owner.pubkey,
+  })
+  await send(['postmaster@example.com'])
+
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([owner.pubkey, bob.pubkey, owner.pubkey])
+  expect(openWrap(network.published[0].event, owner.sk).seal.pubkey).toBe(domain.bridgePubkey)
+  expect(repo.abuseReports).toEqual([])
+})
+
+test('a disabled postmaster@ still reaches the owner, but not its own pubkey', async () => {
+  const { repo, network, owner, bob, send } = await setup()
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'postmaster',
+    pubkeys: [bob.pubkey],
+    ownerPubkey: owner.pubkey,
+    enabled: false,
+  })
+  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+
+  await send(['postmaster@example.com'])
+
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([owner.pubkey])
+})
+
+test('postmaster@ waits for inbox relays like other mail', async () => {
+  const { send } = await setup()
+
+  await expect(send(['postmaster@example.com'])).rejects.toMatchObject({ code: 'EENVELOPE', responseCode: 450 })
+})
+
+test('postmaster@ of the server reaches the admins under the server key', async () => {
+  const admin = signer()
+  const { network, serverKey, send } = await setup({ adminPubkeys: [admin.pubkey] })
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
+
+  await send(['postmaster@MX.example.org'])
+
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([admin.pubkey])
+  expect(openWrap(network.published[0].event, admin.sk).seal.pubkey).toBe(serverKey.pubkey)
+})
+
+test('postmaster@ of a suspended or released domain is refused like its other addresses', async () => {
+  const { repo, network, owner, send } = await setup()
+  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  await repo.suspendDomain('example.com')
+
+  await expect(send(['postmaster@example.com'])).rejects.toMatchObject({ responseCode: 550 })
+  await repo.unsuspendDomain('example.com')
+  await repo.deleteDomain('example.com', owner.pubkey)
+  await expect(send(['postmaster@example.com'])).rejects.toMatchObject({ responseCode: 550 })
+})
+
+test('a catch-all does not create postmaster@, which exists anyway', async () => {
+  const { repo, network, owner, send } = await setup()
+  await repo.setCatchAll('example.com', owner.pubkey, true)
+  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+
+  await send(['postmaster@example.com'])
+
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([owner.pubkey])
+  expect((await repo.listAddresses('example.com')).map((address) => address.localPart)).toEqual(['bob'])
 })
 
 test('a message to abuse@ is kept on the server with its From and Subject decoded', async () => {
@@ -888,9 +966,10 @@ function decryptBlob(bytes: Buffer, rumor: NostrEvent): string {
 }
 
 // Sends each command once the previous reply is complete and returns every reply, greeting first.
-test('a client a blocklist lists is refused with 554, unless it complains to abuse@', async () => {
+test('a client a blocklist lists is refused with 554, unless it writes to abuse@ or postmaster@', async () => {
   const listed: DnsblCheck = async (_, zones) => (zones.includes('bl.example') ? 'bl.example' : null)
-  const { network, send, settings } = await setup({ dnsbl: listed })
+  const { network, owner, send, settings } = await setup({ dnsbl: listed })
+  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
 
   await send(['bob@example.com'])
   await settings.update({ dnsblZones: ['bl.example'] })
@@ -903,7 +982,8 @@ test('a client a blocklist lists is refused with 554, unless it complains to abu
     ),
   })
   expect((await send(['abuse@example.com'])).rejected).toEqual([])
-  expect(network.published).toHaveLength(1)
+  expect((await send(['postmaster@example.com'])).rejected).toEqual([])
+  expect(network.published).toHaveLength(3)
 })
 
 // Gives each subject its verdict, and keeps what it was asked.
@@ -1016,6 +1096,19 @@ test('mail marked as spam, or dropped, notifies nobody', async () => {
 
   expect(network.published).toHaveLength(1)
   expect(push.notices).toEqual([])
+})
+
+test('mail to postmaster@ gets through the spam filter, marked as spam', async () => {
+  const filter = spamFilter({ Rejected: 'reject', Later: 'defer' })
+  const { network, owner, send } = await setup({ spamCheck: filter.check })
+  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+
+  await send(['postmaster@example.com'], withSubject('Rejected'))
+  await send(['postmaster@example.com'], withSubject('Later'))
+
+  const delivered = network.published.map((entry) => openWrap(entry.event, owner.sk).rumor.content)
+  expect(delivered).toHaveLength(2)
+  for (const content of delivered) expect(content).toMatch(/\r\nX-Spam: Yes\r\n/)
 })
 
 test('mail that reaches nobody is not given to the spam filter', async () => {

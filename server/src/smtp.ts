@@ -6,7 +6,14 @@ import {
   type SMTPServerEnvelope,
   type SMTPServerSession,
 } from 'smtp-server'
-import { ABUSE_LOCAL_PART, catchAddress, catchesAddress, findMailbox, parseEmailAddress } from './address.js'
+import {
+  ABUSE_LOCAL_PART,
+  catchAddress,
+  catchesAddress,
+  findMailbox,
+  POSTMASTER_LOCAL_PART,
+  parseEmailAddress,
+} from './address.js'
 import { authenticateMessage, dmarcRejection, removeForgedResults, summarize } from './authentication.js'
 import { type BlobStore, type EncryptedBlob, encryptBlob } from './blossom.js'
 import { DomainSigners } from './bunker.js'
@@ -128,6 +135,8 @@ export function createSmtpServer(
   const recipients = new WeakMap<SMTPServerEnvelope, Recipient[]>()
   const deliveries = new WeakMap<SMTPServerEnvelope, Delivery[]>()
   const abuseDomains = new WeakMap<SMTPServerEnvelope, Set<string>>()
+  // Transactions that name abuse@ or postmaster@, which get through the blocklists and the spam filter.
+  const roleMail = new WeakSet<SMTPServerEnvelope>()
   const caughtAddresses = new WeakMap<SMTPServerEnvelope, CaughtAddress[]>()
   const refusedRecipients = new WeakMap<SMTPServerSession, number>()
   const connections = new Map<string, number>()
@@ -168,8 +177,9 @@ export function createSmtpServer(
 
     const parsed = parseEmailAddress(address.address)
     const abuse = parsed?.localPart === ABUSE_LOCAL_PART
-    // RFC 2142: a complaint gets through, even from a listed address.
-    const listedBy = abuse ? null : await dnsbl(session.remoteAddress, settings.current.dnsblZones)
+    const postmaster = parsed?.localPart === POSTMASTER_LOCAL_PART
+    // A listed server reaches abuse@ and postmaster@ all the same, to complain or to ask to be delisted.
+    const listedBy = abuse || postmaster ? null : await dnsbl(session.remoteAddress, settings.current.dnsblZones)
     if (listedBy) {
       throw smtpError(
         554,
@@ -180,7 +190,9 @@ export function createSmtpServer(
       ? null
       : abuse
         ? await findComplaintTargets(parsed.domain)
-        : await findTargets(parsed.domain, parsed.localPart)
+        : postmaster
+          ? await findPostmasterTargets(parsed.domain)
+          : await findTargets(parsed.domain, parsed.localPart)
     if (!parsed || !found) throw smtpError(550, '5.1.1 No such user here')
 
     const { targets, catchingDomain } = found
@@ -198,6 +210,7 @@ export function createSmtpServer(
       else logger.info({ session: session.id, pubkey: target.pubkey }, 'A recipient key has no inbox relays')
     })
     recipients.set(session.envelope, accepted)
+    if (abuse || postmaster) roleMail.add(session.envelope)
     if (abuse) {
       abuseDomains.set(session.envelope, (abuseDomains.get(session.envelope) ?? new Set()).add(parsed.domain))
     }
@@ -237,15 +250,31 @@ export function createSmtpServer(
   // about every domain it sent mail for, suspended or released since.
   async function findComplaintTargets(name: string): Promise<Found | null> {
     const owned = await repo.findOwnedDomain(name)
-    if (owned) {
-      const declared = await repo.findAddress(name, ABUSE_LOCAL_PART)
-      const pubkeys = [...(declared?.enabled ? declared.pubkeys : []), owned.pubkey, ...adminPubkeys]
-      return { targets: [...new Set(pubkeys)].map((pubkey) => ({ writer: domainWriter(owned), pubkey })) }
-    }
+    if (owned) return { targets: await roleTargets(owned, ABUSE_LOCAL_PART, adminPubkeys) }
     if (name !== mxHost && !(await repo.hasServedDomain(name)) && !(await repo.findSuspension(name))) return null
 
+    return { targets: adminTargets() }
+  }
+
+  // postmaster@ of a domain in service reaches its owner, whoever it is declared to, and postmaster@MX_HOST
+  // reaches the admins. Unlike a complaint, it is not kept, and it waits for inbox relays like other mail.
+  async function findPostmasterTargets(name: string): Promise<Found | null> {
+    if (name === mxHost) return adminPubkeys.length ? { targets: adminTargets() } : null
+
+    const domain = await repo.findVerifiedDomain(name)
+    return domain && { targets: await roleTargets(domain, POSTMASTER_LOCAL_PART, []) }
+  }
+
+  // A role address declared and disabled stops reaching its own keys, never the owner.
+  async function roleTargets(domain: Domain, localPart: string, others: string[]): Promise<Target[]> {
+    const declared = await repo.findAddress(domain.domain, localPart)
+    const pubkeys = [...(declared?.enabled ? declared.pubkeys : []), domain.pubkey, ...others]
+    return [...new Set(pubkeys)].map((pubkey) => ({ writer: domainWriter(domain), pubkey }))
+  }
+
+  function adminTargets(): Target[] {
     const writer = serverWriter()
-    return { targets: adminPubkeys.map((pubkey) => ({ writer, pubkey })) }
+    return adminPubkeys.map((pubkey) => ({ writer, pubkey }))
   }
 
   // An address that fails to be created only misses from the list: the message is delivered already.
@@ -273,7 +302,7 @@ export function createSmtpServer(
     }
   }
 
-  // A complaint gets through whatever the filter says, marked as spam.
+  // Mail to abuse@ or postmaster@ gets through whatever the filter says, marked as spam.
   async function checkSpam(message: Buffer, session: SMTPServerSession, mailFrom: string): Promise<SpamResult | null> {
     const result = await spamCheck(message, {
       ip: session.remoteAddress,
@@ -283,7 +312,7 @@ export function createSmtpServer(
       recipients: session.envelope.rcptTo.map((recipient) => recipient.address),
       queueId: session.id,
     })
-    if (!result || abuseDomains.has(session.envelope)) return result
+    if (!result || roleMail.has(session.envelope)) return result
 
     if (result.verdict === 'reject') {
       logger.info({ session: session.id, score: result.score }, 'Rejected an email as spam')

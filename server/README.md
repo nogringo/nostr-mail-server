@@ -355,7 +355,7 @@ The inbox of a pubkey is looked up once in five minutes, once a minute while it 
 
 ### Blocklists
 
-With [`dnsblZones`](#settings) set, the address of each client is looked up in those DNS blocklists (RFC 5782) at its first `RCPT TO`, the answer kept fifteen minutes. A client one of them lists is refused, except for its complaints to `abuse@`. Private addresses are never looked up, and a blocklist that fails or refuses the query lets the mail through, the refusal logged.
+With [`dnsblZones`](#settings) set, the address of each client is looked up in those DNS blocklists (RFC 5782) at its first `RCPT TO`, the answer kept fifteen minutes. A client one of them lists is refused, except for its mail to `abuse@` and [`postmaster@`](#postmaster), so that it can complain or ask to be delisted. Private addresses are never looked up, and a blocklist that fails or refuses the query lets the mail through, the refusal logged.
 
 Spamhaus refuses queries that come through public resolvers, and charges for commercial use: name a resolver of your own in `DNS_SERVERS`, as `deploy/` does with Unbound, or the zone of a Spamhaus DQS key, like `yourkey.zen.dq.spamhaus.net`, which works from any resolver. Over IPv6, Docker connects the client from its gateway, a private address: it is then neither looked up nor counted in the connection limit.
 
@@ -370,7 +370,7 @@ With `RSPAMD_URL` set, each message that passes DMARC and reaches someone goes t
 | `add header`, `rewrite subject` | Delivered with `X-Spam: Yes` on top, which clients file mail by |
 | `no action`, `greylist` | Delivered: a `greylist` action is left once greylisting lets the message through, or when Rspamd runs without Redis |
 
-Once Rspamd checked a message, an `X-Spam` field the sender wrote is dropped. A message to `abuse@` is never refused: it is delivered and kept marked as spam instead, for the other recipients of the transaction too. A filter that fails or does not answer in 20 seconds lets the message through unchecked and logs it, so that no mail is lost while Rspamd is down. Each message refused or deferred is logged with its score, without the client address.
+Once Rspamd checked a message, an `X-Spam` field the sender wrote is dropped. A message to `abuse@` or `postmaster@` is never refused: it is delivered marked as spam instead, for the other recipients of the transaction too. A filter that fails or does not answer in 20 seconds lets the message through unchecked and logs it, so that no mail is lost while Rspamd is down. Each message refused or deferred is logged with its score, without the client address.
 
 ### Push notifications
 
@@ -412,6 +412,12 @@ The server also keeps every message sent to `abuse@`, once per domain, before pu
 `from` and `subject` are the decoded fields, cut at 300 characters. The message itself, as delivered over Nostr with the trace fields on top, is read as `message/rfc822` from `GET /admin/abuse-reports/{id}` by an admin, or from `GET /domains/{domain}/abuse-reports/{id}` by the owner of the domain, with the same NIP-98 authentication. The owner gets `404 domain_not_found` without a claim on the domain and `404 abuse_report_not_found` for a report that is not in its list.
 
 The admins and the owner each delete a report for themselves, with `DELETE` on the same paths: `204`, or the same `404` errors. The admins keep the reports the owner deletes, so a domain cannot hide the complaints about it, and the owner keeps the reports the admins delete. The message is dropped from the server once nobody reads it any more: both deleted it, or the admins did and no owner gets it (a report received before the current claim, or none). The wraps already delivered over Nostr stay with their recipients.
+
+### Postmaster
+
+`postmaster@<domain>` (RFC 5321 4.5.1) always exists on a verified domain in service. It reaches the domain owner, plus the pubkeys it is declared to while that address is enabled: the owner can point it to other keys too, never away from itself. A catch-all does not create it. The admins do not get it, as it is about the domain's own mail: `postmaster@MX_HOST`, where other servers write about the mail this one sends, reaches them instead, written by the server's key, and is refused when `ADMIN_PUBKEYS` is empty.
+
+Unlike `abuse@`, no copy is kept on the server, the message waits for inbox relays like any other, and a suspended or released domain refuses it. `RCPT TO:<Postmaster>` without a domain, which RFC 5321 also asks servers to take, is refused with `501` by the SMTP library before the server sees it.
 
 ### Large messages
 
