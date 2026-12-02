@@ -30,8 +30,8 @@ export interface SpamLogger {
   info(details: object, message: string): void
 }
 
-// The actions of https://docs.rspamd.com/developers/protocol. Greylisting needs Redis, which this server does
-// not run, so a greylist verdict lets the message through.
+// The actions of https://docs.rspamd.com/developers/protocol. The greylist module answers `soft reject` to a
+// first attempt, so a `greylist` action left over lets the message through.
 const VERDICTS: Record<string, SpamVerdict> = {
   'no action': 'ham',
   greylist: 'ham',

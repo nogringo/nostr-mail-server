@@ -50,6 +50,7 @@ services:
     image: rspamd/rspamd:4.3.1
     restart: unless-stopped
     depends_on:
+      - redis
       - unbound
     volumes:
       - ./rspamd:/etc/rspamd/local.d:ro
@@ -57,6 +58,18 @@ services:
     networks:
       - default
       - resolver
+      - redis
+
+  redis:
+    image: redis:8.10.3-alpine
+    restart: unless-stopped
+    # Bayes survives a restart. Past the cap, the keys closest to expiring go first.
+    command: redis-server --save 60 1 --loglevel warning --maxmemory 256mb --maxmemory-policy volatile-ttl
+    volumes:
+      - redis-data:/data
+    networks:
+      # Without a password, Redis is reachable from Rspamd alone.
+      - redis
 
   unbound:
     image: alpinelinux/unbound:latest
@@ -87,9 +100,12 @@ networks:
     ipam:
       config:
         - subnet: 192.0.2.0/24
+  redis:
+    internal: true
 
 volumes:
   postgres:
   caddy-data:
   caddy-config:
   rspamd-data:
+  redis-data:

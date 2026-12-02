@@ -289,7 +289,10 @@ export function createSmtpServer(
       logger.info({ session: session.id, score: result.score }, 'Rejected an email as spam')
       throw smtpError(550, '5.7.1 This message looks like spam')
     }
-    if (result.verdict === 'defer') throw smtpError(451, '4.7.1 This message cannot be taken now, try again later')
+    if (result.verdict === 'defer') {
+      logger.info({ session: session.id, score: result.score }, 'Deferred an email the spam filter holds back')
+      throw smtpError(451, '4.7.1 This message cannot be taken now, try again later')
+    }
     return result
   }
 

@@ -366,11 +366,11 @@ With `RSPAMD_URL` set, each message that passes DMARC and reaches someone goes t
 | Rspamd action | What the server does |
 |---------------|----------------------|
 | `reject` | `550 5.7.1` |
-| `soft reject` | `451 4.7.1`, so the sender retries |
+| `soft reject` | `451 4.7.1`, so the sender retries. Greylisting answers it to the first attempt of a new sender of suspicious mail |
 | `add header`, `rewrite subject` | Delivered with `X-Spam: Yes` on top, which clients file mail by |
-| `no action`, `greylist` | Delivered. Greylisting needs Redis, which `deploy/` does not run |
+| `no action`, `greylist` | Delivered: a `greylist` action is left once greylisting lets the message through, or when Rspamd runs without Redis |
 
-Once Rspamd checked a message, an `X-Spam` field the sender wrote is dropped. A message to `abuse@` is never refused: it is delivered and kept marked as spam instead, for the other recipients of the transaction too. A filter that fails or does not answer in 20 seconds lets the message through unchecked and logs it, so that no mail is lost while Rspamd is down.
+Once Rspamd checked a message, an `X-Spam` field the sender wrote is dropped. A message to `abuse@` is never refused: it is delivered and kept marked as spam instead, for the other recipients of the transaction too. A filter that fails or does not answer in 20 seconds lets the message through unchecked and logs it, so that no mail is lost while Rspamd is down. Each message refused or deferred is logged with its score, without the client address.
 
 ### Push notifications
 
