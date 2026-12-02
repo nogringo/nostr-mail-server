@@ -1,7 +1,7 @@
 import { isIP } from 'node:net'
 import { normalizeHostname } from './domain.js'
 import { parsePubkey } from './nostr.js'
-import type { AppConfig, TlsFiles } from './types.js'
+import type { AppConfig, InboundNotifications, TlsFiles } from './types.js'
 
 const DNS_NAME = /^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/
 const SELECTOR = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/
@@ -25,6 +25,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     tls: parseTlsFiles(env.TLS_CERT_FILE, env.TLS_KEY_FILE),
     adminPubkeys: parseAdminPubkeys(env.ADMIN_PUBKEYS),
     rspamdUrl: parseRspamdUrl(env.RSPAMD_URL),
+    inboundNotifications: parseInboundNotifications(env.INBOUND_NOTIFICATION_URL, env.INBOUND_NOTIFICATION_TOKEN),
     // Their own host, so that no uploaded blob shares the origin of the site.
     nostrHost: `nostr.${mxHost}`,
     relayUrl: `wss://nostr.${mxHost}/`,
@@ -55,6 +56,20 @@ function parseRspamdUrl(value: string | undefined): string | null {
   }
 
   return url
+}
+
+function parseInboundNotifications(url: string | undefined, token: string | undefined): InboundNotifications | null {
+  const endpoint = url?.trim()
+  const secret = token?.trim()
+  if (!endpoint && !secret) return null
+  if (!endpoint || !secret) {
+    throw new Error('INBOUND_NOTIFICATION_URL and INBOUND_NOTIFICATION_TOKEN must be set together')
+  }
+  if (!URL.canParse(endpoint) || !['http:', 'https:'].includes(new URL(endpoint).protocol)) {
+    throw new Error('INBOUND_NOTIFICATION_URL must be an http:// or https:// URL')
+  }
+
+  return { url: endpoint, token: secret }
 }
 
 function parseTlsFiles(cert: string | undefined, key: string | undefined): TlsFiles | null {

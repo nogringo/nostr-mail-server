@@ -34,6 +34,8 @@ services:
       TLS_CERT_FILE: /caddy/caddy/certificates/acme-v02.api.letsencrypt.org-directory/${SITE_HOST}/${SITE_HOST}.crt
       TLS_KEY_FILE: /caddy/caddy/certificates/acme-v02.api.letsencrypt.org-directory/${SITE_HOST}/${SITE_HOST}.key
       RSPAMD_URL: http://rspamd:11333
+      INBOUND_NOTIFICATION_URL: ${INBOUND_NOTIFICATION_URL:-}
+      INBOUND_NOTIFICATION_TOKEN: ${INBOUND_NOTIFICATION_TOKEN:-}
       # Unbound, so that the blocklists answer, then Docker's own resolver while Unbound does not.
       DNS_SERVERS: 192.0.2.254,127.0.0.11
     ports:

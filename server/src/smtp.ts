@@ -19,6 +19,7 @@ import {
   wrapInboundEmail,
 } from './inbound.js'
 import { decodedField, removeFields } from './mime.js'
+import { NO_PUSH, type PushNotifier, summarizeEmail } from './push.js'
 import { QuotaKeeper } from './quotas.js'
 import type { Inbox, RelayNetwork } from './relays.js'
 import { blocksSender, senderNames } from './senders.js'
@@ -112,6 +113,7 @@ export function createSmtpServer(
     quotas = new QuotaKeeper(repo, settings, adminPubkeys),
     dnsbl = NO_DNSBL,
     spamCheck = NO_SPAM_CHECK,
+    notify = NO_PUSH,
   }: {
     logger?: SmtpLogger
     tls?: TlsCredentials
@@ -119,6 +121,7 @@ export function createSmtpServer(
     quotas?: QuotaKeeper
     dnsbl?: DnsblCheck
     spamCheck?: SpamCheck
+    notify?: PushNotifier
   } = {},
 ): SMTPServer {
   // Keyed by envelope, which the server replaces for every transaction.
@@ -360,11 +363,15 @@ export function createSmtpServer(
       body: mime.length < maxInlineBytes ? { mime: mime.toString('utf8') } : { blob: await storeBlob(mime, targets) },
     }
 
+    // Clients file spam away, so no phone rings for it.
+    const summary = spam ? null : summarizeEmail(message)
     let published: boolean[]
     try {
       published = await Promise.all(
         targets.map(async ({ writer, pubkey, relays: inboxRelays }) => {
           const wrap = await wrapInboundEmail(email, writer.signer, pubkey)
+          // Before publishing: nmail-api pushes once per wrap, and a relay that notifies too only says a message came.
+          if (summary) await notify({ recipientPubkey: pubkey, relays: inboxRelays, wrap, email: summary })
           const accepted = await relays.publish(inboxRelays, wrap, writer.signer)
           return accepted.length > 0
         }),

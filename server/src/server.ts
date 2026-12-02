@@ -11,6 +11,7 @@ import { listsTargets, publishEveryDomainLists } from './lists.js'
 import { migrate } from './migrations.js'
 import { generateKeyPair } from './nostr.js'
 import { Outbox } from './outbox.js'
+import { createPushNotifier, NO_PUSH } from './push.js'
 import { QuotaKeeper } from './quotas.js'
 import { NostrRelayNetwork } from './relays.js'
 import { PgDomainRepository } from './repository.js'
@@ -50,6 +51,7 @@ const smtp = createSmtpServer(
     quotas,
     dnsbl: createDnsblCheck(config.dnsServers, smtpLogger),
     spamCheck: config.rspamdUrl ? createRspamdCheck(config.rspamdUrl, smtpLogger) : NO_SPAM_CHECK,
+    notify: config.inboundNotifications ? createPushNotifier(config.inboundNotifications, smtpLogger) : NO_PUSH,
   },
 )
 const tlsReload = config.tls && tls ? reloadTls(smtp, config.tls, tls, smtpLogger) : null

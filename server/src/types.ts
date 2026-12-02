@@ -15,6 +15,8 @@ export interface AppConfig {
   adminPubkeys: string[]
   // The Rspamd worker that checks the mail received, or null to check none.
   rspamdUrl: string | null
+  // The service that pushes the mail received to the recipients' phones, or null to push nothing.
+  inboundNotifications: InboundNotifications | null
   // Where the server's own relay and Blossom server answer, the only ones the domain keys announce.
   nostrHost: string
   relayUrl: string
@@ -25,6 +27,12 @@ export interface AppConfig {
 export interface TlsFiles {
   certFile: string
   keyFile: string
+}
+
+// nmail-api's POST /inbound/notifications, and the bearer token it takes.
+export interface InboundNotifications {
+  url: string
+  token: string
 }
 
 export type DomainConfig = Pick<AppConfig, 'mxHost' | 'spfInclude' | 'publicIpv4' | 'dkimSelector'>

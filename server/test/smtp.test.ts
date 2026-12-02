@@ -11,6 +11,7 @@ import { generateDkimKeyPair } from '../src/dkim.js'
 import type { DnsblCheck } from '../src/dnsbl.js'
 import { MAX_BUNKER_INLINE_MIME_BYTES, MAX_INLINE_MIME_BYTES } from '../src/inbound.js'
 import { generateKeyPair } from '../src/nostr.js'
+import type { PushNotice, PushNotifier } from '../src/push.js'
 import { createSmtpServer } from '../src/smtp.js'
 import type { SpamCheck, SpamEnvelope, SpamVerdict } from '../src/spam.js'
 import type { TlsCredentials } from '../src/tls.js'
@@ -55,15 +56,18 @@ async function setup({
   bunker = new FakeBunker(),
   dnsbl,
   spamCheck,
+  notify,
+  network = new FakeRelayNetwork(),
 }: {
   tls?: TlsCredentials
   adminPubkeys?: string[]
   bunker?: FakeBunker
   dnsbl?: DnsblCheck
   spamCheck?: SpamCheck
+  notify?: PushNotifier
+  network?: FakeRelayNetwork
 } = {}) {
   const repo = new MemoryDomainRepository()
-  const network = new FakeRelayNetwork()
   const blobs = new FakeBlobStore()
   const authDns = new FakeAuthDns()
   const serverKey = generateKeyPair()
@@ -75,7 +79,7 @@ async function setup({
     authDns.resolve,
     settings,
     { mxHost: 'mx.example.org', adminPubkeys, serverPrivateKey: serverKey.privateKey },
-    { tls, signers: new DomainSigners({ open: bunker.open, timeoutMs: 50 }), dnsbl, spamCheck },
+    { tls, signers: new DomainSigners({ open: bunker.open, timeoutMs: 50 }), dnsbl, spamCheck, notify },
   )
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const port = (server.server.address() as AddressInfo).port
@@ -962,6 +966,56 @@ test('a complaint to abuse@ gets through the spam filter, marked as spam, with t
   expect(network.published).toHaveLength(2)
   expect(openWrap(network.published[1].event, bob.sk).rumor.content).toMatch(/\r\nX-Spam: Yes\r\n/)
   expect(repo.abuseReports).toHaveLength(1)
+})
+
+// Keeps each notice with whether its wrap was published already.
+function pushes(network: FakeRelayNetwork) {
+  const notices: { notice: PushNotice; publishedFirst: boolean }[] = []
+  const notify: PushNotifier = async (notice) => {
+    notices.push({ notice, publishedFirst: network.published.some(({ event }) => event.id === notice.wrap.id) })
+  }
+  return { notices, notify }
+}
+
+test('each recipient is notified of its wrap before the wrap is published', async () => {
+  const network = new FakeRelayNetwork()
+  const push = pushes(network)
+  const { repo, owner, bob, send } = await setup({ network, notify: push.notify })
+  const carol = signer()
+  network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'team',
+    pubkeys: [bob.pubkey, carol.pubkey],
+    ownerPubkey: owner.pubkey,
+  })
+
+  await send(['team@example.com'])
+
+  expect(network.published).toHaveLength(2)
+  expect(push.notices).toHaveLength(2)
+  for (const { notice, publishedFirst } of push.notices) {
+    const published = network.published.find(({ event }) => event.id === notice.wrap.id) ?? fail()
+    expect(publishedFirst).toBe(false)
+    expect(notice.relays).toEqual(published.relays)
+    expect(published.event.tags).toEqual([['p', notice.recipientPubkey]])
+    expect(notice.email).toEqual({ from: { address: 'alice@sender.example', name: 'Alice' }, subject: 'Hello' })
+  }
+  expect(push.notices.map(({ notice }) => notice.recipientPubkey).sort()).toEqual([bob.pubkey, carol.pubkey].sort())
+})
+
+test('mail marked as spam, or dropped, notifies nobody', async () => {
+  const network = new FakeRelayNetwork()
+  const push = pushes(network)
+  const filter = spamFilter({ Suspicious: 'spam' })
+  const { repo, send } = await setup({ network, spamCheck: filter.check, notify: push.notify })
+
+  await send(['bob@example.com'], withSubject('Suspicious'))
+  await repo.blockSender('example.com', 'bob', 'sender.example')
+  await send(['bob@example.com'])
+
+  expect(network.published).toHaveLength(1)
+  expect(push.notices).toEqual([])
 })
 
 test('mail that reaches nobody is not given to the spam filter', async () => {

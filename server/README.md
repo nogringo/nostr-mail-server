@@ -372,6 +372,21 @@ With `RSPAMD_URL` set, each message that passes DMARC and reaches someone goes t
 
 Once Rspamd checked a message, an `X-Spam` field the sender wrote is dropped. A message to `abuse@` is never refused: it is delivered and kept marked as spam instead, for the other recipients of the transaction too. A filter that fails or does not answer in 20 seconds lets the message through unchecked and logs it, so that no mail is lost while Rspamd is down.
 
+### Push notifications
+
+With `INBOUND_NOTIFICATION_URL` and `INBOUND_NOTIFICATION_TOKEN` set, the server announces each wrap of a message to that URL, following the inbound notification protocol of [nmail-api](https://github.com/nogringo/nmail-api), which pushes it to the phones the recipient registered there. The request is a `POST` with `Authorization: Bearer <token>`:
+
+```json
+{
+  "recipientPubkey": "6e3ab85d79988fe2d8c64c8d45e17a1d0dd73c8f4d4514fd02d9bf5f5dc11f2a",
+  "relays": ["wss://inbox.example.net/"],
+  "event": { "id": "...", "pubkey": "...", "created_at": 1790000000, "kind": 1059, "tags": [["p", "6e3a..."]] },
+  "email": { "from": { "address": "alice@example.net", "name": "Alice" }, "subject": "Hello" }
+}
+```
+
+`relays` are the recipient's inbox relays the wrap goes to, and `event` is the wrap without its content and signature. `email` holds the first address of the From field with its decoded name, and the decoded subject cut at 300 characters: never the body. The request goes before the wrap is published, because nmail-api pushes once per wrap and a relay that notifies on its own would otherwise come first, saying only that a message came. Mail marked as spam, dropped for a disabled address or blocked by its sender is not announced. A notification that fails or takes more than 5 seconds is logged and changes nothing for the mail.
+
 ### Abuse reports
 
 `abuse@<domain>` (RFC 2142) always exists on a verified domain. It reaches the domain owner and every key of `ADMIN_PUBKEYS`, plus the pubkeys it is declared to, if any: the server sends the domain's mail, so its admins hear about complaints too. Each of them gets one wrap. A pubkey without inbox relays is skipped rather than deferring the complaint, which the server keeps anyway.
@@ -525,6 +540,8 @@ cp .env.example .env
 | `DKIM_SELECTOR` | no | `nostrmail` | Selector given to new claims; existing claims keep theirs |
 | `DNS_SERVERS` | no | system resolver | Comma-separated IP addresses used for the record checks, SPF, DKIM, DMARC and the [blocklists](#blocklists) |
 | `RSPAMD_URL` | no | no filter | `http://` URL of the Rspamd worker that [filters spam](#spam-filter), like `http://rspamd:11333` |
+| `INBOUND_NOTIFICATION_URL` | no | no push | `http://` or `https://` URL of nmail-api's `/inbound/notifications`, which [pushes the mail received](#push-notifications) to phones, set together with `INBOUND_NOTIFICATION_TOKEN` |
+| `INBOUND_NOTIFICATION_TOKEN` | no | | Bearer token of that route, nmail-api's own `INBOUND_NOTIFICATION_TOKEN` |
 | `PORT` | no | `3000` | HTTP port |
 | `SMTP_PORT` | no | `2525` | SMTP port that receives mail for the connected domains |
 | `TLS_CERT_FILE` | no | | PEM certificate for `MX_HOST` offered with STARTTLS, set together with `TLS_KEY_FILE` |

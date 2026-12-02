@@ -24,6 +24,7 @@ test('loadConfig applies the defaults', () => {
     tls: null,
     adminPubkeys: [],
     rspamdUrl: null,
+    inboundNotifications: null,
     nostrHost: 'nostr.mx.example.org',
     relayUrl: 'wss://nostr.mx.example.org/',
     blossomUrl: 'https://nostr.mx.example.org',
@@ -41,6 +42,8 @@ test('loadConfig reads the optional settings', () => {
     TLS_KEY_FILE: ' /certs/mx.key ',
     ADMIN_PUBKEYS: `${npubEncode(ADMIN)}, ${'B'.repeat(64)}, ${ADMIN}`,
     RSPAMD_URL: ' http://rspamd:11333 ',
+    INBOUND_NOTIFICATION_URL: ' https://api.example.org/inbound/notifications ',
+    INBOUND_NOTIFICATION_TOKEN: ' secret ',
   })
 
   expect(config.port).toBe(8080)
@@ -50,6 +53,10 @@ test('loadConfig reads the optional settings', () => {
   expect(config.tls).toEqual({ certFile: '/certs/mx.crt', keyFile: '/certs/mx.key' })
   expect(config.adminPubkeys).toEqual([ADMIN, 'b'.repeat(64)])
   expect(config.rspamdUrl).toBe('http://rspamd:11333')
+  expect(config.inboundNotifications).toEqual({
+    url: 'https://api.example.org/inbound/notifications',
+    token: 'secret',
+  })
 })
 
 test.each(Object.keys(required))('loadConfig requires %s', (name) => {
@@ -67,4 +74,12 @@ test('loadConfig rejects invalid values', () => {
   expect(() => loadConfig({ ...required, PUBLIC_IPV4: '2001:db8::1' })).toThrow(/PUBLIC_IPV4/)
   expect(() => loadConfig({ ...required, ADMIN_PUBKEYS: 'alice@example.com' })).toThrow(/ADMIN_PUBKEYS/)
   expect(() => loadConfig({ ...required, RSPAMD_URL: 'rspamd:11333' })).toThrow(/RSPAMD_URL/)
+  expect(() => loadConfig({ ...required, INBOUND_NOTIFICATION_TOKEN: 'secret' })).toThrow(/INBOUND_NOTIFICATION_URL/)
+  expect(() =>
+    loadConfig({
+      ...required,
+      INBOUND_NOTIFICATION_URL: 'ftp://api.example.org',
+      INBOUND_NOTIFICATION_TOKEN: 'secret',
+    }),
+  ).toThrow(/INBOUND_NOTIFICATION_URL/)
 })
