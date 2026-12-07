@@ -440,18 +440,6 @@ const fr: Messages = {
     serverTitle: 'Quotas du serveur',
     serverNote: "Chaque clé y est soumise, sauf les admins, qui n'en ont aucun. Un champ vide signifie sans limite.",
     noLimit: 'Sans limite',
-    unlimited: 'sans limite',
-    keysTitle: 'Clés avec leurs propres quotas',
-    keysNote: 'Ces clés ont ces quotas à la place de ceux du serveur, et ceux du serveur pour le reste.',
-    keysEmpty: "Aucune clé n'a ses propres quotas.",
-    giveKey: 'Donner ses propres quotas à une clé',
-    key: 'Clé',
-    fieldsNote: 'Un champ vide garde le quota du serveur.',
-    server: (value: string) => `Serveur : ${value}`,
-    item: (name: string, value: string) => `${name} : ${value}`,
-    change: 'Modifier',
-    changeLabel: (npub: string) => `Modifier les quotas de ${npub}`,
-    removeLabel: (npub: string) => `Rendre à ${npub} les quotas du serveur`,
   },
 
   settings: {
@@ -485,7 +473,7 @@ const fr: Messages = {
   errors: {
     codes: {
       invalid_domain: 'Saisissez un nom de domaine, comme example.com.',
-      domain_not_found: "Ce domaine n'est plus connecté à votre clé. Rechargez la page.",
+      domain_not_found: "Ce domaine n'est plus accessible à votre clé. Rechargez la page.",
       domain_not_verified: "Vérifiez le domaine avant d'ajouter des adresses.",
       invalid_local_part: 'Utilisez des lettres, chiffres, points, tirets et tirets bas, 64 caractères au plus.',
       reserved_local_part: 'Ce nom est réservé.',
@@ -513,7 +501,6 @@ const fr: Messages = {
       invalid_max_message_bytes: 'Saisissez une taille entre 1 et 1024 Mo.',
       invalid_max_blob_storage_bytes: 'Saisissez une taille entre 1 Mo et 1 To.',
       invalid_quotas: 'Saisissez des nombres entiers, ou laissez un champ vide.',
-      key_quotas_not_found: "Cette clé n'a plus ses propres quotas. Rechargez la page.",
       pending_domain_quota:
         "Vous avez autant de domaines en attente de vérification que ce serveur le permet. Vérifiez-en ou retirez-en un d'abord.",
       address_quota:

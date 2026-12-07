@@ -1,7 +1,6 @@
 import { isIPv4, isIPv6, type Socket } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import type { DNSResolver } from 'mailauth'
-import type { Filter } from 'nostr-tools/filter'
 import { npubEncode } from 'nostr-tools/nip19'
 import { decrypt, getConversationKey } from 'nostr-tools/nip44'
 import { wrapEvent } from 'nostr-tools/nip59'
@@ -12,7 +11,7 @@ import { generateDkimKeyPair } from '../src/dkim.js'
 import { NIP98_KIND, sha256Hex } from '../src/nip98.js'
 import { generateKeyPair } from '../src/nostr.js'
 import { NO_QUOTAS } from '../src/quotas.js'
-import type { Inbox, RelayNetwork, Subscription } from '../src/relays.js'
+import type { Inbox, RelayNetwork } from '../src/relays.js'
 import { SettingsStore } from '../src/settings.js'
 import { readTls, type TlsCredentials } from '../src/tls.js'
 import type {
@@ -29,7 +28,6 @@ import type {
   DomainRepository,
   DomainSummary,
   KeyPair,
-  KeyQuotas,
   MailCount,
   MxRecord,
   NewAbuseReport,
@@ -40,7 +38,6 @@ import type {
   Nip05Lookup,
   OutboundMessage,
   PeriodQuota,
-  Quotas,
   RecipientOutcome,
   ServerSettings,
   StoredBlob,
@@ -118,13 +115,11 @@ export class MemoryDomainRepository implements DomainRepository {
   readonly blobs = new Map<string, StoredBlob & { pins: Map<string, string> }>()
   readonly suspensions = new Map<string, Suspension>()
   readonly allowedKeys = new Map<string, AllowedKey>()
-  readonly keyQuotas = new Map<string, KeyQuotas>()
   quotaUsage: { quota: PeriodQuota; subject: string; amount: number; usedAt: Date }[] = []
   storedSettings: StoredSettings = {
     ...testSettings,
-    domainRelays: [apiConfig.relayUrl],
+    domainRelay: apiConfig.relayUrl,
     domainBlossomServer: apiConfig.blossomUrl,
-    retiredDomainRelays: {},
   }
   readonly servedDomains = new Set<string>()
   serverKey: KeyPair | null = null
@@ -327,28 +322,6 @@ export class MemoryDomainRepository implements DomainRepository {
   async disallowKey(pubkey: string): Promise<boolean> {
     this.assertAvailable()
     return this.allowedKeys.delete(pubkey)
-  }
-
-  async listKeyQuotas(): Promise<KeyQuotas[]> {
-    this.assertAvailable()
-    return [...this.keyQuotas.values()]
-  }
-
-  async findKeyQuotas(pubkey: string): Promise<KeyQuotas | null> {
-    this.assertAvailable()
-    return this.keyQuotas.get(pubkey) ?? null
-  }
-
-  async putKeyQuotas(pubkey: string, quotas: Partial<Quotas>): Promise<KeyQuotas> {
-    this.assertAvailable()
-    const keyQuotas = { pubkey, quotas, updatedAt: new Date().toISOString() }
-    this.keyQuotas.set(pubkey, keyQuotas)
-    return keyQuotas
-  }
-
-  async deleteKeyQuotas(pubkey: string): Promise<boolean> {
-    this.assertAvailable()
-    return this.keyQuotas.delete(pubkey)
   }
 
   async addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void> {
@@ -871,21 +844,12 @@ export class FakeAuthDns {
   }
 }
 
-export interface FakeSubscription {
-  relays: string[]
-  filter: Filter
-  authPubkey: string
-  onEvent: (event: NostrEvent) => void
-  closed: boolean
-}
-
 export class FakeRelayNetwork implements RelayNetwork {
   readonly inboxRelays = new Map<string, string[]>()
   readonly blossomServers = new Map<string, string[]>()
   readonly inboxServers = new Map<string, string[]>()
   readonly down = new Set<string>()
   readonly published: { relays: string[]; event: NostrEvent; authPubkey: string }[] = []
-  readonly subscriptions: FakeSubscription[] = []
 
   async findInbox(pubkey: string): Promise<Inbox> {
     const blossomServers = this.blossomServers.get(pubkey) ?? []
@@ -900,20 +864,6 @@ export class FakeRelayNetwork implements RelayNetwork {
   async publish(relays: string[], event: NostrEvent, authKey: Uint8Array): Promise<string[]> {
     this.published.push({ relays, event, authPubkey: getPublicKey(authKey) })
     return relays.filter((relay) => !this.down.has(relay))
-  }
-
-  subscribe(relays: string[], filter: Filter, authKey: Uint8Array, onEvent: (event: NostrEvent) => void): Subscription {
-    const subscription = { relays, filter, authPubkey: getPublicKey(authKey), onEvent, closed: false }
-    this.subscriptions.push(subscription)
-    return {
-      close: () => {
-        subscription.closed = true
-      },
-    }
-  }
-
-  open(): FakeSubscription[] {
-    return this.subscriptions.filter((subscription) => !subscription.closed)
   }
 }
 

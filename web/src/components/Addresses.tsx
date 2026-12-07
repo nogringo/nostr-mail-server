@@ -41,11 +41,11 @@ export default function Addresses({ domain, api, ownPubkey }: Props) {
   }
 
   async function add({ localPart, pubkey, isPrivate }: NewAddress) {
-    keep(await api.putAddress(domain, localPart, [pubkey], { private: isPrivate }))
+    keep(await api.putAddress(domain, localPart, { pubkeys: [pubkey], private: isPrivate }))
   }
 
   async function addRandom({ pubkey, isPrivate }: RandomAddress) {
-    keep(await api.addRandomAddress(domain, [pubkey], { private: isPrivate }))
+    keep(await api.addRandomAddress(domain, { pubkeys: [pubkey], private: isPrivate }))
   }
 
   function senders(address: Address): Senders {
@@ -61,7 +61,8 @@ export default function Addresses({ domain, api, ownPubkey }: Props) {
 
   async function save(address: Address, pubkeys: string[], settings: AddressSettings = {}) {
     keep(
-      await api.putAddress(domain, address.localPart, pubkeys, {
+      await api.putAddress(domain, address.localPart, {
+        pubkeys,
         private: address.private,
         enabled: address.enabled,
         ...settings,

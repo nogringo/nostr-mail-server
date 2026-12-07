@@ -2,10 +2,8 @@ import { normalizeBlossomUrl } from './blossom.js'
 import { normalizeHostname } from './domain.js'
 import { normalizeRelayUrl } from './nostr.js'
 import { parseQuotas } from './quotas.js'
-import type { DomainRepository, Quotas, RetiredRelays, ServerSettings, StoredSettings } from './types.js'
+import type { DomainRepository, Quotas, ServerSettings, StoredSettings } from './types.js'
 
-// Clients that have not read the new kind 10050 of a domain key still send to the relays it listed.
-const RETIRED_RELAY_MS = 7 * 24 * 3600_000
 // RFC 5321 4.5.3.1.7: a server accepts messages of 64K octets at least.
 const SMALLEST_SIZE_LIMIT = 64 * 1024
 const LARGEST_SIZE_LIMIT = 1024 * 1024 * 1024
@@ -38,7 +36,7 @@ export class SettingsStore {
   }
 
   get current(): ServerSettings {
-    const { domainRelays: _, domainBlossomServer: __, retiredDomainRelays: ___, ...settings } = this.stored
+    const { domainRelay: _, domainBlossomServer: __, ...settings } = this.stored
     return settings
   }
 
@@ -48,36 +46,12 @@ export class SettingsStore {
   }
 
   // Makes the server's relay and Blossom server the ones the domain keys announce. Returns whether they
-  // announced others: the outbox keeps listening to the relays a while.
-  async announce(relay: string, blossomServer: string, now = Date.now()): Promise<boolean> {
-    const before = this.stored.domainRelays
-    if (before.length === 1 && before[0] === relay && this.stored.domainBlossomServer === blossomServer) return false
+  // announced others.
+  async announce(relay: string, blossomServer: string): Promise<boolean> {
+    if (this.stored.domainRelay === relay && this.stored.domainBlossomServer === blossomServer) return false
 
-    const retired: RetiredRelays = Object.fromEntries(
-      Object.entries(this.stored.retiredDomainRelays).filter(
-        ([retiredRelay, until]) => Date.parse(until) > now && retiredRelay !== relay,
-      ),
-    )
-    const until = new Date(now + RETIRED_RELAY_MS).toISOString()
-    for (const announced of before) {
-      if (announced !== relay) retired[announced] = until
-    }
-
-    await this.store({
-      ...this.stored,
-      domainRelays: [relay],
-      domainBlossomServer: blossomServer,
-      retiredDomainRelays: retired,
-    })
+    await this.store({ ...this.stored, domainRelay: relay, domainBlossomServer: blossomServer })
     return true
-  }
-
-  // Where the outbox listens: the relays the domain keys announced lately. Their mail now reaches the
-  // server's relay directly.
-  outboxRelays(now = Date.now()): string[] {
-    return Object.entries(this.stored.retiredDomainRelays)
-      .filter(([, until]) => Date.parse(until) > now)
-      .map(([relay]) => relay)
   }
 
   private async store(stored: StoredSettings): Promise<void> {

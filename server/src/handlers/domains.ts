@@ -78,13 +78,12 @@ export function registerDomainRoutes(
     const pubkey = authenticate(request, reply)
     if (pubkey === null) return reply
 
-    const [domains, suspensions, allowed, addresses, shared, limits, usage] = await Promise.all([
+    const [domains, suspensions, allowed, addresses, shared, usage] = await Promise.all([
       repo.listDomains(pubkey),
       repo.listSuspensions(),
       canClaim(pubkey),
       repo.listCreatedAddresses(pubkey),
       repo.listSharedDomains(),
-      quotas.of(pubkey),
       quotas.usage(pubkey),
     ])
     const suspended = new Map(suspensions.map((suspension) => [suspension.domain, suspension]))
@@ -99,7 +98,7 @@ export function registerDomainRoutes(
       // Where this key creates addresses for itself, and those it created.
       sharedDomains: shared.filter((name) => !owned.has(name)),
       addresses: addresses.map(presentAddress),
-      quotas: limits,
+      quotas: quotas.of(pubkey),
       usage,
     })
   })

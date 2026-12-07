@@ -425,18 +425,6 @@ const en = {
     serverTitle: 'Quotas of the server',
     serverNote: 'Every key gets them, except the admins, who have none. An empty field is no limit.',
     noLimit: 'No limit',
-    unlimited: 'no limit',
-    keysTitle: 'Keys with quotas of their own',
-    keysNote: "They get these quotas instead of the server's, and the server's for the others.",
-    keysEmpty: 'No key has quotas of its own.',
-    giveKey: 'Give a key quotas of its own',
-    key: 'Key',
-    fieldsNote: "An empty field keeps the server's quota.",
-    server: (value: string) => `Server: ${value}`,
-    item: (name: string, value: string) => `${name}: ${value}`,
-    change: 'Change',
-    changeLabel: (npub: string) => `Change the quotas of ${npub}`,
-    removeLabel: (npub: string) => `Give ${npub} the quotas of the server back`,
   },
 
   settings: {
@@ -470,7 +458,7 @@ const en = {
   errors: {
     codes: {
       invalid_domain: 'Enter a domain name, like example.com.',
-      domain_not_found: 'This domain is no longer connected to your key. Reload the page.',
+      domain_not_found: 'This domain is no longer available to your key. Reload the page.',
       domain_not_verified: 'Verify the domain before adding addresses.',
       invalid_local_part: 'Use letters, digits, dots, hyphens and underscores, 64 characters at most.',
       reserved_local_part: 'This name is reserved.',
@@ -500,7 +488,6 @@ const en = {
       invalid_indexer_relays: 'Enter at least one wss:// URL of a public relay, one per line.',
       invalid_dnsbl_zones: 'Enter at most five zone names, like zen.spamhaus.org, one per line.',
       invalid_quotas: 'Enter whole numbers, or leave a field empty.',
-      key_quotas_not_found: 'This key no longer has quotas of its own. Reload the page.',
       pending_domain_quota:
         'You have as many domains waiting for verification as this server allows. Verify or remove one first.',
       address_quota: 'You have as many addresses as this server allows. Remove one first, or ask its admin for more.',

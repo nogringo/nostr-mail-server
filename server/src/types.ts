@@ -151,22 +151,11 @@ export type QuotaName = keyof Quotas
 // The quotas that count what was done over a period.
 export type PeriodQuota = 'addressesPerHour' | 'recipientsPerDay'
 
-// The quotas an admin gave one key instead of the server's.
-export interface KeyQuotas {
-  pubkey: string
-  quotas: Partial<Quotas>
-  updatedAt: string
-}
-
-// Relays the domain keys no longer announce, by the date the outbox stops listening to them.
-export type RetiredRelays = Record<string, string>
-
 // The relay (kinds 10002 and 10050) and the Blossom server (kinds 10063 and 11708) the domain keys announce, the
 // server's own: kept to see them change.
 export type StoredSettings = ServerSettings & {
-  domainRelays: string[]
+  domainRelay: string | null
   domainBlossomServer: string | null
-  retiredDomainRelays: RetiredRelays
 }
 
 export type NewDomain = Pick<
@@ -308,11 +297,6 @@ export interface DomainRepository {
   // Returns the existing entry when the key is already allowed.
   allowKey(pubkey: string): Promise<AllowedKey>
   disallowKey(pubkey: string): Promise<boolean>
-  listKeyQuotas(): Promise<KeyQuotas[]>
-  findKeyQuotas(pubkey: string): Promise<KeyQuotas | null>
-  // Replaces the quotas the key had of its own.
-  putKeyQuotas(pubkey: string, quotas: Partial<Quotas>): Promise<KeyQuotas>
-  deleteKeyQuotas(pubkey: string): Promise<boolean>
   addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void>
   // What the subject used of the quota since then.
   countQuotaUsage(quota: PeriodQuota, subject: string, since: Date): Promise<number>

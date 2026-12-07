@@ -93,7 +93,7 @@ Once a claim on a domain is verified, the server remembers that it served the do
 
 ## Addresses
 
-The verified owner of a domain declares its addresses, each pointing a local part at one pubkey or more. Same NIP-98 authentication as the domain routes.
+The verified owner of a domain declares its addresses, each pointing a local part at one pubkey or more. On a [shared domain](#shared-domains), any key creates addresses for itself with the same routes. Same NIP-98 authentication as the domain routes.
 
 | Method | Path | Action |
 |--------|------|--------|
@@ -106,7 +106,7 @@ The verified owner of a domain declares its addresses, each pointing a local par
 | `DELETE` | `/domains/{domain}/deleted-addresses/{localPart}` | Let a deleted address be created again: `204`, or `404 deleted_address_not_found` |
 | `DELETE` | `/domains/{domain}/deleted-addresses` | Let every deleted address be created again: `204` |
 
-Every route answers `404 domain_not_found` when the caller has no claim on the domain, `409 domain_not_verified` while its claim is not verified and `403 domain_suspended` while the domain is [suspended](#suspension). `PUT` also answers `400` with `invalid_local_part`, `reserved_local_part`, `invalid_pubkeys`, `invalid_private` or `invalid_enabled`.
+Every route answers the owner's errors: `404 domain_not_found` when the caller has no claim on the domain, `409 domain_not_verified` while its claim is not verified and `403 domain_suspended` while the domain is [suspended](#suspension). A key that uses a domain of another key gets those of [shared domains](#shared-domains). `PUT` also answers `400` with `invalid_local_part`, `reserved_local_part`, `invalid_pubkeys`, `invalid_private` or `invalid_enabled`.
 
 An address is returned as:
 
@@ -152,15 +152,14 @@ A key behind an address that blocks the sender still gets the message when anoth
 
 ### Shared domains
 
-On a domain its owner shares, any key creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. The owner can still remove them.
+On a domain its owner shares, any key creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. The owner can still change or remove them, and takes over the one it points at other pubkeys.
 
-| Method | Path | Action |
-|--------|------|--------|
-| `PUT` | `/addresses/{domain}/{localPart}` | Body `{"private": false, "enabled": true}`: `201` when created, `200` when the caller changed one it created, `403 domain_not_shared`, `409 address_taken` when another key has it, `409 address_deleted`, `400 reserved_local_part` for `_smtp`, `npub1...` and the names only the owner gives (`abuse`, `postmaster`, `support`, `admin`, `noreply` and the like), `403 address_quota`, `429 address_rate_quota` or `429 address_ip_quota` for a new one past the caller's [quotas](#quotas) |
-| `POST` | `/addresses/{domain}` | Body `{"private": false, "enabled": true}`: `201` with a new address under a [random name](#random-names), `403 domain_not_shared`, or the quota errors of `PUT` |
-| `DELETE` | `/addresses/{domain}/{localPart}` | Delete an address the caller created: `204`, or `404 address_not_found`. It joins the [deleted](#deleted-addresses) ones |
-| `PUT` | `/addresses/{domain}/{localPart}/blocked-senders/{sender}` | [Block a sender](#blocked-senders) on an address the caller created, as the owner does |
-| `DELETE` | `/addresses/{domain}/{localPart}/blocked-senders/{sender}` | Unblock it |
+The routes are those of the [addresses](#addresses), and the key that signs the request decides what it may do. On a domain of another key:
+
+- `PUT` and `POST` leave `pubkeys` out, or name the caller's own key alone: anything else answers `400 invalid_pubkeys`. A new address answers `403 domain_not_shared` when the domain is not shared, and any address `404 domain_not_found` when no domain in service has this name.
+- `PUT` answers `409 address_taken` when another key has the address, and `400 reserved_local_part` for the names only the owner gives too: `abuse`, `postmaster`, `support`, `admin`, `noreply` and the like.
+- `DELETE` and the blocked senders work on the addresses the caller created, also while the domain is suspended. The others answer `404`.
+- The list of addresses and the deleted ones are the owner's alone. `GET /domains` lists the addresses the caller created.
 
 ### Deleted addresses
 
@@ -188,15 +187,13 @@ The keys of `ADMIN_PUBKEYS` see every domain connected to the server, with the s
 
 | Method | Path | Action |
 |--------|------|--------|
-| `GET` | `/admin/domains` | `{"domains": [...], "suspensions": [...], "allowedKeys": [...], "keyQuotas": [...], "settings": {...}, "abuseReports": [...], "serverRecords": [...]}`: every claim of every key, verified or not, sorted by domain then by age, every suspended domain, the [allowed keys](#allowed-keys), the keys with [quotas](#quotas) of their own, the [settings](#settings), every [abuse report](#abuse-reports), newest first, and the [server's own records](#server-records) |
+| `GET` | `/admin/domains` | `{"domains": [...], "suspensions": [...], "allowedKeys": [...], "settings": {...}, "abuseReports": [...], "serverRecords": [...]}`: every claim of every key, verified or not, sorted by domain then by age, every suspended domain, the [allowed keys](#allowed-keys), the [settings](#settings), every [abuse report](#abuse-reports), newest first, and the [server's own records](#server-records) |
 | `GET` | `/admin/abuse-reports/{id}` | The message of any abuse report, or `404 abuse_report_not_found` |
 | `DELETE` | `/admin/abuse-reports/{id}` | [Delete the abuse report](#abuse-reports) for the admins: `204`, or `404 abuse_report_not_found` |
 | `PUT` | `/admin/domains/{domain}/suspension` | Suspend the domain, claimed or not: `201` when suspended, `200` when it already was, `400 invalid_domain` |
 | `DELETE` | `/admin/domains/{domain}/suspension` | Lift the suspension: `204`, or `404 suspension_not_found` |
 | `PUT` | `/admin/allowed-keys/{npub or hex}` | Let the key [claim domains](#who-can-claim): `201` when added, `200` when it already was, `400 invalid_pubkey` |
 | `DELETE` | `/admin/allowed-keys/{npub or hex}` | Take the key off the list: `204`, or `404 allowed_key_not_found` |
-| `PUT` | `/admin/key-quotas/{npub or hex}` | Body `{"quotas": {"addresses": 100}}`: give the key [quotas](#quotas) of its own, in place of those it had: `201` when it had none, `200` otherwise, `400 invalid_pubkey`, `400 invalid_quotas` |
-| `DELETE` | `/admin/key-quotas/{npub or hex}` | Give the key the quotas of the server back: `204`, or `404 key_quotas_not_found` |
 | `PATCH` | `/admin/settings` | Body with any of the [settings](#settings), the others keep their value, and so do the quotas left out of `quotas`: returns them all as `{"settings": {...}}`, or `400` with `invalid_open_registration`, `invalid_max_message_bytes`, `invalid_max_blob_storage_bytes`, `invalid_blossom_servers`, `invalid_indexer_relays` or `invalid_quotas` |
 
 A claim is returned as:
@@ -240,7 +237,7 @@ URLs must point at public hosts, and each list of URLs needs one at least.
 
 ### Quotas
 
-What a key may do: the server's quotas apply to every key, unless an admin gave it quotas of its own. A quota is a whole number, or `null` for no limit. The admins have none.
+What a key may do. The quotas apply to every key but the admins', who have none. A quota is a whole number, or `null` for no limit.
 
 | Quota | Counts | Once reached |
 |-------|--------|--------------|
@@ -250,9 +247,7 @@ What a key may do: the server's quotas apply to every key, unless an admin gave 
 | `recipientsPerDay` | The recipients each domain of the key sent to over the last 24 hours, whoever sent from it | A mail that would go over is [refused](#receiving-the-wraps) |
 | `keysPerAddress` | The pubkeys one address the key declares delivers to. One is always allowed, and an address keeps the pubkeys it has when the quota goes down | Giving an address more answers `403 keys_per_address_quota` |
 | `addressesPerIpPerHour` | The addresses every key created over the last hour from the [client](#client-address) of this request, deleted since or not. IPv6 addresses count by /64. The count stays in memory: no IP address is stored, and a restart starts it over | A new address answers `429 address_ip_quota`. The catch-all has no client and counts nothing |
-| `recipientsPerIpPerHour` | The recipients of the mail every key sent over the last hour from the client that gave the wraps to the [server relay](#receiving-the-wraps), counted like `addressesPerIpPerHour`. The quota applied is the sender's | A mail that would go over is answered `rate-limited`, and the client sends it again later. One with more recipients than the quota is refused. The wraps read from other relays have no client and count nothing |
-
-A key with quotas of its own is returned as `{"pubkey": "<hex>", "quotas": {"addresses": 100, "recipientsPerDay": null}, "updatedAt": "<date>"}`: a quota left out is the server's.
+| `recipientsPerIpPerHour` | The recipients of the mail every key sent over the last hour from the client that gave the wraps to the [server relay](#receiving-the-wraps), counted like `addressesPerIpPerHour`. The mail of the admins is not limited | A mail that would go over is answered `rate-limited`, and the client sends it again later. One with more recipients than the quota is refused |
 
 ### Server records
 
@@ -459,8 +454,6 @@ The domain keys announce one relay, the server's own: `wss://nostr.MX_HOST`. It 
 It serves nothing: a `REQ` is answered `CLOSED`. A wrap that comes again while it is checked gets the same answer.
 
 Each refusal is logged: a wrap refused before it is opened as `Refused an event`, with its id, its kind, the key its `p` tag names and the reason, so that a client still writing to a key the server no longer holds shows up, and an email the outbox refuses as `Refused an email`.
-
-The relays the domain keys announced before are still listened to for seven days, for the clients that have not read the new kind 10050. There, each verified domain key has its own subscription to the kind 1059 events tagged with it, on its own connections, answering NIP-42 AUTH with its key since a DM relay may serve the gift wraps of only one authenticated key per connection. NIP-59 dates a wrap up to two days back, so a subscription reaches two days back too, and every subscription is renewed every 10 minutes to recover from dropped connections. A wrap seen again is recognized by its id and handled once.
 
 A wrap is refused, and never sent, when:
 

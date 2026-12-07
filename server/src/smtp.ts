@@ -82,6 +82,17 @@ interface CaughtAddress {
   localPart: string
 }
 
+// What the recipients named since MAIL FROM add up to.
+interface Transaction {
+  recipients: Recipient[]
+  deliveries: Delivery[]
+  // The domains whose abuse@ is named.
+  abuseDomains: Set<string>
+  // Mail to abuse@ or postmaster@ gets through the blocklists and the spam filter.
+  roleMail: boolean
+  caughtAddresses: CaughtAddress[]
+}
+
 type SmtpConfig = Pick<AppConfig, 'mxHost' | 'adminPubkeys'> & {
   // The server's own key, which writes the complaints no domain key is left for.
   serverPrivateKey: string
@@ -122,15 +133,25 @@ export function createSmtpServer(
   } = {},
 ): SMTPServer {
   // Keyed by envelope, which the server replaces for every transaction.
-  const recipients = new WeakMap<SMTPServerEnvelope, Recipient[]>()
-  const deliveries = new WeakMap<SMTPServerEnvelope, Delivery[]>()
-  const abuseDomains = new WeakMap<SMTPServerEnvelope, Set<string>>()
-  // Transactions that name abuse@ or postmaster@, which get through the blocklists and the spam filter.
-  const roleMail = new WeakSet<SMTPServerEnvelope>()
-  const caughtAddresses = new WeakMap<SMTPServerEnvelope, CaughtAddress[]>()
+  const transactions = new WeakMap<SMTPServerEnvelope, Transaction>()
   const refusedRecipients = new WeakMap<SMTPServerSession, number>()
   const connections = new Map<string, number>()
   const countedSessions = new Set<string>()
+
+  function transactionOf({ envelope }: SMTPServerSession): Transaction {
+    const current = transactions.get(envelope)
+    if (current) return current
+
+    const transaction: Transaction = {
+      recipients: [],
+      deliveries: [],
+      abuseDomains: new Set(),
+      roleMail: false,
+      caughtAddresses: [],
+    }
+    transactions.set(envelope, transaction)
+    return transaction
+  }
 
   function serverWriter(): Writer {
     return { key: hexToBytes(serverPrivateKey), blossomServers: settings.current.blossomServers }
@@ -153,8 +174,9 @@ export function createSmtpServer(
   }
 
   async function acceptRecipient(address: SMTPServerAddress, session: SMTPServerSession): Promise<void> {
-    const accepted = recipients.get(session.envelope) ?? []
-    if (accepted.length >= MAX_RECIPIENTS) throw smtpError(452, '4.5.3 Too many recipients')
+    const transaction = transactionOf(session)
+    const { recipients, deliveries } = transaction
+    if (recipients.length >= MAX_RECIPIENTS) throw smtpError(452, '4.5.3 Too many recipients')
 
     const parsed = parseEmailAddress(address.address)
     const abuse = parsed?.localPart === ABUSE_LOCAL_PART
@@ -178,7 +200,7 @@ export function createSmtpServer(
 
     const { targets, catchingDomain } = found
 
-    const added = targets.filter((target) => !accepted.some((recipient) => recipient.pubkey === target.pubkey))
+    const added = targets.filter((target) => !recipients.some((recipient) => recipient.pubkey === target.pubkey))
     const inboxes = await Promise.all(added.map((target) => relays.findInbox(target.pubkey)))
     // A complaint is kept on the server anyway, and mail to several keys goes on to those that can get it.
     const unreachable = inboxes.filter((inbox) => !inbox.relays.length).length
@@ -187,28 +209,16 @@ export function createSmtpServer(
     }
 
     added.forEach((target, index) => {
-      if (inboxes[index].relays.length) accepted.push({ ...target, ...inboxes[index] })
+      if (inboxes[index].relays.length) recipients.push({ ...target, ...inboxes[index] })
       else logger.info({ session: session.id, pubkey: target.pubkey }, 'A recipient key has no inbox relays')
     })
-    recipients.set(session.envelope, accepted)
-    if (abuse || postmaster) roleMail.add(session.envelope)
-    if (abuse) {
-      abuseDomains.set(session.envelope, (abuseDomains.get(session.envelope) ?? new Set()).add(parsed.domain))
-    }
-    if (catchingDomain) {
-      const caught = caughtAddresses.get(session.envelope) ?? []
-      caughtAddresses.set(session.envelope, [...caught, { domain: catchingDomain, localPart: parsed.localPart }])
-    }
+    if (abuse || postmaster) transaction.roleMail = true
+    if (abuse) transaction.abuseDomains.add(parsed.domain)
+    if (catchingDomain) transaction.caughtAddresses.push({ domain: catchingDomain, localPart: parsed.localPart })
 
-    const listed = deliveries.get(session.envelope) ?? []
     const stored = found.address
-    const named = stored && listed.some((other) => other.address && sameAddress(other.address, stored))
-    if (!named) {
-      deliveries.set(session.envelope, [
-        ...listed,
-        { pubkeys: targets.map((target) => target.pubkey), address: stored },
-      ])
-    }
+    const named = stored && deliveries.some((other) => other.address && sameAddress(other.address, stored))
+    if (!named) deliveries.push({ pubkeys: targets.map((target) => target.pubkey), address: stored })
   }
 
   async function findTargets(name: string, localPart: string): Promise<Found | null> {
@@ -260,7 +270,7 @@ export function createSmtpServer(
 
   // An address that fails to be created only misses from the list: the message is delivered already.
   async function createCaughtAddresses(session: SMTPServerSession): Promise<void> {
-    for (const { domain, localPart } of caughtAddresses.get(session.envelope) ?? []) {
+    for (const { domain, localPart } of transactionOf(session).caughtAddresses) {
       try {
         if (await catchAddress(repo, quotas, domain, localPart)) {
           await repo.countMail(domain.domain, localPart, 'received')
@@ -293,7 +303,7 @@ export function createSmtpServer(
       recipients: session.envelope.rcptTo.map((recipient) => recipient.address),
       queueId: session.id,
     })
-    if (!result || roleMail.has(session.envelope)) return result
+    if (!result || transactionOf(session).roleMail) return result
 
     if (result.verdict === 'reject') {
       logger.info({ session: session.id, score: result.score }, 'Rejected an email as spam')
@@ -328,18 +338,16 @@ export function createSmtpServer(
       throw smtpError(550, `5.7.1 The DMARC policy of ${rejection.domain} rejects this message`)
     }
 
-    const accepted = recipients.get(session.envelope) ?? []
-    const named = deliveries.get(session.envelope) ?? []
+    const { recipients, deliveries, abuseDomains } = transactionOf(session)
     const senders = senderNames(message, mailFrom)
-    const blocked = named.filter(
+    const blocked = deliveries.filter(
       ({ pubkeys, address }) => address && (!pubkeys.length || blocksSender(address.blockedSenders, senders)),
     )
-    const delivered = named.filter((delivery) => !blocked.includes(delivery))
+    const delivered = deliveries.filter((delivery) => !blocked.includes(delivery))
     const reached = new Set(delivered.flatMap((delivery) => delivery.pubkeys))
-    const targets = accepted.filter((recipient) => reached.has(recipient.pubkey))
+    const targets = recipients.filter((recipient) => reached.has(recipient.pubkey))
 
-    const filtered =
-      targets.length || abuseDomains.has(session.envelope) ? await checkSpam(message, session, mailFrom) : null
+    const filtered = targets.length || abuseDomains.size ? await checkSpam(message, session, mailFrom) : null
     const spam = filtered !== null && filtered.verdict !== 'ham'
     const results = authentication.headers + (spam ? `${SPAM_FIELD}: Yes\r\n` : '')
     const received = removeForgedResults(message, mxHost)
@@ -349,7 +357,7 @@ export function createSmtpServer(
     ])
     const emailId = emailIdOf(message)
     // Kept before going to Nostr, so the site has the report even while the relays fail.
-    for (const domain of abuseDomains.get(session.envelope) ?? []) {
+    for (const domain of abuseDomains) {
       await repo.addAbuseReport({
         domain,
         emailId,
@@ -363,7 +371,7 @@ export function createSmtpServer(
     if (!targets.length) {
       await countMail(session, blocked, 'blocked')
       // Only a complaint can reach nobody over Nostr: the copy above is then all there is.
-      if (abuseDomains.has(session.envelope)) return 'Kept on this server'
+      if (abuseDomains.size) return 'Kept on this server'
 
       logger.info({ session: session.id, emailId }, 'Dropped an email for a disabled address or a blocked sender')
       return 'Delivered over Nostr'

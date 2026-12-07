@@ -11,7 +11,6 @@ import type {
   DomainRepository,
   DomainSummary,
   KeyPair,
-  KeyQuotas,
   MailCount,
   NewAbuseReport,
   NewAddress,
@@ -22,7 +21,6 @@ import type {
   PeriodQuota,
   Quotas,
   RecipientOutcome,
-  RetiredRelays,
   StoredBlob,
   StoredSettings,
   Suspension,
@@ -107,24 +105,17 @@ interface AllowedKeyRow {
   allowed_at: Date
 }
 
-interface KeyQuotasRow {
-  pubkey: string
-  quotas: Partial<Quotas>
-  updated_at: Date
-}
-
 interface SettingsRow {
   open_registration: boolean
   max_message_bytes: number
   // A bigint, which pg returns as a string.
   max_blob_storage_bytes: string
   blossom_servers: string[]
-  domain_relays: string[]
+  domain_relay: string | null
   domain_blossom_server: string | null
   indexer_relays: string[]
   dnsbl_zones: string[]
   quotas: Quotas
-  retired_domain_relays: RetiredRelays
 }
 
 interface BlobRow {
@@ -398,38 +389,6 @@ export class PgDomainRepository implements DomainRepository {
     return (result.rowCount ?? 0) > 0
   }
 
-  async listKeyQuotas(): Promise<KeyQuotas[]> {
-    const result = await this.pool.query<KeyQuotasRow>(
-      'select pubkey, quotas, updated_at from key_quotas order by updated_at asc, pubkey asc',
-    )
-    return result.rows.map(toKeyQuotas)
-  }
-
-  async findKeyQuotas(pubkey: string): Promise<KeyQuotas | null> {
-    const result = await this.pool.query<KeyQuotasRow>(
-      'select pubkey, quotas, updated_at from key_quotas where pubkey = $1',
-      [pubkey],
-    )
-    return result.rows[0] ? toKeyQuotas(result.rows[0]) : null
-  }
-
-  async putKeyQuotas(pubkey: string, quotas: Partial<Quotas>): Promise<KeyQuotas> {
-    const result = await this.pool.query<KeyQuotasRow>(
-      `
-        insert into key_quotas (pubkey, quotas) values ($1, $2)
-        on conflict (pubkey) do update set quotas = excluded.quotas, updated_at = now()
-        returning pubkey, quotas, updated_at
-      `,
-      [pubkey, JSON.stringify(quotas)],
-    )
-    return toKeyQuotas(result.rows[0])
-  }
-
-  async deleteKeyQuotas(pubkey: string): Promise<boolean> {
-    const result = await this.pool.query('delete from key_quotas where pubkey = $1', [pubkey])
-    return (result.rowCount ?? 0) > 0
-  }
-
   async addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void> {
     await this.pool.query('insert into quota_usage (quota, subject, amount) values ($1, $2, $3)', [
       quota,
@@ -456,8 +415,8 @@ export class PgDomainRepository implements DomainRepository {
 
   async findSettings(): Promise<StoredSettings> {
     const result = await this.pool.query<SettingsRow>(
-      `select open_registration, max_message_bytes, max_blob_storage_bytes, blossom_servers, domain_relays,
-        domain_blossom_server, indexer_relays, dnsbl_zones, quotas, retired_domain_relays from server_settings`,
+      `select open_registration, max_message_bytes, max_blob_storage_bytes, blossom_servers, domain_relay,
+        domain_blossom_server, indexer_relays, dnsbl_zones, quotas from server_settings`,
     )
     const row = result.rows[0]
     return {
@@ -465,29 +424,27 @@ export class PgDomainRepository implements DomainRepository {
       maxMessageBytes: row.max_message_bytes,
       maxBlobStorageBytes: Number(row.max_blob_storage_bytes),
       blossomServers: row.blossom_servers,
-      domainRelays: row.domain_relays,
+      domainRelay: row.domain_relay,
       domainBlossomServer: row.domain_blossom_server,
       indexerRelays: row.indexer_relays,
       dnsblZones: row.dnsbl_zones,
       quotas: row.quotas,
-      retiredDomainRelays: row.retired_domain_relays,
     }
   }
 
   async updateSettings(settings: StoredSettings): Promise<void> {
     await this.pool.query(
       `update server_settings set open_registration = $1, max_message_bytes = $2, blossom_servers = $3,
-        domain_relays = $4, domain_blossom_server = $5, indexer_relays = $6, quotas = $7, retired_domain_relays = $8,
-        max_blob_storage_bytes = $9, dnsbl_zones = $10`,
+        domain_relay = $4, domain_blossom_server = $5, indexer_relays = $6, quotas = $7, max_blob_storage_bytes = $8,
+        dnsbl_zones = $9`,
       [
         settings.openRegistration,
         settings.maxMessageBytes,
         settings.blossomServers,
-        settings.domainRelays,
+        settings.domainRelay,
         settings.domainBlossomServer,
         settings.indexerRelays,
         JSON.stringify(settings.quotas),
-        settings.retiredDomainRelays,
         settings.maxBlobStorageBytes,
         settings.dnsblZones,
       ],
@@ -941,10 +898,6 @@ function toSuspension(row: SuspensionRow): Suspension {
 
 function toAllowedKey(row: AllowedKeyRow): AllowedKey {
   return { pubkey: row.pubkey, allowedAt: row.allowed_at.toISOString() }
-}
-
-function toKeyQuotas(row: KeyQuotasRow): KeyQuotas {
-  return { pubkey: row.pubkey, quotas: row.quotas, updatedAt: row.updated_at.toISOString() }
 }
 
 function toAbuseReport(row: AbuseReportRow): AbuseReport {

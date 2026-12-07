@@ -60,45 +60,41 @@ test('accepts the empty answer of a removal', async () => {
 test('creates and removes an address on a shared domain, without naming a key', async () => {
   const { api, requests } = recordingApi(() => Response.json({ address: { address: 'alice@example.com' } }))
 
-  await api.putCreatedAddress('example.com', 'alice', { private: true, enabled: false })
+  await api.putAddress('example.com', 'alice', { private: true, enabled: false })
 
-  expect(requests[0].url).toBe(`${ORIGIN}/addresses/example.com/alice`)
+  expect(requests[0].url).toBe(`${ORIGIN}/domains/example.com/addresses/alice`)
   expect(requests[0].init.body).toBe(JSON.stringify({ private: true, enabled: false }))
 
   const removal = recordingApi(() => new Response(null, { status: 204 }))
-  await removal.api.removeCreatedAddress('example.com', 'alice')
+  await removal.api.removeAddress('example.com', 'alice')
 
-  expect(removal.requests[0].url).toBe(`${ORIGIN}/addresses/example.com/alice`)
+  expect(removal.requests[0].url).toBe(`${ORIGIN}/domains/example.com/addresses/alice`)
   expect(removal.requests[0].init.method).toBe('DELETE')
 })
 
 test('asks the server for an address with a random name, on its own domain or a shared one', async () => {
   const { api, requests } = recordingApi(() => Response.json({ address: { localPart: 'ribbon_forest042' } }))
 
-  await api.addRandomAddress('example.com', ['npub1alice'], { private: true })
-  await api.addRandomCreatedAddress('shared.example', {})
+  await api.addRandomAddress('example.com', { pubkeys: ['npub1alice'], private: true })
+  await api.addRandomAddress('shared.example', {})
 
   expect(requests.map(({ url, init }) => [init.method, url, init.body])).toEqual([
     ['POST', `${ORIGIN}/domains/example.com/addresses`, '{"pubkeys":["npub1alice"],"private":true}'],
-    ['POST', `${ORIGIN}/addresses/shared.example`, '{}'],
+    ['POST', `${ORIGIN}/domains/shared.example/addresses`, '{}'],
   ])
 })
 
 test('blocks and unblocks a sender on an address, its @ encoded in the path', async () => {
   const { api, requests } = recordingApi(() =>
-    requests.length % 2 ? Response.json({ address: { blockedSenders: [] } }) : new Response(null, { status: 204 }),
+    requests.length === 1 ? Response.json({ address: { blockedSenders: [] } }) : new Response(null, { status: 204 }),
   )
 
   await api.blockSender('example.com', 'shop', 'spam@sender.example')
   await api.unblockSender('example.com', 'shop', 'spam@sender.example')
-  await api.blockCreatedSender('shared.example', 'alice', 'promo.example')
-  await api.unblockCreatedSender('shared.example', 'alice', 'promo.example')
 
   expect(requests.map(({ url, init }) => [init.method, url])).toEqual([
     ['PUT', `${ORIGIN}/domains/example.com/addresses/shop/blocked-senders/spam%40sender.example`],
     ['DELETE', `${ORIGIN}/domains/example.com/addresses/shop/blocked-senders/spam%40sender.example`],
-    ['PUT', `${ORIGIN}/addresses/shared.example/alice/blocked-senders/promo.example`],
-    ['DELETE', `${ORIGIN}/addresses/shared.example/alice/blocked-senders/promo.example`],
   ])
 })
 
@@ -122,7 +118,7 @@ test('sends a body as JSON and signs its hash', async () => {
   }
   const { api, requests } = recordingApi(() => Response.json({ address }, { status: 201 }))
 
-  expect(await api.putAddress('example.com', 'alice', ['npub1alice'], { private: true })).toEqual(address)
+  expect(await api.putAddress('example.com', 'alice', { pubkeys: ['npub1alice'], private: true })).toEqual(address)
 
   const [{ url, init }] = requests
   expect(url).toBe(`${ORIGIN}/domains/example.com/addresses/alice`)
@@ -156,7 +152,6 @@ test('loads the overview of the server for an admin', async () => {
       openRegistration: false,
       maxMessageBytes: 26214400,
       blossomServers: [],
-      domainRelays: [],
       indexerRelays: [],
     },
     abuseReports: [],
@@ -205,7 +200,6 @@ test('sends only the settings that change', async () => {
     openRegistration: true,
     maxMessageBytes: 1,
     blossomServers: [],
-    domainRelays: [],
     indexerRelays: [],
   }
   const { api, requests } = recordingApi(() => Response.json({ settings }))

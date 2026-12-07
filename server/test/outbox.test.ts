@@ -4,10 +4,8 @@ import type { NostrEvent } from 'nostr-tools/pure'
 import { expect, test, vi } from 'vitest'
 import { encryptBlob } from '../src/blossom.js'
 import type { DeliveryResult, MailTransport } from '../src/delivery.js'
-import { generateKeyPair } from '../src/nostr.js'
-import { Outbox, RateLimited } from '../src/outbox.js'
+import { checkWrapDate, Outbox, RateLimited } from '../src/outbox.js'
 import {
-  claim,
   domainConfig,
   FakeBlobStore,
   FakeRelayNetwork,
@@ -20,10 +18,7 @@ import {
   verifyDomain,
 } from './helpers.js'
 
-// A relay the domain keys announced before the server's own.
-const DOMAIN_RELAY = 'wss://relay.example.org/'
 const DOMAIN_SERVER = 'https://blossom.example.org'
-const DAY_MS = 24 * 3600_000
 
 interface Sent {
   domain: string
@@ -54,15 +49,12 @@ async function setup() {
   const transport = new FakeTransport()
   const logs: string[] = []
   const logger = { info: (_: object, message: string) => logs.push(message), error: () => {} }
-  const settings = settingsStore(repo, {
-    blossomServers: [DOMAIN_SERVER],
-    retiredDomainRelays: { [DOMAIN_RELAY]: new Date(Date.now() + 7 * DAY_MS).toISOString() },
-  })
+  const settings = settingsStore(repo, { blossomServers: [DOMAIN_SERVER] })
   const outbox = new Outbox(repo, network, blobs, transport, settings, domainConfig.mxHost, logger)
   const domain = await sendingDomain(repo, 'example.com', signer().pubkey)
   const alice = signer()
 
-  // Receives the wrap as a subscription would, then delivers what is due.
+  // Receives the wrap as the relay does, then delivers what is due.
   const receive = async (wrap: NostrEvent) => {
     await outbox.receive(wrap, domain.bridgePubkey)
     await outbox.deliverDue()
@@ -70,46 +62,6 @@ async function setup() {
 
   return { repo, network, blobs, transport, logs, outbox, domain, alice, receive, settings }
 }
-
-test('each verified domain key gets its own subscription, closed once the domain goes', async () => {
-  const { repo, network, outbox, domain } = await setup()
-  const other = await verifyDomain(repo, 'other.example', signer().pubkey)
-  await repo.createDomain(claim('pending.example', signer().pubkey))
-
-  await outbox.syncSubscriptions()
-
-  const open = network.open()
-  expect(open.map((subscription) => subscription.filter['#p'])).toEqual([[domain.bridgePubkey], [other.bridgePubkey]])
-  const [first] = open
-  expect(first.relays).toEqual([DOMAIN_RELAY])
-  expect(first.filter.kinds).toEqual([1059])
-  expect(first.filter.since).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) - 2 * 24 * 3600)
-  expect(first.authPubkey).toBe(domain.bridgePubkey)
-
-  await repo.deleteDomain('other.example', other.pubkey)
-  await outbox.syncSubscriptions()
-
-  expect(network.open().map((subscription) => subscription.filter['#p'])).toEqual([[domain.bridgePubkey]])
-  await outbox.stop()
-  expect(network.open()).toEqual([])
-})
-
-test('the relays announced before the server relay are listened to for a week, then none', async () => {
-  const { network, outbox } = await setup()
-  await outbox.syncSubscriptions()
-  expect(network.open().map((subscription) => subscription.relays)).toEqual([[DOMAIN_RELAY]])
-
-  vi.useFakeTimers({ toFake: ['Date'] })
-  vi.setSystemTime(Date.now() + 8 * DAY_MS)
-  try {
-    await outbox.syncSubscriptions()
-  } finally {
-    vi.useRealTimers()
-  }
-
-  expect(network.open()).toEqual([])
-  await outbox.stop()
-})
 
 test('receive answers why a wrap is refused, the same to a copy that comes meanwhile, and nothing after', async () => {
   const { outbox, domain, alice } = await setup()
@@ -125,20 +77,6 @@ test('receive answers why a wrap is refused, the same to a copy that comes meanw
   expect(await outbox.receive(outboundWrap(alice, domain.bridgePubkey), domain.bridgePubkey)).toBeNull()
 })
 
-test('a replaced domain key is listened to instead of the old one', async () => {
-  const { repo, network, outbox, domain } = await setup()
-  await outbox.syncSubscriptions()
-  const replacement = generateKeyPair()
-
-  await repo.replaceBridgeKey('example.com', domain.pubkey, replacement)
-  await outbox.syncSubscriptions()
-
-  const open = network.open()
-  expect(open.map((subscription) => subscription.filter['#p'])).toEqual([[replacement.pubkey]])
-  expect(open[0].authPubkey).toBe(replacement.pubkey)
-  await outbox.stop()
-})
-
 test('a wrap that fails to be checked is taken when it comes again', async () => {
   const { repo, transport, alice, domain, receive } = await setup()
   const wrap = outboundWrap(alice, domain.bridgePubkey)
@@ -150,23 +88,19 @@ test('a wrap that fails to be checked is taken when it comes again', async () =>
   expect(transport.sent).toHaveLength(1)
 })
 
-test('a suspended domain stops listening and its queued mail fails', async () => {
-  const { repo, network, transport, outbox, alice, domain, receive } = await setup()
+test('the queued mail of a domain suspended since fails', async () => {
+  const { repo, transport, outbox, alice, domain, receive } = await setup()
   transport.answers.set('bob@remote.example', { status: 'deferred', response: '451 4.7.1 Greylisted' })
   const wrap = outboundWrap(alice, domain.bridgePubkey)
-  await outbox.syncSubscriptions()
   await receive(wrap)
 
   await repo.suspendDomain('example.com')
-  await outbox.syncSubscriptions()
   const bob = repo.outbound.get(wrap.id)?.recipients.get('bob@remote.example')
   if (bob) bob.nextAttemptAt = new Date(Date.now() - 1000)
   await outbox.deliverDue()
 
-  expect(network.open()).toEqual([])
   expect(transport.sent).toHaveLength(1)
   expect(bob).toMatchObject({ status: 'failed', attempts: 2 })
-  await outbox.stop()
 })
 
 test('a wrap from an address of the sender goes out DKIM signed, one transaction per recipient domain', async () => {
@@ -220,8 +154,7 @@ test('one IP address sends mail to so many recipients an hour, every key togethe
   try {
     const { repo, transport, outbox, alice, domain, settings } = await setup()
     await settings.update({ quotas: { recipientsPerIpPerHour: 3 } })
-    const [bob, trusted] = [signer(), signer()]
-    await repo.putKeyQuotas(trusted.pubkey, { recipientsPerIpPerHour: null })
+    const bob = signer()
     const to = (count: number) => Array.from({ length: count }, (_, index) => `r${index}@remote.example`)
     const over = outboundWrap(bob, domain.bridgePubkey, { rcptTo: to(2) })
     const tooMany = outboundWrap(bob, domain.bridgePubkey, { rcptTo: to(4) })
@@ -237,8 +170,6 @@ test('one IP address sends mail to so many recipients an hour, every key togethe
     expect(await outbox.receive(tooMany, domain.bridgePubkey, '198.51.100.4')).toBe(
       'One IP address sends mail to 3 recipients an hour at most',
     )
-    const unlimited = outboundWrap(trusted, domain.bridgePubkey, { rcptTo: to(5) })
-    expect(await outbox.receive(unlimited, domain.bridgePubkey, '203.0.113.7')).toBeNull()
     vi.setSystemTime(Date.now() + 3601_000)
     expect(await outbox.receive(over, domain.bridgePubkey, '203.0.113.7')).toBeNull()
     expect(
@@ -246,7 +177,7 @@ test('one IP address sends mail to so many recipients an hour, every key togethe
     ).toBeNull()
     await outbox.deliverDue()
 
-    expect(transport.sent.map((sent) => sent.recipients.length)).toEqual([2, 5, 2, 3])
+    expect(transport.sent.map((sent) => sent.recipients.length)).toEqual([2, 2, 3])
     expect(repo.outbound.has(over.id)).toBe(true)
   } finally {
     vi.useRealTimers()
@@ -510,16 +441,14 @@ test('a blob found nowhere waits for a retry', async () => {
   })
 })
 
-test('a wrap dated in the future or more than six days back is ignored', async () => {
-  const { repo, alice, domain, receive } = await setup()
+test('a wrap may be dated up to six days back, and not in the future', async () => {
+  const { alice, domain } = await setup()
   const now = Math.floor(Date.now() / 1000)
-  const future = { ...outboundWrap(alice, domain.bridgePubkey), created_at: now + 7200 }
-  const stale = { ...outboundWrap(alice, domain.bridgePubkey), created_at: now - 7 * 24 * 3600 }
-  const late = { ...outboundWrap(alice, domain.bridgePubkey), created_at: now - 5 * 24 * 3600 }
+  const dated = (created_at: number) => checkWrapDate({ ...outboundWrap(alice, domain.bridgePubkey), created_at })
 
-  for (const wrap of [future, stale, late]) await receive(wrap)
-
-  expect([...repo.outbound.keys()]).toEqual([late.id])
+  expect(dated(now + 7200)).toBe('dated in the future')
+  expect(dated(now - 7 * 24 * 3600)).toBe('dated too far back')
+  expect(dated(now - 5 * 24 * 3600)).toBeNull()
 })
 
 test('messages that wait for nothing are pruned after a week', async () => {

@@ -359,7 +359,7 @@ test('POST takes the quotas and the settings of PUT', async () => {
 
   expect(noKeys.json()).toEqual({ error: 'invalid_pubkeys' })
   expect(invalid.json()).toEqual({ error: 'invalid_enabled' })
-  expect(other.statusCode).toBe(404)
+  expect(other.json()).toEqual({ error: 'domain_not_shared' })
   expect(full.statusCode).toBe(403)
   expect(full.json()).toEqual({ error: 'address_quota' })
   expect(await repo.listAddresses('example.com')).toEqual([])

@@ -31,13 +31,13 @@ export default function SharedAddresses({
   }
 
   async function add({ domain, localPart, isPrivate }: NewAddress) {
-    const address = await api.putCreatedAddress(domain, localPart, { private: isPrivate })
+    const address = await api.putAddress(domain, localPart, { private: isPrivate })
     if (!addresses.some((other) => other.address === address.address)) onCountChange(1)
     keep(address)
   }
 
   async function addRandom({ domain, isPrivate }: RandomAddress) {
-    keep(await api.addRandomCreatedAddress(domain, { private: isPrivate }))
+    keep(await api.addRandomAddress(domain, { private: isPrivate }))
     onCountChange(1)
   }
 
@@ -45,9 +45,9 @@ export default function SharedAddresses({
     const { domain, localPart } = address
     return {
       blocked: address.blockedSenders,
-      onBlock: async (sender) => keep(await api.blockCreatedSender(domain, localPart, sender)),
+      onBlock: async (sender) => keep(await api.blockSender(domain, localPart, sender)),
       onUnblock: async (sender) => {
-        await api.unblockCreatedSender(domain, localPart, sender)
+        await api.unblockSender(domain, localPart, sender)
         setAddresses((list) =>
           list.map((other) => (other.domain === domain ? withoutSender(other, localPart, sender) : other)),
         )
@@ -59,7 +59,7 @@ export default function SharedAddresses({
     setError(null)
     try {
       keep(
-        await api.putCreatedAddress(address.domain, address.localPart, {
+        await api.putAddress(address.domain, address.localPart, {
           private: address.private,
           enabled: address.enabled,
           ...settings,
@@ -73,7 +73,7 @@ export default function SharedAddresses({
   async function remove(address: Address) {
     setError(null)
     try {
-      await api.removeCreatedAddress(address.domain, address.localPart)
+      await api.removeAddress(address.domain, address.localPart)
       setAddresses((list) => list.filter((other) => other.address !== address.address))
       onCountChange(-1)
     } catch (failure) {

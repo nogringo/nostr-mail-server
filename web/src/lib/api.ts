@@ -104,13 +104,6 @@ export interface QuotaUsage {
   addresses: number
 }
 
-// The quotas an admin gave one key instead of the server's. A quota left out is the server's.
-export interface KeyQuotas {
-  pubkey: string
-  quotas: Partial<Quotas>
-  updatedAt: string
-}
-
 export interface Address {
   domain: string
   localPart: string
@@ -134,6 +127,10 @@ export interface Address {
 
 // Left out, an address is public and enabled.
 export type AddressSettings = Partial<Pick<Address, 'private' | 'enabled'>>
+
+// The owner of the domain names the pubkeys. On a domain of another key they are left out: the address delivers
+// to the signing key.
+export type AddressInput = AddressSettings & Partial<Pick<Address, 'pubkeys'>>
 
 // Nothing creates it again until the owner of the domain allows it.
 export interface DeletedAddress {
@@ -193,7 +190,6 @@ export interface AdminOverview {
   domains: AdminDomain[]
   suspensions: Suspension[]
   allowedKeys: AllowedKey[]
-  keyQuotas: KeyQuotas[]
   settings: ServerSettings
   abuseReports: AbuseReport[]
   serverRecords: ServerRecord[]
@@ -249,9 +245,8 @@ export function createApi(
   const domainPath = (name: string) => `/domains/${encodeURIComponent(name)}`
   const addressPath = (name: string, localPart: string) =>
     `${domainPath(name)}/addresses/${encodeURIComponent(localPart)}`
-  const createdAddressPath = (name: string, localPart: string) =>
-    `/addresses/${encodeURIComponent(name)}/${encodeURIComponent(localPart)}`
-  const senderPath = (path: string, sender: string) => `${path}/blocked-senders/${encodeURIComponent(sender)}`
+  const senderPath = (name: string, localPart: string, sender: string) =>
+    `${addressPath(name, localPart)}/blocked-senders/${encodeURIComponent(sender)}`
 
   return {
     listDomains: (): Promise<DomainList> => call('GET', '/domains'),
@@ -272,41 +267,24 @@ export function createApi(
     replaceDomainKey: async (name: string, nsec: string): Promise<Domain> =>
       (await call('PUT', `${domainPath(name)}/key`, { nsec })).domain,
     listAddresses: (name: string): Promise<AddressList> => call('GET', `${domainPath(name)}/addresses`),
-    putAddress: async (
-      name: string,
-      localPart: string,
-      pubkeys: string[],
-      settings: AddressSettings,
-    ): Promise<Address> => (await call('PUT', addressPath(name, localPart), { pubkeys, ...settings })).address,
+    putAddress: async (name: string, localPart: string, input: AddressInput): Promise<Address> =>
+      (await call('PUT', addressPath(name, localPart), { ...input })).address,
     // The server picks a name nobody holds.
-    addRandomAddress: async (name: string, pubkeys: string[], settings: AddressSettings): Promise<Address> =>
-      (await call('POST', `${domainPath(name)}/addresses`, { pubkeys, ...settings })).address,
+    addRandomAddress: async (name: string, input: AddressInput): Promise<Address> =>
+      (await call('POST', `${domainPath(name)}/addresses`, { ...input })).address,
     removeAddress: async (name: string, localPart: string): Promise<void> => {
       await call('DELETE', addressPath(name, localPart))
     },
     // A sender is an address, or a domain with its subdomains.
     blockSender: async (name: string, localPart: string, sender: string): Promise<Address> =>
-      (await call('PUT', senderPath(addressPath(name, localPart), sender))).address,
+      (await call('PUT', senderPath(name, localPart, sender))).address,
     unblockSender: async (name: string, localPart: string, sender: string): Promise<void> => {
-      await call('DELETE', senderPath(addressPath(name, localPart), sender))
+      await call('DELETE', senderPath(name, localPart, sender))
     },
     // Without a local part, every deleted address of the domain.
     allowDeletedAddresses: async (name: string, localPart?: string): Promise<void> => {
       const path = `${domainPath(name)}/deleted-addresses`
       await call('DELETE', localPart === undefined ? path : `${path}/${encodeURIComponent(localPart)}`)
-    },
-    // An address on a shared domain, delivered to the signing key.
-    putCreatedAddress: async (name: string, localPart: string, settings: AddressSettings): Promise<Address> =>
-      (await call('PUT', createdAddressPath(name, localPart), settings)).address,
-    addRandomCreatedAddress: async (name: string, settings: AddressSettings): Promise<Address> =>
-      (await call('POST', `/addresses/${encodeURIComponent(name)}`, settings)).address,
-    removeCreatedAddress: async (name: string, localPart: string): Promise<void> => {
-      await call('DELETE', createdAddressPath(name, localPart))
-    },
-    blockCreatedSender: async (name: string, localPart: string, sender: string): Promise<Address> =>
-      (await call('PUT', senderPath(createdAddressPath(name, localPart), sender))).address,
-    unblockCreatedSender: async (name: string, localPart: string, sender: string): Promise<void> => {
-      await call('DELETE', senderPath(createdAddressPath(name, localPart), sender))
     },
     abuseMessage: async (name: string, id: number): Promise<Blob> =>
       (await send('GET', `${domainPath(name)}/abuse-reports/${id}`)).blob(),
@@ -332,11 +310,5 @@ export function createApi(
     // The settings left out keep their value.
     updateSettings: async (changes: SettingsChanges): Promise<ServerSettings> =>
       (await call('PATCH', '/admin/settings', changes)).settings,
-    // Replaces the quotas the key had of its own.
-    putKeyQuotas: async (key: string, quotas: Partial<Quotas>): Promise<KeyQuotas> =>
-      (await call('PUT', `/admin/key-quotas/${encodeURIComponent(key)}`, { quotas })).keyQuotas,
-    removeKeyQuotas: async (pubkey: string): Promise<void> => {
-      await call('DELETE', `/admin/key-quotas/${pubkey}`)
-    },
   }
 }

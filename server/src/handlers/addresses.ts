@@ -24,10 +24,10 @@ type AddressRequest = FastifyRequest<{ Params: { domain: string; localPart: stri
 
 type SenderRequest = FastifyRequest<{ Params: { domain: string; localPart: string; sender: string } }>
 
-// Addresses on a domain, managed with NIP-98 by its verified owner, and on a
-// shared domain by the keys that created them. Each one points a local part at
-// pubkeys. NIP-05 then serves the pubkey of an address with one, unless it is private or disabled.
-// Only the owner gives an address more than one, up to its quota.
+// Addresses on a domain, managed with NIP-98 by its verified owner, and by the keys that created them while
+// the domain was shared. Each one points a local part at pubkeys. NIP-05 then serves the pubkey of an address
+// with one, unless it is private or disabled.
+// Only the owner gives an address more than one, up to its quota: the other keys create addresses for themselves.
 // A disabled address takes its mail and drops it.
 // A deleted address is kept aside, and nothing creates it again until the owner allows it.
 // A new address counts in the quotas of the key that creates it, and of the IP address it comes from.
@@ -54,38 +54,49 @@ export function registerAddressRoutes(app: FastifyInstance, repo: DomainReposito
     const pubkey = authenticate(request, reply)
     if (pubkey === null) return reply
 
-    const domain = await findOwnedDomain(repo, request.params.domain, pubkey, reply)
+    const domain = await findAddressDomain(repo, request.params.domain, pubkey, reply)
     if (domain === null) return reply
+    const isOwner = domain.pubkey === pubkey
 
     const localPart = normalizeDotAtom(request.params.localPart)
     if (!localPart) return reply.code(400).send({ error: 'invalid_local_part' })
-    if (isReservedLocalPart(localPart)) return reply.code(400).send({ error: 'reserved_local_part' })
+    if (isReservedLocalPart(localPart) || (!isOwner && isOwnerLocalPart(localPart))) {
+      return reply.code(400).send({ error: 'reserved_local_part' })
+    }
 
-    const targets = parsePubkeys(request.body?.pubkeys)
+    const targets = parseTargets(request.body, domain, pubkey)
     if (!targets) return reply.code(400).send({ error: 'invalid_pubkeys' })
     const settings = parseSettings(request.body)
     if ('error' in settings) return reply.code(400).send(settings)
 
-    // The owner creates NIP-05 names only, and manages the addresses the catch-all created too.
+    // Only NIP-05 names are created by hand. The owner manages the addresses the catch-all created too.
     const existing = await repo.findAddress(domain.domain, localPart)
-    if (!existing && !normalizeLocalPart(localPart)) return reply.code(400).send({ error: 'invalid_local_part' })
+    if (!(isOwner && existing) && !normalizeLocalPart(localPart)) {
+      return reply.code(400).send({ error: 'invalid_local_part' })
+    }
+    if (!isOwner && existing && existing.createdBy !== pubkey) return reply.code(409).send({ error: 'address_taken' })
+    if (!isOwner && !existing && !domain.shared) return reply.code(403).send({ error: 'domain_not_shared' })
     if (!existing && (await repo.isDeletedAddress(domain.domain, localPart))) {
       return reply.code(409).send({ error: 'address_deleted' })
     }
     const refusal = existing ? null : await quotas.refuseAddress(pubkey, request.ip)
     if (refusal) return reply.code(refusalStatus(refusal)).send({ error: refusal })
     // An address past a quota lowered since keeps its keys, and can lose some.
-    if (targets.length > (existing?.pubkeys.length ?? 1) && (await quotas.refusesKeys(pubkey, targets.length))) {
+    if (targets.length > (existing?.pubkeys.length ?? 1) && quotas.refusesKeys(pubkey, targets.length)) {
       return reply.code(403).send({ error: 'keys_per_address_quota' })
     }
 
-    const address = await repo.putAddress({
+    const input = {
       domain: domain.domain,
       localPart,
       pubkeys: targets,
-      ownerPubkey: pubkey,
+      ownerPubkey: domain.pubkey,
+      createdBy: pubkey,
       ...settings,
-    })
+    }
+    const address = isOwner ? await repo.putAddress(input) : await repo.putCreatedAddress(input)
+    if (!address) return reply.code(409).send({ error: 'address_taken' })
+
     if (!existing) await quotas.recordAddress(pubkey, request.ip)
     return reply.code(existing ? 200 : 201).send({ address: presentAddress(address) })
   })
@@ -94,27 +105,31 @@ export function registerAddressRoutes(app: FastifyInstance, repo: DomainReposito
     const pubkey = authenticate(request, reply)
     if (pubkey === null) return reply
 
-    const domain = await findOwnedDomain(repo, request.params.domain, pubkey, reply)
+    const domain = await findAddressDomain(repo, request.params.domain, pubkey, reply)
     if (domain === null) return reply
+    if (domain.pubkey !== pubkey && !domain.shared) return reply.code(403).send({ error: 'domain_not_shared' })
 
-    const targets = parsePubkeys(request.body?.pubkeys)
+    const targets = parseTargets(request.body, domain, pubkey)
     if (!targets) return reply.code(400).send({ error: 'invalid_pubkeys' })
     const settings = parseSettings(request.body)
     if ('error' in settings) return reply.code(400).send(settings)
 
     const refusal = await quotas.refuseAddress(pubkey, request.ip)
     if (refusal) return reply.code(refusalStatus(refusal)).send({ error: refusal })
-    if (targets.length > 1 && (await quotas.refusesKeys(pubkey, targets.length))) {
+    if (targets.length > 1 && quotas.refusesKeys(pubkey, targets.length)) {
       return reply.code(403).send({ error: 'keys_per_address_quota' })
     }
 
-    const address = await repo.putAddress({
+    const address = await repo.putCreatedAddress({
       domain: domain.domain,
       localPart: await freeLocalPart(repo, domain.domain),
       pubkeys: targets,
-      ownerPubkey: pubkey,
+      ownerPubkey: domain.pubkey,
+      createdBy: pubkey,
       ...settings,
     })
+    if (!address) throw new Error('A free random name was taken')
+
     await quotas.recordAddress(pubkey, request.ip)
     return reply.code(201).send({ address: presentAddress(address) })
   })
@@ -130,17 +145,13 @@ export function registerAddressRoutes(app: FastifyInstance, repo: DomainReposito
   })
 
   app.delete('/domains/:domain/addresses/:localPart', async (request: AddressRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
+    const address = await findManagedAddress(repo, request, reply)
+    if (!address) return reply
 
-    const domain = await findOwnedDomain(repo, request.params.domain, pubkey, reply)
-    if (domain === null) return reply
-
-    const localPart = normalizeDotAtom(request.params.localPart)
-    if (!localPart || !(await repo.deleteAddress(domain.domain, localPart))) {
+    // Unless the owner took the address over meanwhile.
+    if (!(await repo.deleteAddress(address.domain, address.localPart, address.createdBy))) {
       return reply.code(404).send({ error: 'address_not_found' })
     }
-
     return reply.code(204).send()
   })
 
@@ -169,95 +180,16 @@ export function registerAddressRoutes(app: FastifyInstance, repo: DomainReposito
     await repo.allowDeletedAddresses(domain.domain)
     return reply.code(204).send()
   })
+}
 
-  // Any key creates addresses for itself on a shared domain, and keeps managing them once it is no
-  // longer shared.
-  app.put('/addresses/:domain/:localPart', async (request: AddressRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
+// Where the mail of an address goes: the pubkeys the owner of the domain names, or the caller's own on a domain
+// of another key, named or not.
+function parseTargets(body: AddressBody, domain: Domain, pubkey: string): string[] | null {
+  if (domain.pubkey === pubkey) return parsePubkeys(body?.pubkeys)
+  if (body?.pubkeys === undefined) return [pubkey]
 
-    const localPart = normalizeLocalPart(request.params.localPart)
-    if (!localPart) return reply.code(400).send({ error: 'invalid_local_part' })
-    if (isReservedLocalPart(localPart) || isOwnerLocalPart(localPart)) {
-      return reply.code(400).send({ error: 'reserved_local_part' })
-    }
-    const settings = parseSettings(request.body)
-    if ('error' in settings) return reply.code(400).send(settings)
-
-    const name = normalizeDomain(request.params.domain)
-    const domain = name ? await repo.findVerifiedDomain(name) : null
-    const existing = domain && (await repo.findAddress(domain.domain, localPart))
-    if (existing && existing.createdBy !== pubkey) return reply.code(409).send({ error: 'address_taken' })
-    if (!domain || (!existing && !domain.shared)) return reply.code(403).send({ error: 'domain_not_shared' })
-    if (!existing && (await repo.isDeletedAddress(domain.domain, localPart))) {
-      return reply.code(409).send({ error: 'address_deleted' })
-    }
-    const refusal = existing ? null : await quotas.refuseAddress(pubkey, request.ip)
-    if (refusal) return reply.code(refusalStatus(refusal)).send({ error: refusal })
-
-    const address = await repo.putCreatedAddress({
-      domain: domain.domain,
-      localPart,
-      pubkeys: [pubkey],
-      ownerPubkey: domain.pubkey,
-      createdBy: pubkey,
-      ...settings,
-    })
-    if (!address) return reply.code(409).send({ error: 'address_taken' })
-
-    if (!existing) await quotas.recordAddress(pubkey, request.ip)
-    return reply.code(existing ? 200 : 201).send({ address: presentAddress(address) })
-  })
-
-  app.post('/addresses/:domain', async (request: DomainRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
-
-    const settings = parseSettings(request.body)
-    if ('error' in settings) return reply.code(400).send(settings)
-
-    const name = normalizeDomain(request.params.domain)
-    const domain = name ? await repo.findVerifiedDomain(name) : null
-    if (!domain?.shared) return reply.code(403).send({ error: 'domain_not_shared' })
-    const refusal = await quotas.refuseAddress(pubkey, request.ip)
-    if (refusal) return reply.code(refusalStatus(refusal)).send({ error: refusal })
-
-    const address = await repo.putCreatedAddress({
-      domain: domain.domain,
-      localPart: await freeLocalPart(repo, domain.domain),
-      pubkeys: [pubkey],
-      ownerPubkey: domain.pubkey,
-      createdBy: pubkey,
-      ...settings,
-    })
-    if (!address) throw new Error('A free random name was taken')
-
-    await quotas.recordAddress(pubkey, request.ip)
-    return reply.code(201).send({ address: presentAddress(address) })
-  })
-
-  app.put('/addresses/:domain/:localPart/blocked-senders/:sender', async (request: SenderRequest, reply) => {
-    const address = await findCreatedAddress(repo, request, reply)
-    return address ? blockSender(repo, address, request.params.sender, reply) : reply
-  })
-
-  app.delete('/addresses/:domain/:localPart/blocked-senders/:sender', async (request: SenderRequest, reply) => {
-    const address = await findCreatedAddress(repo, request, reply)
-    return address ? unblockSender(repo, address, request.params.sender, reply) : reply
-  })
-
-  app.delete('/addresses/:domain/:localPart', async (request: AddressRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
-
-    const name = normalizeDomain(request.params.domain)
-    const localPart = normalizeLocalPart(request.params.localPart)
-    if (!name || !localPart || !(await repo.deleteAddress(name, localPart, pubkey))) {
-      return reply.code(404).send({ error: 'address_not_found' })
-    }
-
-    return reply.code(204).send()
-  })
+  const targets = parsePubkeys(body.pubkeys)
+  return targets?.length === 1 && targets[0] === pubkey ? targets : null
 }
 
 // One pubkey or more, each an npub or hex, without repeats.
@@ -287,40 +219,24 @@ async function freeLocalPart(repo: DomainRepository, domain: string): Promise<st
   throw new Error('No free random name was found')
 }
 
-// An address of the caller's domain, or null after sending why it is not managed.
+// An address of the caller's domain, or one the caller created on a domain of another key, whatever became of
+// the domain since. Null after sending why it is not managed.
 async function findManagedAddress(
   repo: DomainRepository,
-  request: SenderRequest,
-  reply: FastifyReply,
-): Promise<Address | null> {
-  const pubkey = authenticate(request, reply)
-  if (pubkey === null) return null
-
-  const domain = await findOwnedDomain(repo, request.params.domain, pubkey, reply)
-  if (domain === null) return null
-
-  const localPart = normalizeDotAtom(request.params.localPart)
-  const address = localPart && (await repo.findAddress(domain.domain, localPart))
-  if (!address) reply.code(404).send({ error: 'address_not_found' })
-  return address || null
-}
-
-// An address the caller created on a domain of another key, or null after sending why it is not managed.
-async function findCreatedAddress(
-  repo: DomainRepository,
-  request: SenderRequest,
+  request: AddressRequest | SenderRequest,
   reply: FastifyReply,
 ): Promise<Address | null> {
   const pubkey = authenticate(request, reply)
   if (pubkey === null) return null
 
   const name = normalizeDomain(request.params.domain)
-  const localPart = normalizeLocalPart(request.params.localPart)
+  const localPart = normalizeDotAtom(request.params.localPart)
   const address = name && localPart ? await repo.findAddress(name, localPart) : null
-  if (address?.createdBy === pubkey) return address
+  if (address?.createdBy === pubkey && address.ownerPubkey !== pubkey) return address
 
-  reply.code(404).send({ error: 'address_not_found' })
-  return null
+  if (!(await findOwnedDomain(repo, request.params.domain, pubkey, reply))) return null
+  if (!address) reply.code(404).send({ error: 'address_not_found' })
+  return address
 }
 
 async function blockSender(repo: DomainRepository, address: Address, value: string, reply: FastifyReply) {
@@ -347,6 +263,19 @@ async function unblockSender(repo: DomainRepository, address: Address, value: st
 // The hourly quotas free up on their own.
 function refusalStatus(refusal: AddressRefusal): number {
   return refusal === 'address_quota' ? 403 : 429
+}
+
+// The domain in service the caller puts an address on, its own or one of another key, or null after sending why
+// there is none.
+async function findAddressDomain(
+  repo: DomainRepository,
+  value: string,
+  pubkey: string,
+  reply: FastifyReply,
+): Promise<Domain | null> {
+  const name = normalizeDomain(value)
+  const domain = name ? await repo.findVerifiedDomain(name) : null
+  return domain ?? findOwnedDomain(repo, value, pubkey, reply)
 }
 
 // Returns the caller's verified domain, or null after sending why it cannot be managed.

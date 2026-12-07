@@ -33,8 +33,7 @@ export interface QuotaUsage {
   addresses: number
 }
 
-// Applies the quotas of the keys. The admins have none, and a key an admin gave quotas of its own takes them
-// instead of the server's.
+// Applies the server's quotas to every key but the admins'.
 export class QuotaKeeper {
   private prunedAt = 0
   private readonly ipCreations = new IpCounter()
@@ -46,9 +45,8 @@ export class QuotaKeeper {
     private readonly admins: string[],
   ) {}
 
-  async of(pubkey: string): Promise<Quotas> {
-    if (this.admins.includes(pubkey)) return NO_QUOTAS
-    return { ...this.settings.current.quotas, ...(await this.repo.findKeyQuotas(pubkey))?.quotas }
+  of(pubkey: string): Quotas {
+    return this.admins.includes(pubkey) ? NO_QUOTAS : this.settings.current.quotas
   }
 
   async usage(pubkey: string): Promise<QuotaUsage> {
@@ -57,7 +55,7 @@ export class QuotaKeeper {
 
   // The IP address is the client's, unknown when the catch-all creates the address.
   async refuseAddress(pubkey: string, ip?: string): Promise<AddressRefusal | null> {
-    const { addresses, addressesPerHour, addressesPerIpPerHour } = await this.of(pubkey)
+    const { addresses, addressesPerHour, addressesPerIpPerHour } = this.of(pubkey)
     if (addresses !== null && (await this.repo.countCreatedAddresses(pubkey)) >= addresses) return 'address_quota'
     if (addressesPerHour !== null && (await this.used('addressesPerHour', pubkey, HOUR_MS)) >= addressesPerHour) {
       return 'address_rate_quota'
@@ -74,13 +72,13 @@ export class QuotaKeeper {
   }
 
   // One key is always allowed.
-  async refusesKeys(pubkey: string, keys: number): Promise<boolean> {
-    const { keysPerAddress } = await this.of(pubkey)
+  refusesKeys(pubkey: string, keys: number): boolean {
+    const { keysPerAddress } = this.of(pubkey)
     return keysPerAddress !== null && keys > Math.max(keysPerAddress, 1)
   }
 
   async refusesPendingDomain(pubkey: string): Promise<boolean> {
-    const { pendingDomains } = await this.of(pubkey)
+    const { pendingDomains } = this.of(pubkey)
     if (pendingDomains === null) return false
 
     const pending = (await this.repo.listDomains(pubkey)).filter((domain) => !domain.verifiedAt)
@@ -89,7 +87,7 @@ export class QuotaKeeper {
 
   // The daily quota a mail to this many recipients would take the domain over, or null.
   async exceededRecipients(domain: Domain, recipients: number): Promise<number | null> {
-    const { recipientsPerDay } = await this.of(domain.pubkey)
+    const { recipientsPerDay } = this.of(domain.pubkey)
     if (recipientsPerDay === null) return null
 
     const used = await this.used('recipientsPerDay', domain.domain, DAY_MS)
@@ -101,8 +99,8 @@ export class QuotaKeeper {
   }
 
   // The hourly quota a mail the sender sends from this IP address to this many recipients would go over, or null.
-  async exceededIpRecipients(sender: string, ip: string, recipients: number): Promise<number | null> {
-    const { recipientsPerIpPerHour } = await this.of(sender)
+  exceededIpRecipients(sender: string, ip: string, recipients: number): number | null {
+    const { recipientsPerIpPerHour } = this.of(sender)
     if (recipientsPerIpPerHour === null) return null
     return this.ipRecipients.count(ip) + recipients > recipientsPerIpPerHour ? recipientsPerIpPerHour : null
   }

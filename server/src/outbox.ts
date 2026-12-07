@@ -8,18 +8,14 @@ import { signMessage } from './dkim.js'
 import { emailIdOf, MAX_INLINE_MIME_BYTES, wrapInboundEmail } from './inbound.js'
 import { checkAuthor, checkSender, type OutboundEmail, openOutboundWrap, Refusal } from './outbound.js'
 import { QuotaKeeper } from './quotas.js'
-import type { RelayNetwork, Subscription } from './relays.js'
+import type { RelayNetwork } from './relays.js'
 import type { SettingsStore } from './settings.js'
 import type { Domain, DomainRepository, OutboundMessage, RecipientOutcome } from './types.js'
 
 export const GIFT_WRAP_KIND = 1059
 const MAX_CLOCK_SKEW_SECONDS = 3600
 const TICK_MS = 30_000
-// Connections drop silently now and then: every subscription is renewed.
-const RENEW_SUBSCRIPTIONS_MS = 10 * 60_000
 const PRUNE_MS = 60 * 60_000
-// NIP-59 dates a wrap up to two days back, so every subscription reaches that far.
-const LOOKBACK_SECONDS = 2 * 24 * 3600 + 3600
 const BATCH_SIZE = 20
 const RETRY_DELAYS_MINUTES = [5, 15, 30, 60, 120, 240, 480]
 // RFC 5321 4.5.4.1: a sender gives up after four or five days.
@@ -43,16 +39,9 @@ export interface OutboxLogger {
 // queued as it arrives, then delivered over SMTP and retried while the
 // recipient's server defers it.
 export class Outbox {
-  // By domain key.
-  private readonly subscriptions = new Map<string, Subscription>()
-  // Wraps handled by this process, with their date, to skip them when relays send them again.
-  private readonly seen = new Map<string, number>()
   // Wraps being checked, with their answer.
   private readonly handling = new Map<string, Promise<string | null>>()
   private timer: NodeJS.Timeout | undefined
-  private renewedAt = 0
-  // The relays the subscriptions listen on.
-  private listening = ''
   private prunedAt = 0
   private draining: Promise<void> | null = null
   private drainAgain = false
@@ -76,14 +65,11 @@ export class Outbox {
 
   async stop(): Promise<void> {
     clearInterval(this.timer)
-    for (const subscription of this.subscriptions.values()) subscription.close()
-    this.subscriptions.clear()
     await this.draining
   }
 
   async tick(): Promise<void> {
     try {
-      await this.syncSubscriptions()
       await this.deliverDue()
       if (Date.now() - this.prunedAt >= PRUNE_MS) {
         await this.repo.pruneOutboundMessages(new Date(Date.now() - KEEP_MS))
@@ -95,49 +81,13 @@ export class Outbox {
     }
   }
 
-  // One subscription per verified domain key, authenticated as that key. Every
-  // key gets a new one when the relays change.
-  async syncSubscriptions(): Promise<void> {
-    const domains = new Map((await this.repo.listVerifiedDomains()).map((domain) => [domain.bridgePubkey, domain]))
-    const relays = this.settings.outboxRelays()
-    const renew = Date.now() - this.renewedAt >= RENEW_SUBSCRIPTIONS_MS || relays.join(' ') !== this.listening
-    if (renew) {
-      this.renewedAt = Date.now()
-      this.listening = relays.join(' ')
-    }
-
-    for (const [pubkey, subscription] of this.subscriptions) {
-      if (renew || !domains.has(pubkey)) {
-        subscription.close()
-        this.subscriptions.delete(pubkey)
-      }
-    }
-    for (const [pubkey, domain] of domains) {
-      if (relays.length && !this.subscriptions.has(pubkey)) {
-        this.subscriptions.set(pubkey, this.subscribe(domain, relays))
-      }
-    }
-
-    const oldest = now() - LOOKBACK_SECONDS
-    for (const [id, createdAt] of this.seen) {
-      if (createdAt < oldest) this.seen.delete(id)
-    }
-  }
-
-  // Returns why the wrap is refused, or null once it is queued or was handled before. A wrap that fails to
-  // be checked is not seen: the relays send it again with the next subscription. The IP address is the
-  // client's, unknown for the wraps read from other relays.
+  // Returns why the wrap is refused, or null once it is queued or was handled before. A copy that comes while
+  // the wrap is checked gets the same answer. The IP address is the client's.
   receive(wrap: NostrEvent, bridgePubkey: string, ip?: string): Promise<string | null> {
     const handling = this.handling.get(wrap.id)
     if (handling) return handling
-    if (this.seen.has(wrap.id) || checkWrapDate(wrap)) return Promise.resolve(null)
 
-    const answer = this.queue(wrap, bridgePubkey, ip)
-      .then((refusal) => {
-        this.seen.set(wrap.id, wrap.created_at)
-        return refusal
-      })
-      .finally(() => this.handling.delete(wrap.id))
+    const answer = this.queue(wrap, bridgePubkey, ip).finally(() => this.handling.delete(wrap.id))
     this.handling.set(wrap.id, answer)
     return answer
   }
@@ -169,19 +119,6 @@ export class Outbox {
     return this.draining
   }
 
-  private subscribe({ bridgePubkey, bridgePrivateKey }: Domain, relays: string[]): Subscription {
-    return this.relays.subscribe(
-      relays,
-      { kinds: [GIFT_WRAP_KIND], '#p': [bridgePubkey], since: now() - LOOKBACK_SECONDS },
-      hexToBytes(bridgePrivateKey),
-      (wrap) => {
-        this.receive(wrap, bridgePubkey).catch((error) => {
-          this.logger.error({ wrapId: wrap.id, error }, 'A gift wrap could not be queued')
-        })
-      },
-    )
-  }
-
   private async queue(wrap: NostrEvent, bridgePubkey: string, ip?: string): Promise<string | null> {
     if (await this.repo.hasOutboundMessage(wrap.id)) return null
     const domain = await this.repo.findVerifiedDomainByBridgePubkey(bridgePubkey)
@@ -193,7 +130,7 @@ export class Outbox {
       await checkSender(this.repo, domain, email)
       const quota = await this.quotas.exceededRecipients(domain, email.recipients.length)
       if (quota !== null) throw new Refusal(`${domain.domain} sends mail to ${quota} recipients a day at most`)
-      await this.checkIpQuota(email, ip)
+      this.checkIpQuota(email, ip)
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
 
@@ -220,9 +157,9 @@ export class Outbox {
   }
 
   // A mail that could never fit in the hourly quota is refused, one that fits later waits.
-  private async checkIpQuota(email: OutboundEmail, ip: string | undefined): Promise<void> {
+  private checkIpQuota(email: OutboundEmail, ip: string | undefined): void {
     const recipients = email.recipients.length
-    const quota = ip ? await this.quotas.exceededIpRecipients(email.senderPubkey, ip, recipients) : null
+    const quota = ip ? this.quotas.exceededIpRecipients(email.senderPubkey, ip, recipients) : null
     if (quota === null) return
 
     const limit = `One IP address sends mail to ${quota} recipients an hour at most`

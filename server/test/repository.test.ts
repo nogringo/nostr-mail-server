@@ -96,6 +96,8 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '028_add_ip_sending_quota.sql',
       '029_add_blob_pins.sql',
       '030_drop_bridge_bunker.sql',
+      '031_drop_retired_relays.sql',
+      '032_drop_key_quotas.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -349,24 +351,6 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     expect(await repo.listAllowedKeys()).toEqual([])
   })
 
-  test('gives a key quotas of its own, replaces them and takes them back', async () => {
-    const set = await repo.putKeyQuotas(CAROL, { addresses: 5, recipientsPerDay: null })
-    expect(set).toEqual({
-      pubkey: CAROL,
-      quotas: { addresses: 5, recipientsPerDay: null },
-      updatedAt: expect.any(String),
-    })
-    expect(await repo.findKeyQuotas(CAROL)).toEqual(set)
-
-    const replaced = await repo.putKeyQuotas(CAROL, { pendingDomains: 2 })
-    expect(replaced.quotas).toEqual({ pendingDomains: 2 })
-    expect(await repo.listKeyQuotas()).toEqual([replaced])
-
-    expect(await repo.deleteKeyQuotas(CAROL)).toBe(true)
-    expect(await repo.deleteKeyQuotas(CAROL)).toBe(false)
-    expect(await repo.findKeyQuotas(CAROL)).toBeNull()
-  })
-
   test('counts the addresses a key created, on any domain', async () => {
     await repo.putAddress({ domain: 'example.com', localPart: 'counted', pubkeys: [CAROL], ownerPubkey: BOB })
 
@@ -399,7 +383,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       maxMessageBytes: 25 * 1024 * 1024,
       maxBlobStorageBytes: 1024 * 1024 * 1024,
       blossomServers: ['https://blossom.nmail.li', 'https://blossom.yakihonne.com', 'https://blossom.ditto.pub'],
-      domainRelays: ['wss://relay.nmail.li/', 'wss://relay.ditto.pub/', 'wss://relay.primal.net/'],
+      domainRelay: null,
       domainBlossomServer: null,
       indexerRelays: ['wss://purplepag.es/', 'wss://user.kindpag.es/', 'wss://indexer.coracle.social/'],
       dnsblZones: [],
@@ -412,7 +396,6 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
         addressesPerIpPerHour: null,
         recipientsPerIpPerHour: null,
       },
-      retiredDomainRelays: {},
     })
 
     const changed = {
@@ -420,7 +403,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       maxMessageBytes: 1024 * 1024,
       maxBlobStorageBytes: 5 * 1024 * 1024 * 1024,
       blossomServers: ['https://cdn.example.com/blossom'],
-      domainRelays: ['wss://relay.example.com/'],
+      domainRelay: 'wss://relay.example.com/',
       domainBlossomServer: 'https://mx.example.com',
       indexerRelays: ['wss://indexer.example.com/'],
       dnsblZones: ['zen.dq.spamhaus.net'],
@@ -433,7 +416,6 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
         addressesPerIpPerHour: 20,
         recipientsPerIpPerHour: 100,
       },
-      retiredDomainRelays: { 'wss://relay.nmail.li/': '2026-10-28T12:00:00.000Z' },
     }
     await repo.updateSettings(changed)
     expect(await repo.findSettings()).toEqual(changed)

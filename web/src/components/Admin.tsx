@@ -9,7 +9,6 @@ import {
   ApiError,
   type CheckStatus,
   createApi,
-  type Quotas,
   type RecordCheck,
   type RecordId,
   type ServerRecord,
@@ -114,28 +113,12 @@ function Overview({ initial, api }: { initial: AdminOverview; api: Api }) {
     setOverview((current) => ({ ...current, settings: saved }))
   }
 
-  async function setKeyQuotas(key: string, quotas: Partial<Quotas>) {
-    const saved = await api.putKeyQuotas(key, quotas)
-    setOverview((current) => ({
-      ...current,
-      keyQuotas: [...current.keyQuotas.filter((other) => other.pubkey !== saved.pubkey), saved],
-    }))
-  }
-
   async function checkServer() {
     const { serverRecords } = await api.adminOverview()
     setOverview((current) => ({ ...current, serverRecords }))
   }
 
-  async function removeKeyQuotas(pubkey: string) {
-    await api.removeKeyQuotas(pubkey)
-    setOverview((current) => ({
-      ...current,
-      keyQuotas: current.keyQuotas.filter((other) => other.pubkey !== pubkey),
-    }))
-  }
-
-  const { domains, suspensions, allowedKeys, keyQuotas, settings, abuseReports, serverRecords } = overview
+  const { domains, suspensions, allowedKeys, settings, abuseReports, serverRecords } = overview
   const suspended = new Set(suspensions.map((suspension) => suspension.domain))
   const served = domains.filter((domain) => !suspended.has(domain.domain))
   const verified = served.filter((domain) => domain.verifiedAt)
@@ -146,7 +129,7 @@ function Overview({ initial, api }: { initial: AdminOverview; api: Api }) {
   const tabs: TabLink<Tab>[] = [
     { id: 'domains', label: t.admin.tabs.domains },
     { id: 'access', label: t.admin.tabs.access, count: settings.openRegistration ? 0 : allowedKeys.length },
-    { id: 'quotas', label: t.admin.tabs.quotas, count: keyQuotas.length },
+    { id: 'quotas', label: t.admin.tabs.quotas },
     { id: 'suspended', label: t.admin.tabs.suspended, count: suspensions.length },
     { id: 'abuse', label: t.admin.tabs.abuse, count: abuseReports.length },
     { id: 'server', label: t.admin.tabs.server, count: problemsIn(serverRecords), tone: 'bad' },
@@ -188,11 +171,9 @@ function Overview({ initial, api }: { initial: AdminOverview; api: Api }) {
     ),
     quotas: (
       <QuotaSettings
+        key={JSON.stringify(settings.quotas)}
         quotas={settings.quotas}
-        keyQuotas={keyQuotas}
         onSave={(quotas) => changeSettings({ quotas })}
-        onSetKey={setKeyQuotas}
-        onRemoveKey={removeKeyQuotas}
       />
     ),
     suspended: (
