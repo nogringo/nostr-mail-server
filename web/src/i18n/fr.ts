@@ -27,7 +27,7 @@ const fr: Messages = {
     admin: {
       title: 'Admin de Nostr Mail',
       description:
-        "Les domaines, les membres, les quotas, les signalements d'abus et les paramètres de ce serveur Nostr Mail.",
+        "Les domaines, les demandes, les membres, les quotas, les signalements d'abus et les paramètres de ce serveur Nostr Mail.",
     },
   },
 
@@ -140,10 +140,6 @@ const fr: Messages = {
       'Créez des adresses distribuées à votre clé, et supprimez-les quand vous voulez. Les admins de ce serveur peuvent aussi les supprimer.',
     blocked:
       "Les admins de ce serveur ont bloqué cette clé : elle n'envoie aucun e-mail et ne crée aucune adresse. Vos adresses reçoivent toujours.",
-    notMember: {
-      title: 'Les adresses que vous créez reçoivent seulement',
-      text: 'Pour envoyer depuis celles-ci, demandez à un membre ou à un admin de ce serveur de vous inviter, en lui donnant votre npub.',
-    },
     adminEmpty:
       "Aucune adresse n'est distribuée à votre clé pour l'instant. Ajoutez-en une depuis la page d'un domaine, ou ouvrez un domaine à tous.",
     quotas: {
@@ -161,6 +157,17 @@ const fr: Messages = {
   privateServer: {
     title: 'Ce serveur est privé',
     text: 'Son admin attribue les adresses. Envoyez-lui votre npub pour en obtenir une.',
+  },
+
+  joinRequest: {
+    title: 'Les adresses que vous créez reçoivent seulement',
+    text: 'Pour envoyer depuis celles-ci, demandez à un membre ou à un admin de ce serveur de vous inviter, en lui donnant votre npub.',
+    label:
+      'Ou faites une demande ici, une fois une adresse créée : dites aux admins qui vous êtes et à qui vous voulez écrire.',
+    submit: 'Envoyer la demande',
+    submitting: 'Envoi',
+    waiting: (when: string) => `Demande envoyée aux admins ${when}. Revenez ici pour voir leur réponse.`,
+    refused: 'Les admins ont refusé votre demande. Un membre peut toujours vous inviter.',
   },
 
   invitations: {
@@ -356,6 +363,7 @@ const fr: Messages = {
   admin: {
     tabs: {
       domains: 'Domaines',
+      requests: 'Demandes',
       members: 'Membres',
       blocked: 'Clés bloquées',
       quotas: 'Quotas',
@@ -379,6 +387,21 @@ const fr: Messages = {
     },
     namedAddresses: (n: number) => count(n, 'adresse nommée', 'adresses nommées'),
     openToEveryone: 'ouvert à tous',
+  },
+
+  requests: {
+    note: "Les clés qui demandent à devenir membres, en commençant par celles que vos membres suivent le plus. Une clé refusée ne peut plus faire de demande, mais vous pouvez toujours l'ajouter depuis les membres.",
+    empty: 'Aucune demande en attente.',
+    followers: (n: number) => `Suivi par ${count(n, 'membre', 'membres')}`,
+    addressSince: (when: string) => `Première adresse créée ${when}`,
+    noAddress: "N'a plus d'adresse",
+    asked: (when: string) => `Demande envoyée ${when}`,
+    accept: 'Accepter',
+    acceptLabel: (npub: string) => `Accepter ${npub}`,
+    refuse: 'Refuser',
+    refuseLabel: (npub: string) => `Refuser ${npub}`,
+    more: (n: number) =>
+      `${count(n, 'autre demande moins suivie', 'autres demandes moins suivies')}. Répondez à celles-ci et rechargez la page pour voir la suite.`,
   },
 
   members: {
@@ -416,6 +439,7 @@ const fr: Messages = {
       recipientsPerIpPerHour: 'Destinataires par heure depuis une même adresse IP',
       invitations: 'Invitations par membre',
       daysBeforeInviting: 'Jours avant de pouvoir inviter',
+      requestsPerIpPerHour: 'Demandes pour devenir membre par heure depuis une même adresse IP',
     },
     notes: {
       addressesPerHour:
@@ -429,6 +453,8 @@ const fr: Messages = {
       invitations: 'Au total, membres bloqués compris. Avec 0, seuls les admins font entrer des membres.',
       daysBeforeInviting:
         "Le temps qu'attend un nouveau membre avant sa première invitation, pour que personne ne crée une chaîne de faux comptes en un jour.",
+      requestsPerIpPerHour:
+        'Toutes clés confondues. Chaque clé fait une seule demande. Avec 0, personne ne peut en faire. Les adresses IPv6 comptent par /64, et le compte reste en mémoire seulement.',
     },
     serverTitle: 'Quotas du serveur',
     serverNote:
@@ -491,6 +517,11 @@ const fr: Messages = {
       already_member: 'Cette clé est déjà membre.',
       invitation_too_early: "Vous êtes membre depuis trop peu de temps pour inviter quelqu'un. Réessayez plus tard.",
       invitation_limit: 'Il ne vous reste aucune invitation.',
+      invalid_message: 'Écrivez un message de 500 caractères au plus.',
+      no_address: "Créez d'abord une adresse, puis faites votre demande.",
+      already_requested: 'Vous avez déjà fait une demande. Rechargez la page.',
+      request_ip_quota: 'Trop de demandes sont venues de votre adresse IP sur la dernière heure. Réessayez plus tard.',
+      request_not_found: 'Cette demande a déjà reçu une réponse. Rechargez la page.',
       blocked_key_not_found: "Cette clé n'est plus bloquée. Rechargez la page.",
       abuse_report_not_found: "Ce signalement n'existe plus. Rechargez la page.",
       invalid_max_message_bytes: 'Saisissez une taille entre 1 et 1024 Mo.',

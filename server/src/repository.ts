@@ -12,6 +12,7 @@ import type {
   KeyPair,
   MailCount,
   Member,
+  MembershipRequest,
   NewAbuseReport,
   NewAddress,
   NewDomain,
@@ -95,6 +96,13 @@ interface MemberRow {
   pubkey: string
   invited_by: string
   joined_at: Date
+}
+
+interface MembershipRequestRow {
+  pubkey: string
+  message: string
+  requested_at: Date
+  address_since: Date | null
 }
 
 interface SettingsRow {
@@ -308,6 +316,7 @@ export class PgDomainRepository implements DomainRepository {
         if (invited.rows[0].count >= limit) return 'invitation_limit'
       }
 
+      await client.query('delete from membership_requests where pubkey = $1', [pubkey])
       const result = await client.query<MemberRow>(
         `
           insert into members (pubkey, invited_by) values ($1, $2)
@@ -318,6 +327,49 @@ export class PgDomainRepository implements DomainRepository {
       )
       return result.rows[0] ? toMember(result.rows[0]) : 'already_member'
     })
+  }
+
+  async listRequests(): Promise<MembershipRequest[]> {
+    const result = await this.pool.query<MembershipRequestRow>(
+      `
+        select pubkey, message, requested_at,
+               (select min(created_at) from addresses a where a.created_by = r.pubkey) as address_since
+        from membership_requests r
+        where refused_at is null and not exists (select 1 from blocked_keys b where b.pubkey = r.pubkey)
+        order by requested_at asc, pubkey asc
+      `,
+    )
+    return result.rows.map((row) => ({
+      pubkey: row.pubkey,
+      message: row.message,
+      requestedAt: row.requested_at.toISOString(),
+      addressSince: row.address_since?.toISOString() ?? null,
+    }))
+  }
+
+  async findRequest(pubkey: string): Promise<{ requestedAt: string; refused: boolean } | null> {
+    const result = await this.pool.query<{ requested_at: Date; refused: boolean }>(
+      'select requested_at, refused_at is not null as refused from membership_requests where pubkey = $1',
+      [pubkey],
+    )
+    const row = result.rows[0]
+    return row ? { requestedAt: row.requested_at.toISOString(), refused: row.refused } : null
+  }
+
+  async addRequest(pubkey: string, message: string): Promise<boolean> {
+    const result = await this.pool.query(
+      'insert into membership_requests (pubkey, message) values ($1, $2) on conflict (pubkey) do nothing',
+      [pubkey, message],
+    )
+    return (result.rowCount ?? 0) > 0
+  }
+
+  async refuseRequest(pubkey: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `update membership_requests set refused_at = now(), message = '' where pubkey = $1 and refused_at is null`,
+      [pubkey],
+    )
+    return (result.rowCount ?? 0) > 0
   }
 
   async addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void> {

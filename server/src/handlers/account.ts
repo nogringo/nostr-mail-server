@@ -15,11 +15,12 @@ export function registerAccountRoutes(
     const pubkey = authenticate(request, reply)
     if (pubkey === null) return reply
 
-    const [sharedDomains, addresses, blocked, member] = await Promise.all([
+    const [sharedDomains, addresses, blocked, member, joinRequest] = await Promise.all([
       repo.listSharedDomains(),
       repo.listKeyAddresses(pubkey),
       repo.isBlockedKey(pubkey),
       repo.findMember(pubkey),
+      repo.findRequest(pubkey),
     ])
     const admin = admins.includes(pubkey)
     const limits = quotas.of(pubkey)
@@ -28,6 +29,7 @@ export function registerAccountRoutes(
       admin,
       blocked,
       membership: member && !admin ? await presentMembership(repo, member, limits) : null,
+      request: joinRequest,
       sharedDomains,
       addresses: managed.map(presentAddress),
       // Those an admin gave the key, by name only: their other keys are not its business.

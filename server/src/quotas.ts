@@ -12,6 +12,7 @@ export const QUOTA_NAMES: QuotaName[] = [
   'recipientsPerIpPerHour',
   'invitations',
   'daysBeforeInviting',
+  'requestsPerIpPerHour',
 ]
 
 export const NO_QUOTAS: Quotas = {
@@ -21,6 +22,7 @@ export const NO_QUOTAS: Quotas = {
   recipientsPerIpPerHour: null,
   invitations: null,
   daysBeforeInviting: null,
+  requestsPerIpPerHour: null,
 }
 
 // Why a key creates no address for now.
@@ -31,6 +33,7 @@ export class QuotaKeeper {
   private prunedAt = 0
   private readonly ipCreations = new IpCounter()
   private readonly ipRecipients = new IpCounter()
+  private readonly ipRequests = new IpCounter()
 
   constructor(
     private readonly repo: DomainRepository,
@@ -92,6 +95,16 @@ export class QuotaKeeper {
 
   recordIpRecipients(ip: string, recipients: number): void {
     this.ipRecipients.add(ip, recipients)
+  }
+
+  // Whether a membership request may come from this IP address now. It is counted at once, so that several sent
+  // together do not all get through.
+  takeRequest(pubkey: string, ip: string): boolean {
+    const { requestsPerIpPerHour } = this.of(pubkey)
+    if (requestsPerIpPerHour !== null && this.ipRequests.count(ip) >= requestsPerIpPerHour) return false
+
+    this.ipRequests.add(ip, 1)
+    return true
   }
 
   private used(quota: PeriodQuota, subject: string, periodMs: number): Promise<number> {

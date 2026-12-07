@@ -70,6 +70,8 @@ export interface Account {
   blocked: boolean
   // Null for a key that is no member, and for an admin, who needs not be one.
   membership: Membership | null
+  // What it asked the admins, until it is a member.
+  request: JoinRequest | null
   // Where any key creates addresses for itself.
   sharedDomains: string[]
   // Those that deliver to this key and that it manages.
@@ -85,6 +87,29 @@ export interface Membership {
   // When it may start inviting.
   invitesFrom: string
   invited: Pick<Member, 'pubkey' | 'joinedAt'>[]
+}
+
+export interface JoinRequest {
+  requestedAt: string
+  // A refused key does not ask again.
+  refused: boolean
+}
+
+// A key that asks the admins to make it a member.
+export interface MembershipRequest {
+  pubkey: string
+  message: string
+  requestedAt: string
+  // When it created the oldest address it still has.
+  addressSince: string | null
+  // How many admins and members follow it, or null when none of their follow lists was found.
+  followers: number | null
+}
+
+// The most followed requests, out of `total`.
+export interface RequestList {
+  requests: MembershipRequest[]
+  total: number
 }
 
 export interface Member {
@@ -104,6 +129,7 @@ export const QUOTA_NAMES = [
   'recipientsPerIpPerHour',
   'invitations',
   'daysBeforeInviting',
+  'requestsPerIpPerHour',
 ] as const
 
 export type QuotaName = (typeof QUOTA_NAMES)[number]
@@ -278,6 +304,13 @@ export function createApi(
     // An npub or hex key.
     addMember: async (key: string): Promise<Member> =>
       (await call('PUT', `/members/${encodeURIComponent(key)}`)).member,
+    requestMembership: async (message: string): Promise<JoinRequest> =>
+      (await call('POST', '/members/requests', { message })).request,
+    // Adding the member accepts its request.
+    listRequests: (): Promise<RequestList> => call('GET', '/admin/requests'),
+    refuseRequest: async (pubkey: string): Promise<void> => {
+      await call('DELETE', `/admin/requests/${pubkey}`)
+    },
     adminOverview: (): Promise<AdminOverview> => call('GET', '/admin/domains'),
     abuseMessage: async (id: number): Promise<Blob> => (await send('GET', `/admin/abuse-reports/${id}`)).blob(),
     deleteAbuseReport: async (id: number): Promise<void> => {

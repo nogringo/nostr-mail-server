@@ -8,6 +8,7 @@ import {
   ApiError,
   type BlockedKey,
   createApi,
+  type RequestList,
   type ServerRecord,
   type SettingsChanges,
 } from '../lib/api'
@@ -20,11 +21,12 @@ import BlockedKeys from './BlockedKeys'
 import Members from './Members'
 import QuotaSettings from './QuotaSettings'
 import RecordRow from './RecordRow'
+import Requests from './Requests'
 import ServiceSettings from './ServiceSettings'
 import { type TabLink, Tabs, useHash } from './Tabs'
 import { Button, ButtonLink, ErrorText, TONES } from './ui'
 
-type Tab = 'domains' | 'members' | 'blocked' | 'quotas' | 'abuse' | 'server' | 'settings'
+type Tab = 'domains' | 'requests' | 'members' | 'blocked' | 'quotas' | 'abuse' | 'server' | 'settings'
 
 export default function Admin({ signer }: { signer: Signer }) {
   const t = useMessages()
@@ -60,6 +62,13 @@ function Overview({ initial, api }: { initial: AdminOverview; api: Api }) {
   // Picked once, like the tab of a domain's page.
   const [opening] = useState<Tab>(() => (problemsIn(initial.serverRecords) > 0 ? 'server' : 'domains'))
   const hash = useHash()
+  // Loaded apart, as the server asks the relays who follows each key.
+  const [requests, setRequests] = useState<RequestList | null>(null)
+  const [requestsError, setRequestsError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api.listRequests().then(setRequests, (failure) => setRequestsError(describeError(failure, t.errors)))
+  }, [api, t])
 
   async function block(key: string) {
     showBlocked([await api.blockKey(key)])
@@ -80,6 +89,19 @@ function Overview({ initial, api }: { initial: AdminOverview; api: Api }) {
   async function addMember(key: string) {
     const member = await api.addMember(key)
     setOverview((current) => ({ ...current, members: [...current.members, { ...member, broughtIn: 0 }] }))
+    dropRequest(member.pubkey)
+  }
+
+  async function refuseRequest(pubkey: string) {
+    await api.refuseRequest(pubkey)
+    dropRequest(pubkey)
+  }
+
+  function dropRequest(pubkey: string) {
+    setRequests((list) => {
+      if (!list?.requests.some((request) => request.pubkey === pubkey)) return list
+      return { requests: list.requests.filter((request) => request.pubkey !== pubkey), total: list.total - 1 }
+    })
   }
 
   async function unblock(pubkey: string) {
@@ -114,6 +136,7 @@ function Overview({ initial, api }: { initial: AdminOverview; api: Api }) {
 
   const tabs: TabLink<Tab>[] = [
     { id: 'domains', label: t.admin.tabs.domains },
+    { id: 'requests', label: t.admin.tabs.requests, count: requests?.total },
     { id: 'members', label: t.admin.tabs.members, count: members.length },
     { id: 'blocked', label: t.admin.tabs.blocked, count: blockedKeys.length },
     { id: 'quotas', label: t.admin.tabs.quotas },
@@ -138,6 +161,7 @@ function Overview({ initial, api }: { initial: AdminOverview; api: Api }) {
         </ButtonLink>
       </>
     ),
+    requests: <Requests list={requests} error={requestsError} onAccept={addMember} onRefuse={refuseRequest} />,
     members: (
       <Members
         members={members}

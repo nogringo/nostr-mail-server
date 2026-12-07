@@ -40,6 +40,7 @@ test('a key sees the shared domains, the addresses it created and its quotas', a
     admin: false,
     blocked: false,
     membership: null,
+    request: null,
     sharedDomains: ['example.com'],
     addresses: [
       expect.objectContaining({ address: 'alice@example.com', pubkeys: [alice.pubkey] }),

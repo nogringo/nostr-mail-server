@@ -5,9 +5,14 @@ import type { QuotaKeeper } from '../quotas.js'
 import type { DomainRepository } from '../types.js'
 import { authenticate } from './auth.js'
 
+const MAX_MESSAGE_LENGTH = 500
+
 type MemberRequest = FastifyRequest<{ Params: { pubkey: string } }>
 
-// The admins and the members bring new members in, the members within their quotas.
+type JoinRequest = FastifyRequest<{ Body: { message?: unknown } | undefined }>
+
+// The admins and the members bring new members in, the members within their quotas. Any other key with an
+// address of its own asks the admins, once.
 export function registerMemberRoutes(
   app: FastifyInstance,
   repo: DomainRepository,
@@ -36,4 +41,29 @@ export function registerMemberRoutes(
     if (member === 'invitation_limit') return reply.code(403).send({ error: member })
     return reply.code(201).send({ member })
   })
+
+  app.post('/members/requests', async (request: JoinRequest, reply) => {
+    const pubkey = authenticate(request, reply)
+    if (pubkey === null) return reply
+
+    if (await repo.isBlockedKey(pubkey)) return reply.code(403).send({ error: 'key_blocked' })
+    if (admins.includes(pubkey) || (await repo.findMember(pubkey))) {
+      return reply.code(409).send({ error: 'already_member' })
+    }
+    const message = parseMessage(request.body?.message)
+    if (!message) return reply.code(400).send({ error: 'invalid_message' })
+    const addresses = await repo.listKeyAddresses(pubkey)
+    if (!addresses.some((address) => address.createdBy === pubkey)) return reply.code(403).send({ error: 'no_address' })
+    if (await repo.findRequest(pubkey)) return reply.code(409).send({ error: 'already_requested' })
+    if (!quotas.takeRequest(pubkey, request.ip)) return reply.code(429).send({ error: 'request_ip_quota' })
+
+    if (!(await repo.addRequest(pubkey, message))) return reply.code(409).send({ error: 'already_requested' })
+    return reply.code(201).send({ request: await repo.findRequest(pubkey) })
+  })
+}
+
+// Postgres stores no NUL in a text.
+function parseMessage(value: unknown): string | null {
+  const message = typeof value === 'string' ? value.trim() : ''
+  return message && message.length <= MAX_MESSAGE_LENGTH && !message.includes('\0') ? message : null
 }

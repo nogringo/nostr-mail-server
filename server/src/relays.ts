@@ -4,6 +4,7 @@ import { finalizeEvent, type NostrEvent } from 'nostr-tools/pure'
 import { normalizeBlossomUrl } from './blossom.js'
 import { normalizeRelayUrl } from './nostr.js'
 
+export const FOLLOW_LIST_KIND = 3
 export const RELAY_LIST_KIND = 10002
 export const DM_RELAY_LIST_KIND = 10050
 export const BLOSSOM_SERVER_LIST_KIND = 10063
@@ -18,6 +19,8 @@ const INBOX_KEPT_MS = 5 * 60_000
 // A key without inbox relays may publish them any moment, its first mail waiting for them.
 const EMPTY_INBOX_KEPT_MS = 60_000
 const INBOX_CACHE_LIMIT = 10_000
+// Relays cap the authors of a filter and the events of an answer.
+const AUTHORS_PER_QUERY = 100
 
 // Where a pubkey receives: its DM relays (kind 10050), else its NIP-65 read
 // relays (kind 10002), and the Blossom servers that take the blobs sent to it,
@@ -31,6 +34,8 @@ export interface Inbox {
 export interface RelayNetwork {
   // Lists the pubkey does not publish come back empty.
   findInbox(pubkey: string): Promise<Inbox>
+  // How many of these followers follow each pubkey, or null when no follow list was found.
+  countFollowers(pubkeys: string[], followers: string[]): Promise<Map<string, number> | null>
   // Returns the relays that accepted the event. `authKey` answers NIP-42 challenges.
   publish(relays: string[], event: NostrEvent, authKey: Uint8Array): Promise<string[]>
 }
@@ -63,6 +68,17 @@ export class NostrRelayNetwork implements RelayNetwork {
     }
 
     return inboxOf(lists, pubkey)
+  }
+
+  async countFollowers(pubkeys: string[], followers: string[]): Promise<Map<string, number> | null> {
+    const batches: string[][] = []
+    for (let start = 0; start < followers.length; start += AUTHORS_PER_QUERY) {
+      batches.push(followers.slice(start, start + AUTHORS_PER_QUERY))
+    }
+    const lists = await Promise.all(
+      batches.map((authors) => this.query(this.indexerRelays(), { kinds: [FOLLOW_LIST_KIND], authors })),
+    )
+    return followersIn(lists.flat(), pubkeys, followers)
   }
 
   async publish(relays: string[], event: NostrEvent, authKey: Uint8Array): Promise<string[]> {
@@ -118,6 +134,26 @@ export function latest(events: NostrEvent[], kind: number, pubkey: string): Nost
       (best, event) => (!best || event.created_at > best.created_at ? event : best),
       undefined,
     )
+}
+
+export function followersIn(lists: NostrEvent[], pubkeys: string[], followers: string[]): Map<string, number> | null {
+  const newest = new Map<string, NostrEvent>()
+  for (const list of lists) {
+    const known = newest.get(list.pubkey)
+    if (list.kind === FOLLOW_LIST_KIND && (!known || list.created_at > known.created_at)) newest.set(list.pubkey, list)
+  }
+
+  const found = followers.flatMap((follower) => newest.get(follower) ?? [])
+  if (!found.length) return null
+
+  const counts = new Map(pubkeys.map((pubkey) => [pubkey, 0]))
+  for (const { tags } of found) {
+    for (const followed of new Set(tags.filter((tag) => tag[0] === 'p').map((tag) => tag[1]))) {
+      const count = counts.get(followed)
+      if (count !== undefined) counts.set(followed, count + 1)
+    }
+  }
+  return counts
 }
 
 export function inboxOf(lists: NostrEvent[], pubkey: string): Inbox {

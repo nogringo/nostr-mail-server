@@ -5,6 +5,7 @@ import {
   blossomServersOf,
   cachedInboxLookup,
   dmRelaysOf,
+  followersIn,
   type Inbox,
   inboxOf,
   latest,
@@ -43,6 +44,27 @@ test('latest returns the newest list of the kind written by the pubkey', () => {
 
   expect(latest([old, forged, recent, other], 10050, alice.pubkey)).toBe(recent)
   expect(latest([forged], 10050, alice.pubkey)).toBeUndefined()
+})
+
+test('followersIn counts each follower once, from its newest follow list', () => {
+  const [bob, carol] = [signer(), signer()]
+  const p = (...pubkeys: string[]) => pubkeys.map((pubkey) => ['p', pubkey])
+  const lists = [
+    list(3, p('x', 'x', 'y'), 2000),
+    list(3, p('z'), 1000),
+    list(3, p('x'), 1000, bob.sk),
+    list(3, p('x', 'y', 'z'), 1000, signer().sk),
+    list(10050, p('y'), 3000, bob.sk),
+  ]
+
+  const counts = followersIn(lists, ['x', 'y', 'z'], [alice.pubkey, bob.pubkey, carol.pubkey])
+
+  expect([...(counts ?? [])]).toEqual([
+    ['x', 2],
+    ['y', 1],
+    ['z', 0],
+  ])
+  expect(followersIn(lists, ['x'], [carol.pubkey])).toBeNull()
 })
 
 test('dmRelaysOf normalizes, filters, dedupes and caps the relays', () => {

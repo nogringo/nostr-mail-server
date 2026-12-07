@@ -1,0 +1,207 @@
+import { npubEncode } from 'nostr-tools/nip19'
+import { expect, test, vi } from 'vitest'
+import { buildApp } from '../src/app.js'
+import { rankRequests } from '../src/members.js'
+import { NO_QUOTAS } from '../src/quotas.js'
+import type { Quotas } from '../src/types.js'
+import {
+  apiConfig,
+  connectDomain,
+  FakeDns,
+  FakeRelayNetwork,
+  MemoryDomainRepository,
+  request,
+  type Signer,
+  settingsStore,
+  signer,
+} from './helpers.js'
+
+async function setup(quotas: Partial<Quotas> = {}) {
+  const repo = new MemoryDomainRepository()
+  const network = new FakeRelayNetwork()
+  const admin = signer()
+  const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, ...quotas } })
+  const app = buildApp(repo, { ...apiConfig, adminPubkeys: [admin.pubkey] }, new FakeDns(), network, settings)
+  await connectDomain(repo, 'example.com')
+
+  // A key with an address it created.
+  const user = async () => {
+    const created = signer()
+    const { pubkey } = created
+    await repo.putCreatedAddress({ domain: 'example.com', localPart: pubkey, pubkeys: [pubkey], createdBy: pubkey })
+    return created
+  }
+  const ask = (from: Signer, message: unknown = 'Hello') => request(app, from, 'POST', '/members/requests', { message })
+  return { repo, app, network, admin, user, ask }
+}
+
+test('a key asks once, and sees its request until an admin accepts it', async () => {
+  const { app, admin, user, ask } = await setup()
+  const alice = await user()
+
+  const asked = await ask(alice, '  I am Alice  ')
+  const again = await ask(alice)
+  const waiting = await request(app, alice, 'GET', '/account')
+  const listed = await request(app, admin, 'GET', '/admin/requests')
+  await request(app, admin, 'PUT', `/members/${alice.pubkey}`)
+  const accepted = await request(app, alice, 'GET', '/account')
+  const asMember = await ask(alice)
+
+  expect(asked.statusCode).toBe(201)
+  expect(asked.json()).toEqual({ request: { requestedAt: expect.any(String), refused: false } })
+  expect([again.statusCode, again.json()]).toEqual([409, { error: 'already_requested' }])
+  expect(waiting.json()).toMatchObject({ membership: null, request: asked.json().request })
+  expect(listed.json()).toEqual({
+    requests: [
+      {
+        pubkey: alice.pubkey,
+        message: 'I am Alice',
+        requestedAt: expect.any(String),
+        addressSince: expect.any(String),
+        followers: null,
+      },
+    ],
+    total: 1,
+  })
+  expect(accepted.json()).toMatchObject({ membership: { invited: [] }, request: null })
+  expect([asMember.statusCode, asMember.json()]).toEqual([409, { error: 'already_member' }])
+  expect((await request(app, admin, 'GET', '/admin/requests')).json()).toEqual({ requests: [], total: 0 })
+
+  await app.close()
+})
+
+test('a refused key does not ask again, and a member may still invite it', async () => {
+  const { repo, app, admin, user, ask } = await setup()
+  const [alice, member] = [await user(), signer()]
+  await repo.addMember(member.pubkey, admin.pubkey, null)
+  await ask(alice)
+
+  const refused = await request(app, admin, 'DELETE', `/admin/requests/${npubEncode(alice.pubkey)}`)
+  const twice = await request(app, admin, 'DELETE', `/admin/requests/${alice.pubkey}`)
+  const again = await ask(alice)
+  const account = await request(app, alice, 'GET', '/account')
+  const invited = await request(app, member, 'PUT', `/members/${alice.pubkey}`)
+
+  expect(refused.statusCode).toBe(204)
+  expect([twice.statusCode, twice.json()]).toEqual([404, { error: 'request_not_found' }])
+  expect(again.json()).toEqual({ error: 'already_requested' })
+  expect(account.json().request.refused).toBe(true)
+  expect(invited.statusCode).toBe(201)
+  expect(repo.requests.size).toBe(0)
+
+  await app.close()
+})
+
+test('a request needs a message, an address the key created and a key that is not blocked', async () => {
+  const { repo, app, admin, user, ask } = await setup()
+  const [alice, banned, stranger] = [await user(), await user(), signer()]
+  await repo.blockKey(banned.pubkey)
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'given',
+    pubkeys: [stranger.pubkey],
+    createdBy: admin.pubkey,
+  })
+
+  for (const message of [undefined, 12, '   ', 'a'.repeat(501), 'a\0b']) {
+    const response = await request(app, alice, 'POST', '/members/requests', { message })
+    expect([response.statusCode, response.json()], String(message)).toEqual([400, { error: 'invalid_message' }])
+  }
+  expect((await request(app, alice, 'POST', '/members/requests')).json()).toEqual({ error: 'invalid_message' })
+  expect((await ask(stranger)).json()).toEqual({ error: 'no_address' })
+  expect((await ask(banned)).json()).toEqual({ error: 'key_blocked' })
+  expect((await ask(admin)).json()).toEqual({ error: 'already_member' })
+  expect(repo.requests.size).toBe(0)
+
+  await app.close()
+})
+
+test('one IP address sends so many requests an hour, even all at once', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const { repo, app, user, ask } = await setup({ requestsPerIpPerHour: 2 })
+    const users = [await user(), await user(), await user(), await user()]
+
+    const answers = await Promise.all(users.map((from) => ask(from)))
+    const refused = users[answers.findIndex((answer) => answer.statusCode === 429)]
+    vi.setSystemTime(Date.now() + 3601_000)
+    const later = await ask(refused)
+
+    expect(answers.map((answer) => answer.statusCode).sort()).toEqual([201, 201, 429, 429])
+    expect(answers.find((answer) => answer.statusCode === 429)?.json()).toEqual({ error: 'request_ip_quota' })
+    expect(later.statusCode).toBe(201)
+    expect(repo.requests.size).toBe(3)
+
+    await app.close()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('the requests the admins and the members follow come first, blocked members left out', async () => {
+  const { repo, app, network, admin, user, ask } = await setup()
+  const [robot, alice, bob] = [await user(), await user(), await user()]
+  const [member, banned] = [signer().pubkey, signer().pubkey]
+  for (const from of [robot, alice, bob]) await ask(from)
+  for (const pubkey of [member, banned]) await repo.addMember(pubkey, admin.pubkey, null)
+  await repo.blockKey(banned)
+  network.follows.set(admin.pubkey, [bob.pubkey])
+  network.follows.set(member, [alice.pubkey, bob.pubkey])
+  network.follows.set(banned, [robot.pubkey])
+  network.follows.set(signer().pubkey, [robot.pubkey])
+
+  const response = await request(app, admin, 'GET', '/admin/requests')
+
+  const ranked = response
+    .json()
+    .requests.map((asked: { pubkey: string; followers: number }) => [asked.pubkey, asked.followers])
+  expect(ranked).toEqual([
+    [bob.pubkey, 2],
+    [alice.pubkey, 1],
+    [robot.pubkey, 0],
+  ])
+
+  await app.close()
+})
+
+test('as followed, the key with the oldest address comes first, then the oldest request', () => {
+  const asked = (pubkey: string, addressSince: string | null, requestedAt: string) => ({
+    pubkey,
+    message: '',
+    addressSince,
+    requestedAt,
+  })
+  const requests = [
+    asked('none', null, '2026-01-01T00:00:00.000Z'),
+    asked('late', '2026-03-01T00:00:00.000Z', '2026-03-03T00:00:00.000Z'),
+    asked('early', '2026-03-01T00:00:00.000Z', '2026-03-02T00:00:00.000Z'),
+    asked('old', '2026-02-01T00:00:00.000Z', '2026-03-04T00:00:00.000Z'),
+  ]
+
+  expect(rankRequests(requests, null).map(({ pubkey }) => pubkey)).toEqual(['old', 'early', 'late', 'none'])
+})
+
+test('the list shows the first hundred requests, and how many there are', async () => {
+  const { repo, app, admin } = await setup()
+  for (let index = 0; index < 101; index++) await repo.addRequest(signer().pubkey, 'Hi')
+
+  const response = (await request(app, admin, 'GET', '/admin/requests')).json()
+
+  expect([response.requests.length, response.total]).toEqual([100, 101])
+
+  await app.close()
+})
+
+test('only an admin lists and refuses the requests', async () => {
+  const { repo, app, user, ask } = await setup()
+  const alice = await user()
+  await ask(alice)
+
+  const list = await request(app, alice, 'GET', '/admin/requests')
+  const refuse = await request(app, alice, 'DELETE', `/admin/requests/${alice.pubkey}`)
+
+  expect([list.statusCode, refuse.statusCode]).toEqual([403, 403])
+  expect((await repo.findRequest(alice.pubkey))?.refused).toBe(false)
+
+  await app.close()
+})

@@ -85,6 +85,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '034_create_blocked_keys.sql',
       '035_drop_domain_owners.sql',
       '036_create_members.sql',
+      '037_create_membership_requests.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -325,6 +326,35 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     await expect(repo.addMember('npub1bob', ALICE, null)).rejects.toThrow(/members_pubkey_hex/)
   })
 
+  test('keeps one request per key, until the key becomes a member', async () => {
+    const [eve, mallory] = ['e'.repeat(64), 'f'.repeat(64)]
+    await repo.putAddress({ domain: 'example.com', localPart: 'eve', pubkeys: [eve], createdBy: eve })
+    const address = await repo.findAddress('example.com', 'eve')
+
+    expect(await repo.addRequest(eve, 'I am Eve')).toBe(true)
+    expect(await repo.addRequest(eve, 'Again')).toBe(false)
+    expect(await repo.addRequest(mallory, 'Hi')).toBe(true)
+    expect(await repo.listRequests()).toEqual([
+      { pubkey: eve, message: 'I am Eve', requestedAt: expect.any(String), addressSince: address?.createdAt },
+      { pubkey: mallory, message: 'Hi', requestedAt: expect.any(String), addressSince: null },
+    ])
+
+    await repo.blockKey(eve)
+    expect((await repo.listRequests()).map(({ pubkey }) => pubkey)).toEqual([mallory])
+    await repo.unblockKey(eve)
+
+    expect(await repo.refuseRequest(mallory)).toBe(true)
+    expect(await repo.refuseRequest(mallory)).toBe(false)
+    expect(await repo.findRequest(mallory)).toEqual({ requestedAt: expect.any(String), refused: true })
+    expect(await repo.addRequest(mallory, 'Again')).toBe(false)
+    expect((await repo.listRequests()).map(({ pubkey }) => pubkey)).toEqual([eve])
+
+    await repo.addMember(eve, ALICE, null)
+    expect(await repo.findRequest(eve)).toBeNull()
+    await repo.deleteAddress('example.com', 'eve')
+    await repo.allowDeletedAddresses('example.com', 'eve')
+  })
+
   test('sums the usage of a quota since a date, and prunes the old one', async () => {
     const hourAgo = new Date(Date.now() - 3600_000)
     await repo.addQuotaUsage('recipientsPerDay', 'example.com', 3)
@@ -358,6 +388,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
         recipientsPerIpPerHour: null,
         invitations: 5,
         daysBeforeInviting: 30,
+        requestsPerIpPerHour: 3,
       },
     })
 
@@ -376,6 +407,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
         recipientsPerIpPerHour: 100,
         invitations: null,
         daysBeforeInviting: 0,
+        requestsPerIpPerHour: null,
       },
     }
     await repo.updateSettings(changed)

@@ -111,6 +111,15 @@ export interface Member {
   joinedAt: string
 }
 
+// A key that asks the admins to make it a member.
+export interface MembershipRequest {
+  pubkey: string
+  message: string
+  requestedAt: string
+  // When it created the oldest address it still has, or null once it has none.
+  addressSince: string | null
+}
+
 // What the admins change from the /admin page.
 export interface ServerSettings {
   // Largest message received over SMTP, and largest blob read to send one.
@@ -140,6 +149,8 @@ export interface Quotas {
   invitations: number | null
   // Days a member waits before its first invitation.
   daysBeforeInviting: number | null
+  // Membership requests sent in an hour from one IP address, by every key together.
+  requestsPerIpPerHour: number | null
 }
 
 export type QuotaName = keyof Quotas
@@ -271,12 +282,19 @@ export interface DomainRepository {
   // Oldest first. With `invitedBy`, only those this key brought in.
   listMembers(invitedBy?: string): Promise<Member[]>
   findMember(pubkey: string): Promise<Member | null>
-  // Adds the member unless the key that invites it already brought in `limit` others.
+  // Adds the member unless the key that invites it already brought in `limit` others. Its request goes away.
   addMember(
     pubkey: string,
     invitedBy: string,
     limit: number | null,
   ): Promise<Member | 'already_member' | 'invitation_limit'>
+  // Those that wait for an answer, but for the blocked keys.
+  listRequests(): Promise<MembershipRequest[]>
+  findRequest(pubkey: string): Promise<{ requestedAt: string; refused: boolean } | null>
+  // Returns false when the key already asked.
+  addRequest(pubkey: string, message: string): Promise<boolean>
+  // Drops the message, and keeps the key from asking again. Returns whether its request was waiting.
+  refuseRequest(pubkey: string): Promise<boolean>
   addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void>
   // What the subject used of the quota since then.
   countQuotaUsage(quota: PeriodQuota, subject: string, since: Date): Promise<number>

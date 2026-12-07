@@ -6,11 +6,12 @@ import { describeError } from '../lib/errors'
 import { npubOf } from '../lib/format'
 import type { Signer } from '../lib/signer'
 import Invitations from './Invitations'
+import JoinRequest from './JoinRequest'
 import NpubNotice from './NpubNotice'
 import { ErrorText } from './ui'
 import YourAddresses from './YourAddresses'
 
-// The invitations have a section of their own.
+// What creating addresses and sending mail are limited to.
 const LISTED_QUOTAS = [
   'addressesPerHour',
   'recipientsPerDay',
@@ -65,7 +66,12 @@ export default function Dashboard({ signer }: { signer: Signer }) {
       {account?.blocked && <p className="mt-6 max-w-xl text-bad text-sm">{t.dashboard.blocked}</p>}
       {onlyReceives && (
         <div className="mt-6">
-          <NpubNotice pubkey={signer.pubkey} title={t.dashboard.notMember.title} text={t.dashboard.notMember.text} />
+          <JoinRequest
+            api={api}
+            pubkey={signer.pubkey}
+            request={account.request}
+            open={account.quotas.requestsPerIpPerHour !== 0}
+          />
         </div>
       )}
       {account && !hasNone && <YourAddresses api={api} account={account} npub={npubOf(signer.pubkey)} />}

@@ -1,4 +1,4 @@
-import type { Member, Quotas } from './types.js'
+import type { Member, MembershipRequest, Quotas } from './types.js'
 
 const DAY_MS = 24 * 3600_000
 // The last date JavaScript holds, for a delay an admin sets past it.
@@ -24,4 +24,20 @@ export function branchLookup(members: Member[], admins: string[]): (pubkey: stri
     branch.delete(pubkey)
     return [...branch]
   }
+}
+
+export type RankedRequest = MembershipRequest & { followers: number | null }
+
+// The most followed by the members first, so that the keys robots make end up last. Then the oldest address, and the
+// oldest request.
+export function rankRequests(requests: MembershipRequest[], followers: Map<string, number> | null): RankedRequest[] {
+  const age = (date: string | null) => (date ? Date.parse(date) : Number.MAX_SAFE_INTEGER)
+  return requests
+    .map((request) => ({ ...request, followers: followers?.get(request.pubkey) ?? null }))
+    .sort(
+      (left, right) =>
+        (right.followers ?? 0) - (left.followers ?? 0) ||
+        age(left.addressSince) - age(right.addressSince) ||
+        age(left.requestedAt) - age(right.requestedAt),
+    )
 }

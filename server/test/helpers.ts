@@ -28,6 +28,7 @@ import type {
   KeyPair,
   MailCount,
   Member,
+  MembershipRequest,
   MxRecord,
   NewAbuseReport,
   NewAddress,
@@ -109,6 +110,7 @@ export class MemoryDomainRepository implements DomainRepository {
   readonly blobs = new Map<string, StoredBlob & { pins: Map<string, string> }>()
   readonly blockedKeys = new Map<string, BlockedKey>()
   readonly members = new Map<string, Member>()
+  readonly requests = new Map<string, { message: string; requestedAt: string; refused: boolean }>()
   quotaUsage: { quota: PeriodQuota; subject: string; amount: number; usedAt: Date }[] = []
   storedSettings: StoredSettings = {
     ...testSettings,
@@ -244,11 +246,46 @@ export class MemoryDomainRepository implements DomainRepository {
     this.assertAvailable()
     const invited = [...this.members.values()].filter((member) => member.invitedBy === invitedBy)
     if (limit !== null && invited.length >= limit) return 'invitation_limit'
+    this.requests.delete(pubkey)
     if (this.members.has(pubkey)) return 'already_member'
 
     const member = { pubkey, invitedBy, joinedAt: new Date().toISOString() }
     this.members.set(pubkey, member)
     return member
+  }
+
+  async listRequests(): Promise<MembershipRequest[]> {
+    this.assertAvailable()
+    return [...this.requests]
+      .filter(([pubkey, { refused }]) => !refused && !this.blockedKeys.has(pubkey))
+      .map(([pubkey, { message, requestedAt }]) => {
+        const created = [...this.addresses.values()].filter((address) => address.createdBy === pubkey)
+        const [addressSince = null] = created.map((address) => address.createdAt).sort()
+        return { pubkey, message, requestedAt, addressSince }
+      })
+  }
+
+  async findRequest(pubkey: string): Promise<{ requestedAt: string; refused: boolean } | null> {
+    this.assertAvailable()
+    const request = this.requests.get(pubkey)
+    return request ? { requestedAt: request.requestedAt, refused: request.refused } : null
+  }
+
+  async addRequest(pubkey: string, message: string): Promise<boolean> {
+    this.assertAvailable()
+    if (this.requests.has(pubkey)) return false
+
+    this.requests.set(pubkey, { message, requestedAt: new Date().toISOString(), refused: false })
+    return true
+  }
+
+  async refuseRequest(pubkey: string): Promise<boolean> {
+    this.assertAvailable()
+    const request = this.requests.get(pubkey)
+    if (!request || request.refused) return false
+
+    this.requests.set(pubkey, { ...request, message: '', refused: true })
+    return true
   }
 
   async addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void> {
@@ -751,6 +788,8 @@ export class FakeRelayNetwork implements RelayNetwork {
   readonly inboxRelays = new Map<string, string[]>()
   readonly blossomServers = new Map<string, string[]>()
   readonly inboxServers = new Map<string, string[]>()
+  // Whom each key follows.
+  readonly follows = new Map<string, string[]>()
   readonly down = new Set<string>()
   readonly published: { relays: string[]; event: NostrEvent; authPubkey: string }[] = []
 
@@ -762,6 +801,15 @@ export class FakeRelayNetwork implements RelayNetwork {
       blossomServers,
       inboxServers: inboxServers.length ? inboxServers : blossomServers,
     }
+  }
+
+  async countFollowers(pubkeys: string[], followers: string[]): Promise<Map<string, number> | null> {
+    const lists = followers.flatMap((follower) => {
+      const followed = this.follows.get(follower)
+      return followed ? [followed] : []
+    })
+    if (!lists.length) return null
+    return new Map(pubkeys.map((pubkey) => [pubkey, lists.filter((list) => list.includes(pubkey)).length]))
   }
 
   async publish(relays: string[], event: NostrEvent, authKey: Uint8Array): Promise<string[]> {

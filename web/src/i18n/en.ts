@@ -23,7 +23,8 @@ const en = {
     },
     admin: {
       title: 'Nostr Mail admin',
-      description: 'The domains, members, quotas, abuse reports and settings of this Nostr Mail server.',
+      description:
+        'The domains, membership requests, members, quotas, abuse reports and settings of this Nostr Mail server.',
     },
   },
 
@@ -134,10 +135,6 @@ const en = {
       'Create addresses that deliver to your key, and remove them whenever you want. The admins of this server can remove them too.',
     blocked:
       'The admins of this server blocked this key: it sends no mail and creates no address. Your addresses still receive.',
-    notMember: {
-      title: 'The addresses you create only receive',
-      text: 'To send from them, ask a member or an admin of this server to invite you, and give them your npub.',
-    },
     adminEmpty: 'No address delivers to your key yet. Add one from the page of a domain, or open a domain to everyone.',
     quotas: {
       title: 'Limits on this server',
@@ -153,6 +150,16 @@ const en = {
   privateServer: {
     title: 'This server is private',
     text: 'Its admin gives the addresses. Send them your npub to get one.',
+  },
+
+  joinRequest: {
+    title: 'The addresses you create only receive',
+    text: 'To send from them, ask a member or an admin of this server to invite you, and give them your npub.',
+    label: 'Or ask here, once you created an address: tell the admins who you are and whom you want to write to.',
+    submit: 'Send request',
+    submitting: 'Sending',
+    waiting: (when: string) => `You asked the admins ${when}. Come back here for their answer.`,
+    refused: 'The admins refused your request. A member can still invite you.',
   },
 
   invitations: {
@@ -347,6 +354,7 @@ const en = {
   admin: {
     tabs: {
       domains: 'Domains',
+      requests: 'Requests',
       members: 'Members',
       blocked: 'Blocked keys',
       quotas: 'Quotas',
@@ -369,6 +377,20 @@ const en = {
     },
     namedAddresses: (n: number) => count(n, 'named address', 'named addresses'),
     openToEveryone: 'open to everyone',
+  },
+
+  requests: {
+    note: 'The keys that ask to become members, those your members follow the most first. A refused key cannot ask again, but you can still add it from the members.',
+    empty: 'No request is waiting.',
+    followers: (n: number) => `Followed by ${count(n, 'member')}`,
+    addressSince: (when: string) => `First address created ${when}`,
+    noAddress: 'No address any more',
+    asked: (when: string) => `Asked ${when}`,
+    accept: 'Accept',
+    acceptLabel: (npub: string) => `Accept ${npub}`,
+    refuse: 'Refuse',
+    refuseLabel: (npub: string) => `Refuse ${npub}`,
+    more: (n: number) => `${count(n, 'more request')}, less followed. Answer these and reload the page to see them.`,
   },
 
   members: {
@@ -403,6 +425,7 @@ const en = {
       recipientsPerIpPerHour: 'Recipients per hour from one IP address',
       invitations: 'Invitations per member',
       daysBeforeInviting: 'Days before inviting',
+      requestsPerIpPerHour: 'Membership requests per hour from one IP address',
     },
     notes: {
       addressesPerHour:
@@ -415,6 +438,8 @@ const en = {
       invitations: 'In all, blocked members included. With 0, only the admins bring members in.',
       daysBeforeInviting:
         'How long a new member waits before its first invitation, so that nobody grows a chain of fake accounts in a day.',
+      requestsPerIpPerHour:
+        'By every key together. Each key asks once. With 0, nobody can ask. IPv6 addresses count by /64, and the count stays in memory only.',
     },
     serverTitle: 'Quotas of the server',
     serverNote:
@@ -477,6 +502,11 @@ const en = {
       already_member: 'This key is already a member.',
       invitation_too_early: 'You joined too recently to invite anyone. Try again later.',
       invitation_limit: 'You have no invitation left.',
+      invalid_message: 'Write a message of 500 characters at most.',
+      no_address: 'Create an address first, then ask.',
+      already_requested: 'You already asked. Reload the page.',
+      request_ip_quota: 'Too many requests came from your IP address in the last hour. Try again later.',
+      request_not_found: 'This request was already answered. Reload the page.',
       blocked_key_not_found: 'This key is no longer blocked. Reload the page.',
       abuse_report_not_found: 'This report no longer exists. Reload the page.',
       invalid_max_message_bytes: 'Enter a size between 1 and 1024 MB.',

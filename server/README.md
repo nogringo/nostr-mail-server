@@ -21,14 +21,15 @@ A request with a body needs the SHA-256 of that exact body, hex, in a `payload` 
     "invitesFrom": "2026-11-19T12:00:00.000Z",
     "invited": [{ "pubkey": "<hex>", "joinedAt": "2026-11-20T12:00:00.000Z" }]
   },
+  "request": null,
   "sharedDomains": ["example.com"],
   "addresses": [],
   "givenAddresses": ["team@example.org"],
-  "quotas": { "addressesPerHour": 12, "recipientsPerDay": null, "addressesPerIpPerHour": null, "recipientsPerIpPerHour": null, "invitations": 5, "daysBeforeInviting": 30 }
+  "quotas": { "addressesPerHour": 12, "recipientsPerDay": null, "addressesPerIpPerHour": null, "recipientsPerIpPerHour": null, "invitations": 5, "daysBeforeInviting": 30, "requestsPerIpPerHour": 3 }
 }
 ```
 
-`blocked` tells whether the key is a [blocked key](#blocked-keys). `membership` is `null` for a key that is no [member](#members), and for an admin. `sharedDomains` are the domains where [any key creates addresses](#shared-domains). `addresses` are the [addresses](#addresses) that deliver to the key and that it manages, and `givenAddresses` those an admin gave it, by name only since their other pubkeys are not its business. `quotas` are the [quotas](#quotas) of the key, every one `null` for an admin.
+`blocked` tells whether the key is a [blocked key](#blocked-keys). `membership` is `null` for a key that is no [member](#members), and for an admin. `request` is the [request](#requests) of a key that asked to become one, `{"requestedAt": "<date>", "refused": false}`. `sharedDomains` are the domains where [any key creates addresses](#shared-domains). `addresses` are the [addresses](#addresses) that deliver to the key and that it manages, and `givenAddresses` those an admin gave it, by name only since their other pubkeys are not its business. `quotas` are the [quotas](#quotas) of the key, every one `null` for an admin.
 
 ## Members
 
@@ -37,10 +38,36 @@ A new key costs nothing, so a key nobody vouches for only receives. A member sen
 | Method | Path | Action |
 |--------|------|--------|
 | `PUT` | `/members/{npub or hex}` | Bring the key in, for an admin or a member: `201` with `{"member": {"pubkey": "<hex>", "invitedBy": "<hex>", "joinedAt": "<date>"}}`, `409 already_member`, `400 invalid_pubkey`, `400 admin_key` for an admin, `403 key_blocked` when the key or the caller is [blocked](#blocked-keys) |
+| `POST` | `/members/requests` | Body `{"message": "..."}`: [ask the admins](#requests) to become a member |
 
 A member invites within its [quotas](#quotas): `403 invitation_too_early` until it has been one for `daysBeforeInviting` days, then `403 invitation_limit` once it brought `invitations` keys in. Any other key gets `403 not_member`.
 
 The server remembers who invited each member, so that an admin can [block](#blocked-keys) a member with everyone it brought in. Only the admins see it: a member sees the keys it invited, and not who invited it.
+
+### Requests
+
+A key that created an address asks the admins to become a member, once, with a message of 500 characters at most: `201` with `{"request": {"requestedAt": "<date>", "refused": false}}`. It answers `400 invalid_message`, `403 no_address` for a key that created no address, `403 key_blocked`, `409 already_member`, `409 already_requested`, refused or not, and `429 request_ip_quota` past the [quota](#quotas) of the client.
+
+`GET /admin/requests` lists those that wait, the 100 first out of `total`:
+
+```json
+{
+  "requests": [
+    {
+      "pubkey": "<hex>",
+      "message": "I am Alice, and I write to my clients",
+      "requestedAt": "2026-10-20T12:00:00.000Z",
+      "addressSince": "2026-10-12T12:00:00.000Z",
+      "followers": 3
+    }
+  ],
+  "total": 1
+}
+```
+
+`followers` counts the admins and the members, blocked ones left out, whose follow list (kind 3) on the indexer relays names the key, or is `null` when none of their lists was found. The most followed keys come first, then those with the oldest address they created (`addressSince`, `null` once they deleted them all), then the oldest requests: keys made by a robot end up last.
+
+Bringing the key in with `PUT /members/{key}` accepts its request, which goes away, whoever invites it. Refusing it drops the message and keeps the key from asking again, while an admin or a member can still bring it in.
 
 ## Domains
 
@@ -226,6 +253,8 @@ The routes of the server itself, for the admins. Any other key gets `403 not_adm
 | `DELETE` | `/admin/abuse-reports/{id}` | Delete the abuse report: `204`, or `404 abuse_report_not_found` |
 | `PUT` | `/admin/blocked-keys/{npub or hex}` | [Block the key](#blocked-keys): `201` when blocked, `200` when it already was, `400 invalid_pubkey`, `400 admin_key` for an admin |
 | `PUT` | `/admin/blocked-keys/{npub or hex}/branch` | Block the key and every member it brought in, directly or not: `200` with `{"blockedKeys": [...]}`, the key first, `400 invalid_pubkey`, `400 admin_key` for an admin |
+| `GET` | `/admin/requests` | The [requests](#requests) to become a member |
+| `DELETE` | `/admin/requests/{npub or hex}` | Refuse the request: `204`, or `404 request_not_found` |
 | `DELETE` | `/admin/blocked-keys/{npub or hex}` | Unblock it: `204`, or `404 blocked_key_not_found` |
 | `PATCH` | `/admin/settings` | Body with any of the [settings](#settings), the others keep their value, and so do the quotas left out of `quotas`: returns them all as `{"settings": {...}}`, or `400` with `invalid_max_message_bytes`, `invalid_max_blob_storage_bytes`, `invalid_blossom_servers`, `invalid_indexer_relays`, `invalid_dnsbl_zones` or `invalid_quotas` |
 
@@ -242,9 +271,9 @@ What the admins change from the site, stored in Postgres and applied without a r
 | `maxMessageBytes` | `26214400` (25 MiB) | Largest message accepted over SMTP, advertised with `SIZE` from the next connection, and largest blob read to send. Between 64 KiB and 1 GiB |
 | `maxBlobStorageBytes` | `1073741824` (1 GiB) | Largest size of the [blobs](#receiving-the-blobs) the server holds together, past which uploads are refused. Between 64 KiB and 1 TiB |
 | `blossomServers` | `https://blossom.nmail.li`, `https://blossom.yakihonne.com`, `https://blossom.ditto.pub` | `https://` Blossom servers given to new domains for the large mail they receive, and used by the server's own key; connected domains keep theirs |
-| `indexerRelays` | `wss://purplepag.es/`, `wss://user.kindpag.es/`, `wss://indexer.coracle.social/` | `wss://` relays where the lists of other pubkeys (kinds 10002, 10050 and 10063) are looked up, and where the domain keys publish their [lists](#lists-of-the-domain-key) |
+| `indexerRelays` | `wss://purplepag.es/`, `wss://user.kindpag.es/`, `wss://indexer.coracle.social/` | `wss://` relays where the lists of other pubkeys (kinds 3, 10002, 10050, 10063 and 11708) are looked up, and where the domain keys publish their [lists](#lists-of-the-domain-key) |
 | `dnsblZones` | none | Five DNS [blocklists](#blocklists) at most, like `zen.spamhaus.org`, that refuse mail from the servers they list. Empty checks none |
-| `quotas` | `invitations` 5, `daysBeforeInviting` 30, the others `null` | The [quotas](#quotas) |
+| `quotas` | `invitations` 5, `daysBeforeInviting` 30, `requestsPerIpPerHour` 3, the others `null` | The [quotas](#quotas) |
 
 URLs must point at public hosts, and each list of URLs needs one at least.
 
@@ -260,6 +289,7 @@ What the users may do. The quotas apply to every key but the admins', and the on
 | `recipientsPerIpPerHour` | The recipients of the mail every key sent over the last hour from the client that gave the wraps to the [server relay](#receiving-the-wraps), counted like `addressesPerIpPerHour`. The mail of the admins is not limited | A mail that would go over is answered `rate-limited`, and the client sends it again later. One with more recipients than the quota is refused |
 | `invitations` | The keys a [member](#members) brought in, blocked since or not. With `0`, only the admins bring members in | An invitation answers `403 invitation_limit` |
 | `daysBeforeInviting` | The days since a key became a member | Until then, an invitation answers `403 invitation_too_early` |
+| `requestsPerIpPerHour` | The [requests](#requests) every key sent over the last hour from one client, counted like `addressesPerIpPerHour`. With `0`, nobody asks | A request answers `429 request_ip_quota` |
 
 ### Server records
 

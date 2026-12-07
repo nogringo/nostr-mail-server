@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { listsTargets, publishEveryDomainLists } from '../lists.js'
-import { branchLookup } from '../members.js'
+import { branchLookup, rankRequests } from '../members.js'
 import { parsePubkey } from '../nostr.js'
 import { checkServerRecords } from '../records.js'
 import type { RelayNetwork } from '../relays.js'
@@ -8,6 +8,9 @@ import { parseSettingsChanges, type SettingsStore } from '../settings.js'
 import type { ApiConfig, DnsLookup, DomainRepository } from '../types.js'
 import { authenticateAdmin } from './auth.js'
 import { presentDomain } from './domains.js'
+
+// The requests past these are the least followed ones.
+const MAX_LISTED_REQUESTS = 100
 
 type KeyRequest = FastifyRequest<{ Params: { pubkey: string } }>
 
@@ -46,6 +49,40 @@ export function registerAdminRoutes(
       abuseReports,
       serverRecords,
     })
+  })
+
+  // Apart from the overview, which would wait for the relays.
+  app.get('/admin/requests', async (request, reply) => {
+    if (authenticateAdmin(request, reply, admins) === null) return reply
+
+    const requests = await repo.listRequests()
+    if (!requests.length) return reply.send({ requests: [], total: 0 })
+
+    const [members, blockedKeys] = await Promise.all([repo.listMembers(), repo.listBlockedKeys()])
+    const blocked = new Set(blockedKeys.map(({ pubkey }) => pubkey))
+    const trusted = new Set(
+      [...admins, ...members.map(({ pubkey }) => pubkey)].filter((pubkey) => !blocked.has(pubkey)),
+    )
+    const followers = await relays.countFollowers(
+      requests.map(({ pubkey }) => pubkey),
+      [...trusted],
+    )
+    return reply.send({
+      requests: rankRequests(requests, followers).slice(0, MAX_LISTED_REQUESTS),
+      total: requests.length,
+    })
+  })
+
+  // Accepting one is adding the member.
+  app.delete('/admin/requests/:pubkey', async (request: KeyRequest, reply) => {
+    const admin = authenticateAdmin(request, reply, admins)
+    if (admin === null) return reply
+
+    const pubkey = parsePubkey(request.params.pubkey)
+    if (!pubkey || !(await repo.refuseRequest(pubkey))) return reply.code(404).send({ error: 'request_not_found' })
+
+    request.log.info({ pubkey, admin }, 'Refused a membership request')
+    return reply.code(204).send()
   })
 
   // Takes any of the settings; the others keep their value.
