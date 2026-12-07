@@ -1,9 +1,10 @@
-import { type SubmitEvent, useState } from 'react'
+import { useState } from 'react'
 import { useLocale, useMessages } from '../i18n'
 import type { BlockedKey } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { npubOf, timeAgo } from '../lib/format'
-import { Button, CopyButton, ErrorText } from './ui'
+import KeyForm from './KeyForm'
+import { CopyButton, ErrorText } from './ui'
 
 interface Props {
   blockedKeys: BlockedKey[]
@@ -12,13 +13,13 @@ interface Props {
 }
 
 export default function BlockedKeys({ blockedKeys, onBlock, onUnblock }: Props) {
-  const t = useMessages().blockedKeys
+  const t = useMessages()
 
   return (
     <>
-      <p className="max-w-xl text-muted text-sm">{t.note}</p>
+      <p className="max-w-xl text-muted text-sm">{t.blockedKeys.note}</p>
       {blockedKeys.length === 0 ? (
-        <p className="mt-3 text-sm">{t.empty}</p>
+        <p className="mt-3 text-sm">{t.blockedKeys.empty}</p>
       ) : (
         <ul className="mt-3 divide-y divide-rule rounded-lg border border-rule bg-surface">
           {blockedKeys.map((blockedKey) => (
@@ -26,7 +27,13 @@ export default function BlockedKeys({ blockedKeys, onBlock, onUnblock }: Props) 
           ))}
         </ul>
       )}
-      <BlockKeyForm onBlock={onBlock} />
+      <KeyForm
+        id="block-key"
+        label={t.blockedKeys.newKey}
+        submit={t.blockedKeys.submit}
+        submitting={t.addresses.blocking}
+        onSubmit={onBlock}
+      />
     </>
   )
 }
@@ -75,55 +82,5 @@ function BlockedKeyRow({
         </button>
       </div>
     </li>
-  )
-}
-
-function BlockKeyForm({ onBlock }: { onBlock: (key: string) => Promise<void> }) {
-  const t = useMessages()
-  const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!key.trim()) return
-
-    setBusy(true)
-    setError(null)
-    try {
-      await onBlock(key.trim())
-      setKey('')
-    } catch (failure) {
-      setError(describeError(failure, t.errors))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <form onSubmit={submit} className="mt-5 space-y-3">
-      <div>
-        <label htmlFor="block-key" className="block text-sm">
-          {t.blockedKeys.newKey}
-        </label>
-        <input
-          id="block-key"
-          type="text"
-          autoCapitalize="none"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="npub1..."
-          value={key}
-          onChange={(event) => setKey(event.target.value)}
-          className="mt-1 w-full rounded-md border border-rule bg-surface px-3 py-2 font-mono text-sm"
-        />
-      </div>
-      <div className="flex flex-wrap items-center gap-4">
-        <Button type="submit" variant="secondary" disabled={!key.trim() || busy}>
-          {busy ? t.addresses.blocking : t.blockedKeys.submit}
-        </Button>
-        <ErrorText>{error}</ErrorText>
-      </div>
-    </form>
   )
 }

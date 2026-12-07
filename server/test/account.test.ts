@@ -38,6 +38,8 @@ test('a key sees the shared domains, the addresses it created and its quotas', a
   expect(response.statusCode).toBe(200)
   expect(response.json()).toEqual({
     admin: false,
+    blocked: false,
+    membership: null,
     sharedDomains: ['example.com'],
     addresses: [
       expect.objectContaining({ address: 'alice@example.com', pubkeys: [alice.pubkey] }),

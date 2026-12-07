@@ -11,6 +11,7 @@ import type {
   DomainSummary,
   KeyPair,
   MailCount,
+  Member,
   NewAbuseReport,
   NewAddress,
   NewDomain,
@@ -88,6 +89,12 @@ interface DeletedAddressRow {
 interface BlockedKeyRow {
   pubkey: string
   blocked_at: Date
+}
+
+interface MemberRow {
+  pubkey: string
+  invited_by: string
+  joined_at: Date
 }
 
 interface SettingsRow {
@@ -263,6 +270,54 @@ export class PgDomainRepository implements DomainRepository {
   async unblockKey(pubkey: string): Promise<boolean> {
     const result = await this.pool.query('delete from blocked_keys where pubkey = $1', [pubkey])
     return (result.rowCount ?? 0) > 0
+  }
+
+  async listMembers(invitedBy?: string): Promise<Member[]> {
+    const result = await this.pool.query<MemberRow>(
+      `
+        select pubkey, invited_by, joined_at from members
+        where invited_by = coalesce($1, invited_by)
+        order by joined_at asc, pubkey asc
+      `,
+      [invitedBy ?? null],
+    )
+    return result.rows.map(toMember)
+  }
+
+  async findMember(pubkey: string): Promise<Member | null> {
+    const result = await this.pool.query<MemberRow>(
+      'select pubkey, invited_by, joined_at from members where pubkey = $1',
+      [pubkey],
+    )
+    return result.rows[0] ? toMember(result.rows[0]) : null
+  }
+
+  async addMember(
+    pubkey: string,
+    invitedBy: string,
+    limit: number | null,
+  ): Promise<Member | 'already_member' | 'invitation_limit'> {
+    return this.transaction(async (client) => {
+      if (limit !== null) {
+        // One invitation of a member at a time, or several sent together would each count the same ones.
+        await client.query('select 1 from members where pubkey = $1 for update', [invitedBy])
+        const invited = await client.query<{ count: number }>(
+          'select count(*)::int as count from members where invited_by = $1',
+          [invitedBy],
+        )
+        if (invited.rows[0].count >= limit) return 'invitation_limit'
+      }
+
+      const result = await client.query<MemberRow>(
+        `
+          insert into members (pubkey, invited_by) values ($1, $2)
+          on conflict (pubkey) do nothing
+          returning pubkey, invited_by, joined_at
+        `,
+        [pubkey, invitedBy],
+      )
+      return result.rows[0] ? toMember(result.rows[0]) : 'already_member'
+    })
   }
 
   async addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void> {
@@ -737,6 +792,10 @@ function toDomain(row: DomainRow): Domain {
     checkedAt: row.checked_at?.toISOString() ?? null,
     createdAt: row.created_at.toISOString(),
   }
+}
+
+function toMember(row: MemberRow): Member {
+  return { pubkey: row.pubkey, invitedBy: row.invited_by, joinedAt: row.joined_at.toISOString() }
 }
 
 function toBlockedKey(row: BlockedKeyRow): BlockedKey {

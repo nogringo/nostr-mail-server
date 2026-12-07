@@ -2,7 +2,7 @@
 
 `/` is the home page: what the service does and how it works, rendered at build time. The other pages ask for a Nostr key first.
 
-`/dashboard` is for everyone: the addresses that deliver to the key. It creates addresses on the domains open to everyone and manages them, lists those an admin gave the key, and shows the limits of the server. On a server without any open domain, a key without addresses sees that the server is private, with its npub to send to the admin.
+`/dashboard` is for everyone: the addresses that deliver to the key. It creates addresses on the domains open to everyone and manages them, lists those an admin gave the key, and shows the limits of the server. A key that is no member sees that the addresses it creates only receive, with its npub to send to a member, and a member invites others there. On a server without any open domain, a key without addresses sees that the server is private, with its npub to send to the admin.
 
 The other pages are for the keys of the server's `ADMIN_PUBKEYS`. `/connect` connects a new domain and opens its page. `/domain?name=<domain>` is the page of one domain, in tabs:
 
@@ -15,6 +15,7 @@ The page opens on DNS until the domain sends and receives mail, then on Addresse
 `/admin` sums up the server, then splits it in tabs:
 
 - Domains: every domain of the server, with its state and its count of named addresses, and the button to connect another one.
+- Members: the keys that send from the addresses they create, the newest first, each with who invited it and how many it brought in. An admin adds one, and blocks one alone or with its whole branch.
 - Blocked keys: the keys that neither send mail nor create addresses, with the blocking and unblocking of a key.
 - Quotas: what the keys of the users may do.
 - Abuse: the mail sent to `abuse@` of every domain, each message shown or downloaded as `.eml`.
@@ -39,7 +40,7 @@ Start the [API](../server/README.md) on port 3000, then:
 
 ```sh
 npm install
-npm run dev         # http://localhost:4321, /account, /domains/* and /admin/* proxied to the API
+npm run dev         # http://localhost:4321, /account, /domains/*, /members/* and /admin/* proxied to the API
 ```
 
 `API_URL` points the proxy at another API (default `http://localhost:3000`).

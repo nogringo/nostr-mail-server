@@ -130,7 +130,7 @@ test('a wrap from an address of the sender goes out DKIM signed, one transaction
   ])
 })
 
-test('a domain sends to its daily quota of recipients, and refuses the mail that would go over', async () => {
+test('a key sends to its daily quota of recipients, and refuses the mail that would go over', async () => {
   const { repo, transport, alice, domain, receive, settings } = await setup()
   await settings.update({ quotas: { recipientsPerDay: 3 } })
 
@@ -144,7 +144,7 @@ test('a domain sends to its daily quota of recipients, and refuses the mail that
     'b@remote.example',
     'c@remote.example',
   ])
-  expect(repo.outbound.get(over.id)?.refusal).toBe('example.com sends mail to 3 recipients a day at most')
+  expect(repo.outbound.get(over.id)?.refusal).toBe('One key sends mail to 3 recipients a day at most')
 })
 
 test('one IP address sends mail to so many recipients an hour, every key together, and the rest waits', async () => {
@@ -157,7 +157,7 @@ test('one IP address sends mail to so many recipients an hour, every key togethe
       domain: 'example.com',
       localPart: 'alice',
       pubkeys: [alice.pubkey, bob.pubkey],
-      createdBy: alice.pubkey,
+      createdBy: signer().pubkey,
     })
     const to = (count: number) => Array.from({ length: count }, (_, index) => `r${index}@remote.example`)
     const over = outboundWrap(bob, domain.bridgePubkey, { rcptTo: to(2) })

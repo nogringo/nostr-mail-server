@@ -146,6 +146,7 @@ test('reads the nsec of the domain key and replaces it', async () => {
 test('loads the overview of the server for an admin', async () => {
   const overview = {
     domains: [],
+    members: [],
     blockedKeys: [],
     settings: {
       maxMessageBytes: 26214400,
@@ -175,6 +176,21 @@ test('blocks a key by its npub and unblocks it by its hex', async () => {
   expect(requests.map(({ url, init }) => [init.method, url])).toEqual([
     ['PUT', `${ORIGIN}/admin/blocked-keys/npub1abc`],
     ['DELETE', `${ORIGIN}/admin/blocked-keys/${'a'.repeat(64)}`],
+  ])
+})
+
+test('adds a member by its npub, and blocks one with everyone it brought in', async () => {
+  const pubkey = 'a'.repeat(64)
+  const member = { pubkey, invitedBy: 'b'.repeat(64), joinedAt: '' }
+  const blockedKeys = [{ pubkey, blockedAt: '' }]
+  const { api, requests } = recordingApi(() => Response.json({ member, blockedKeys }))
+
+  expect(await api.addMember('npub1abc')).toEqual(member)
+  expect(await api.blockBranch(pubkey)).toEqual(blockedKeys)
+
+  expect(requests.map(({ url, init }) => [init.method, url])).toEqual([
+    ['PUT', `${ORIGIN}/members/npub1abc`],
+    ['PUT', `${ORIGIN}/admin/blocked-keys/${pubkey}/branch`],
   ])
 })
 

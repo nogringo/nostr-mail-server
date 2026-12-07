@@ -84,6 +84,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '033_drop_registration.sql',
       '034_create_blocked_keys.sql',
       '035_drop_domain_owners.sql',
+      '036_create_members.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -308,6 +309,22 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     expect(await repo.listBlockedKeys()).toEqual([])
   })
 
+  test('adds each member once, within the limit of the key that invites it', async () => {
+    const alice = await repo.addMember(ALICE, 'd'.repeat(64), null)
+    expect(alice).toEqual({ pubkey: ALICE, invitedBy: 'd'.repeat(64), joinedAt: expect.any(String) })
+    expect(await repo.findMember(ALICE)).toEqual(alice)
+    expect(await repo.findMember(BOB)).toBeNull()
+    expect(await repo.addMember(ALICE, BOB, null)).toBe('already_member')
+
+    const together = await Promise.all(
+      ['1', '2', '3', '4', '5'].map((digit) => repo.addMember(digit.repeat(64), ALICE, 2)),
+    )
+    expect(together.filter((member) => member === 'invitation_limit')).toHaveLength(3)
+    expect(await repo.listMembers(ALICE)).toHaveLength(2)
+    expect(await repo.listMembers()).toHaveLength(3)
+    await expect(repo.addMember('npub1bob', ALICE, null)).rejects.toThrow(/members_pubkey_hex/)
+  })
+
   test('sums the usage of a quota since a date, and prunes the old one', async () => {
     const hourAgo = new Date(Date.now() - 3600_000)
     await repo.addQuotaUsage('recipientsPerDay', 'example.com', 3)
@@ -339,6 +356,8 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
         recipientsPerDay: null,
         addressesPerIpPerHour: null,
         recipientsPerIpPerHour: null,
+        invitations: 5,
+        daysBeforeInviting: 30,
       },
     })
 
@@ -355,6 +374,8 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
         recipientsPerDay: null,
         addressesPerIpPerHour: 20,
         recipientsPerIpPerHour: 100,
+        invitations: null,
+        daysBeforeInviting: 0,
       },
     }
     await repo.updateSettings(changed)

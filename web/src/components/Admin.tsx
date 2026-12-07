@@ -6,6 +6,7 @@ import {
   type AdminOverview,
   type Api,
   ApiError,
+  type BlockedKey,
   createApi,
   type ServerRecord,
   type SettingsChanges,
@@ -16,13 +17,14 @@ import { timeAgo } from '../lib/format'
 import type { Signer } from '../lib/signer'
 import AbuseReportRow from './AbuseReportRow'
 import BlockedKeys from './BlockedKeys'
+import Members from './Members'
 import QuotaSettings from './QuotaSettings'
 import RecordRow from './RecordRow'
 import ServiceSettings from './ServiceSettings'
 import { type TabLink, Tabs, useHash } from './Tabs'
 import { Button, ButtonLink, ErrorText, TONES } from './ui'
 
-type Tab = 'domains' | 'blocked' | 'quotas' | 'abuse' | 'server' | 'settings'
+type Tab = 'domains' | 'members' | 'blocked' | 'quotas' | 'abuse' | 'server' | 'settings'
 
 export default function Admin({ signer }: { signer: Signer }) {
   const t = useMessages()
@@ -60,11 +62,24 @@ function Overview({ initial, api }: { initial: AdminOverview; api: Api }) {
   const hash = useHash()
 
   async function block(key: string) {
-    const blockedKey = await api.blockKey(key)
+    showBlocked([await api.blockKey(key)])
+  }
+
+  async function blockBranch(pubkey: string) {
+    showBlocked(await api.blockBranch(pubkey))
+  }
+
+  function showBlocked(added: BlockedKey[]) {
+    const pubkeys = new Set(added.map(({ pubkey }) => pubkey))
     setOverview((current) => ({
       ...current,
-      blockedKeys: [...current.blockedKeys.filter((other) => other.pubkey !== blockedKey.pubkey), blockedKey],
+      blockedKeys: [...current.blockedKeys.filter(({ pubkey }) => !pubkeys.has(pubkey)), ...added],
     }))
+  }
+
+  async function addMember(key: string) {
+    const member = await api.addMember(key)
+    setOverview((current) => ({ ...current, members: [...current.members, { ...member, broughtIn: 0 }] }))
   }
 
   async function unblock(pubkey: string) {
@@ -93,12 +108,13 @@ function Overview({ initial, api }: { initial: AdminOverview; api: Api }) {
     setOverview((current) => ({ ...current, serverRecords }))
   }
 
-  const { domains, blockedKeys, settings, abuseReports, serverRecords } = overview
+  const { domains, members, blockedKeys, settings, abuseReports, serverRecords } = overview
   const sending = domains.filter((domain) => domainStatus(domain, t.domainStatus).tone === 'ok').length
   const addresses = domains.reduce((total, domain) => total + domain.addressCount, 0)
 
   const tabs: TabLink<Tab>[] = [
     { id: 'domains', label: t.admin.tabs.domains },
+    { id: 'members', label: t.admin.tabs.members, count: members.length },
     { id: 'blocked', label: t.admin.tabs.blocked, count: blockedKeys.length },
     { id: 'quotas', label: t.admin.tabs.quotas },
     { id: 'abuse', label: t.admin.tabs.abuse, count: abuseReports.length },
@@ -121,6 +137,15 @@ function Overview({ initial, api }: { initial: AdminOverview; api: Api }) {
           {t.connect.title}
         </ButtonLink>
       </>
+    ),
+    members: (
+      <Members
+        members={members}
+        blockedKeys={blockedKeys}
+        onAdd={addMember}
+        onBlock={block}
+        onBlockBranch={blockBranch}
+      />
     ),
     blocked: <BlockedKeys blockedKeys={blockedKeys} onBlock={block} onUnblock={unblock} />,
     quotas: (

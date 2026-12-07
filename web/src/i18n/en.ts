@@ -23,7 +23,7 @@ const en = {
     },
     admin: {
       title: 'Nostr Mail admin',
-      description: 'The domains, quotas, abuse reports and settings of this Nostr Mail server.',
+      description: 'The domains, members, quotas, abuse reports and settings of this Nostr Mail server.',
     },
   },
 
@@ -32,6 +32,7 @@ const en = {
     cancel: 'Cancel',
     yourAddresses: 'Your addresses',
     yourKey: 'your key',
+    yourNpub: 'your npub',
     yourKeyReceiveOnly: 'your key, for receiving only',
     deliveredTo: (to: string) => `Delivered to ${to}`,
     noReport: 'No report yet.',
@@ -54,11 +55,11 @@ const en = {
   landing: {
     title: 'An email address for your npub.',
     intro:
-      'Sign in with your Nostr key and create addresses: one for people, others for the sites that ask for one. Their mail reaches you in Nostr Mail, and you send from them too.',
+      'Sign in with your Nostr key and create addresses: one for people, others for the sites that ask for one. Their mail reaches you in Nostr Mail, and you send from them too once a member invites you.',
     getAddress: 'Get an address',
     getApp: 'Get Nostr Mail',
     caption:
-      'The addresses you create receive and send. Your npub is an address too, which only receives. A public address is also your NIP-05 identifier, while a private one keeps your key hidden.',
+      'The addresses you create receive, and send once a member of the server invites you. Your npub is an address too, which only receives. A public address is also your NIP-05 identifier, while a private one keeps your key hidden.',
     how: 'How it works',
     steps: [
       {
@@ -71,7 +72,7 @@ const en = {
       },
       {
         title: 'Read and send its mail in Nostr Mail',
-        text: 'Mail sent to the address reaches your key over Nostr. Mail you send from it leaves signed for its domain, so receivers trust it.',
+        text: 'Mail sent to the address reaches your key over Nostr. Once a member invites you, the mail you send from it leaves signed for its domain, so receivers trust it.',
       },
     ],
     selfHost: 'Have a domain? Run this server yourself and connect it.',
@@ -131,11 +132,17 @@ const en = {
   dashboard: {
     intro:
       'Create addresses that deliver to your key, and remove them whenever you want. The admins of this server can remove them too.',
+    blocked:
+      'The admins of this server blocked this key: it sends no mail and creates no address. Your addresses still receive.',
+    notMember: {
+      title: 'The addresses you create only receive',
+      text: 'To send from them, ask a member or an admin of this server to invite you, and give them your npub.',
+    },
     adminEmpty: 'No address delivers to your key yet. Add one from the page of a domain, or open a domain to everyone.',
     quotas: {
       title: 'Limits on this server',
       addressesPerHour: (limit: number) => `${count(limit, 'new address', 'new addresses')} an hour`,
-      recipientsPerDay: (limit: number) => `${count(limit, 'recipient')} a day for each domain, all keys together`,
+      recipientsPerDay: (limit: number) => `${count(limit, 'recipient')} a day for the mail you send`,
       addressesPerIpPerHour: (limit: number) =>
         `${count(limit, 'new address', 'new addresses')} an hour from one IP address, all keys together`,
       recipientsPerIpPerHour: (limit: number) =>
@@ -146,7 +153,17 @@ const en = {
   privateServer: {
     title: 'This server is private',
     text: 'Its admin gives the addresses. Send them your npub to get one.',
-    yourNpub: 'your npub',
+  },
+
+  invitations: {
+    title: 'Invitations',
+    note: 'You are a member: you send mail from the addresses you create, and the people you invite do too. Invite people you trust: if one of them abuses the server, its admins can block you with everyone you brought in.',
+    invited: (when: string) => `Invited ${when}`,
+    left: (n: number) => (n ? `${count(n, 'invitation')} left` : 'No invitation left'),
+    waiting: (when: string) => `You can start inviting ${when}.`,
+    newKey: 'Key to invite',
+    submit: 'Invite',
+    submitting: 'Inviting',
   },
 
   connect: {
@@ -184,7 +201,7 @@ const en = {
     shared: {
       title: 'Open to everyone',
       label: (domain: string) => `Anyone can create addresses on ${domain}`,
-      note: 'Anyone who signs in on this site creates them for their own key, and they show in the list above, where you can remove them. Any npub also receives mail at npub1...@ on the domain. Names like abuse, postmaster and support stay with the admins. Closing it again keeps the addresses already created, and the npub addresses of the keys that have a public one.',
+      note: 'Anyone who signs in on this site creates them for their own key, and they show in the list above, where you can remove them. Only members send from those they create. Any npub also receives mail at npub1...@ on the domain. Names like abuse, postmaster and support stay with the admins. Closing it again keeps the addresses already created, and the npub addresses of the keys that have a public one.',
       blocked: 'Turn the catch-all off first.',
     },
     receive: {
@@ -330,6 +347,7 @@ const en = {
   admin: {
     tabs: {
       domains: 'Domains',
+      members: 'Members',
       blocked: 'Blocked keys',
       quotas: 'Quotas',
       abuse: 'Abuse',
@@ -353,6 +371,21 @@ const en = {
     openToEveryone: 'open to everyone',
   },
 
+  members: {
+    note: 'A member sends mail from the addresses it creates, and invites others within the quotas. The other keys only send from the addresses you give them. A blocked member comes back once you unblock its key.',
+    empty: 'No member yet.',
+    invitedBy: (npub: string, when: string) => `Invited by ${npub} ${when}`,
+    broughtIn: (n: number) => `Brought in ${count(n, 'member')}`,
+    blocked: 'Blocked',
+    blockLabel: (npub: string) => `Block ${npub}`,
+    blockBranch: 'Block the branch',
+    blockBranchLabel: (npub: string) => `Block ${npub} and everyone they brought in`,
+    confirmBranch: (n: number) => `Block this key and the ${count(n, 'member')} it brought in, directly or not?`,
+    newKey: 'Key to add',
+    submit: 'Add member',
+    submitting: 'Adding',
+  },
+
   blockedKeys: {
     note: 'A blocked key sends no mail and creates no address. The addresses it has still receive.',
     empty: 'No key is blocked.',
@@ -365,19 +398,23 @@ const en = {
   quotas: {
     names: {
       addressesPerHour: 'Addresses created per hour',
-      recipientsPerDay: 'Recipients per domain per day',
+      recipientsPerDay: 'Recipients per key per day',
       addressesPerIpPerHour: 'Addresses created per hour from one IP address',
       recipientsPerIpPerHour: 'Recipients per hour from one IP address',
+      invitations: 'Invitations per member',
+      daysBeforeInviting: 'Days before inviting',
     },
     notes: {
       addressesPerHour:
         'By one key, and by the catch-all of one domain, over the last hour, deleted addresses included. Once a catch-all reaches it, mail to unknown addresses of its domain is refused.',
-      recipientsPerDay:
-        'Over the last 24 hours, whoever sends from the domain. A mail that would go over is not sent, unless an admin sends it.',
+      recipientsPerDay: 'Over the last 24 hours, from every address of the key. A mail that would go over is not sent.',
       addressesPerIpPerHour:
         'Over the last hour, by every key together, deleted addresses included. IPv6 addresses count by /64. The count stays in memory: no IP address is stored, and a restart resets it.',
       recipientsPerIpPerHour:
         'The recipients of the mail sent through the relay of this server over the last hour, by every key together. A mail that would go over waits, and the client sends it again later. IPv6 addresses count by /64, and the count stays in memory only.',
+      invitations: 'In all, blocked members included. With 0, only the admins bring members in.',
+      daysBeforeInviting:
+        'How long a new member waits before its first invitation, so that nobody grows a chain of fake accounts in a day.',
     },
     serverTitle: 'Quotas of the server',
     serverNote:
@@ -436,6 +473,10 @@ const en = {
       key_in_use: 'Another domain already uses this key.',
       not_admin: 'This key is not an admin of this server. Add its npub to ADMIN_PUBKEYS.',
       key_blocked: 'The admins of this server blocked this key.',
+      not_member: 'Only the members of this server invite others.',
+      already_member: 'This key is already a member.',
+      invitation_too_early: 'You joined too recently to invite anyone. Try again later.',
+      invitation_limit: 'You have no invitation left.',
       blocked_key_not_found: 'This key is no longer blocked. Reload the page.',
       abuse_report_not_found: 'This report no longer exists. Reload the page.',
       invalid_max_message_bytes: 'Enter a size between 1 and 1024 MB.',

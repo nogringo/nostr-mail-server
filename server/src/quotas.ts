@@ -10,6 +10,8 @@ export const QUOTA_NAMES: QuotaName[] = [
   'recipientsPerDay',
   'addressesPerIpPerHour',
   'recipientsPerIpPerHour',
+  'invitations',
+  'daysBeforeInviting',
 ]
 
 export const NO_QUOTAS: Quotas = {
@@ -17,12 +19,14 @@ export const NO_QUOTAS: Quotas = {
   recipientsPerDay: null,
   addressesPerIpPerHour: null,
   recipientsPerIpPerHour: null,
+  invitations: null,
+  daysBeforeInviting: null,
 }
 
 // Why a key creates no address for now.
 export type AddressRefusal = 'address_rate_quota' | 'address_ip_quota'
 
-// Applies the server's quotas to every key but the admins', and to every domain.
+// Applies the server's quotas to every key but the admins', and to the catch-all of every domain.
 export class QuotaKeeper {
   private prunedAt = 0
   private readonly ipCreations = new IpCounter()
@@ -66,17 +70,17 @@ export class QuotaKeeper {
     await this.record('addressesPerHour', domain, 1)
   }
 
-  // The daily quota a mail the sender sends to this many recipients would take the domain over, or null.
-  async exceededRecipients(sender: string, domain: string, recipients: number): Promise<number | null> {
+  // The daily quota a mail to this many recipients would take the sender over, or null.
+  async exceededRecipients(sender: string, recipients: number): Promise<number | null> {
     const { recipientsPerDay } = this.of(sender)
     if (recipientsPerDay === null) return null
 
-    const used = await this.used('recipientsPerDay', domain, DAY_MS)
+    const used = await this.used('recipientsPerDay', sender, DAY_MS)
     return used + recipients > recipientsPerDay ? recipientsPerDay : null
   }
 
-  async recordRecipients(domain: string, recipients: number): Promise<void> {
-    await this.record('recipientsPerDay', domain, recipients)
+  async recordRecipients(sender: string, recipients: number): Promise<void> {
+    await this.record('recipientsPerDay', sender, recipients)
   }
 
   // The hourly quota a mail the sender sends from this IP address to this many recipients would go over, or null.

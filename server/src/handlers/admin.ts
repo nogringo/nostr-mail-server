@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { listsTargets, publishEveryDomainLists } from '../lists.js'
+import { branchLookup } from '../members.js'
 import { parsePubkey } from '../nostr.js'
 import { checkServerRecords } from '../records.js'
 import type { RelayNetwork } from '../relays.js'
@@ -29,14 +30,17 @@ export function registerAdminRoutes(
   app.get('/admin/domains', async (request, reply) => {
     if (authenticateAdmin(request, reply, admins) === null) return reply
 
-    const [domains, blockedKeys, abuseReports, serverRecords] = await Promise.all([
+    const [domains, members, blockedKeys, abuseReports, serverRecords] = await Promise.all([
       repo.listDomains(),
+      repo.listMembers(),
       repo.listBlockedKeys(),
       repo.listAbuseReports(),
       checkServerRecords(config, dns),
     ])
+    const branchOf = branchLookup(members, admins)
     return reply.send({
       domains: domains.map((domain) => ({ ...presentDomain(domain, config), addressCount: domain.addressCount })),
+      members: members.map((member) => ({ ...member, broughtIn: branchOf(member.pubkey).length })),
       blockedKeys,
       settings: settings.current,
       abuseReports,
@@ -78,6 +82,22 @@ export function registerAdminRoutes(
     const blockedKey = await repo.blockKey(pubkey)
     if (!existing) request.log.info({ pubkey, admin }, 'Blocked a key')
     return reply.code(existing ? 200 : 201).send({ blockedKey })
+  })
+
+  // Blocks the key and everyone it brought in. The key comes first, so that it invites nobody meanwhile.
+  app.put('/admin/blocked-keys/:pubkey/branch', async (request: KeyRequest, reply) => {
+    const admin = authenticateAdmin(request, reply, admins)
+    if (admin === null) return reply
+
+    const pubkey = parsePubkey(request.params.pubkey)
+    if (!pubkey) return reply.code(400).send({ error: 'invalid_pubkey' })
+    if (admins.includes(pubkey)) return reply.code(400).send({ error: 'admin_key' })
+
+    const blockedKeys = [await repo.blockKey(pubkey)]
+    const branch = branchLookup(await repo.listMembers(), admins)(pubkey)
+    for (const member of branch) blockedKeys.push(await repo.blockKey(member))
+    request.log.info({ pubkey, blocked: blockedKeys.length, admin }, 'Blocked a key and everyone it brought in')
+    return reply.send({ blockedKeys })
   })
 
   app.delete('/admin/blocked-keys/:pubkey', async (request: KeyRequest, reply) => {

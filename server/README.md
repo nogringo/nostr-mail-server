@@ -15,14 +15,32 @@ A request with a body needs the SHA-256 of that exact body, hex, in a `payload` 
 ```json
 {
   "admin": false,
+  "blocked": false,
+  "membership": {
+    "joinedAt": "2026-10-20T12:00:00.000Z",
+    "invitesFrom": "2026-11-19T12:00:00.000Z",
+    "invited": [{ "pubkey": "<hex>", "joinedAt": "2026-11-20T12:00:00.000Z" }]
+  },
   "sharedDomains": ["example.com"],
   "addresses": [],
   "givenAddresses": ["team@example.org"],
-  "quotas": { "addressesPerHour": 12, "recipientsPerDay": null, "addressesPerIpPerHour": null, "recipientsPerIpPerHour": null }
+  "quotas": { "addressesPerHour": 12, "recipientsPerDay": null, "addressesPerIpPerHour": null, "recipientsPerIpPerHour": null, "invitations": 5, "daysBeforeInviting": 30 }
 }
 ```
 
-`sharedDomains` are the domains where [any key creates addresses](#shared-domains). `addresses` are the [addresses](#addresses) that deliver to the key and that it manages, and `givenAddresses` those an admin gave it, by name only since their other pubkeys are not its business. `quotas` are the [quotas](#quotas) of the key, every one `null` for an admin.
+`blocked` tells whether the key is a [blocked key](#blocked-keys). `membership` is `null` for a key that is no [member](#members), and for an admin. `sharedDomains` are the domains where [any key creates addresses](#shared-domains). `addresses` are the [addresses](#addresses) that deliver to the key and that it manages, and `givenAddresses` those an admin gave it, by name only since their other pubkeys are not its business. `quotas` are the [quotas](#quotas) of the key, every one `null` for an admin.
+
+## Members
+
+A new key costs nothing, so a key nobody vouches for only receives. A member sends mail from the addresses it creates, and brings other members in. The admins do both without being members, and an address an admin gives a key sends without the key being one: an address another key created, or any address of the key on a domain whose [catch-all](#catch-all) it is.
+
+| Method | Path | Action |
+|--------|------|--------|
+| `PUT` | `/members/{npub or hex}` | Bring the key in, for an admin or a member: `201` with `{"member": {"pubkey": "<hex>", "invitedBy": "<hex>", "joinedAt": "<date>"}}`, `409 already_member`, `400 invalid_pubkey`, `400 admin_key` for an admin, `403 key_blocked` when the key or the caller is [blocked](#blocked-keys) |
+
+A member invites within its [quotas](#quotas): `403 invitation_too_early` until it has been one for `daysBeforeInviting` days, then `403 invitation_limit` once it brought `invitations` keys in. Any other key gets `403 not_member`.
+
+The server remembers who invited each member, so that an admin can [block](#blocked-keys) a member with everyone it brought in. Only the admins see it: a member sees the keys it invited, and not who invited it.
 
 ## Domains
 
@@ -142,7 +160,7 @@ An address is returned as:
 
 The counts are those SimpleLogin shows for an alias: the messages delivered to its pubkeys, those it dropped because it is disabled or blocks the sender, and those sent from it. They are counts only: no message is kept. An npub address is not stored, so it counts nothing and blocks no sender.
 
-An address delivers its mail to every pubkey it lists, each in its own wrap, and each of them sends from it, as a SimpleLogin alias does with its mailboxes. A repeated pubkey is kept once, and a pubkey without inbox relays is skipped while another one has some. [NIP-05](#nip-05) shows one pubkey per name, and a Nostr client that finds it writes to it directly, so it shows none for an address with several: mail from Nostr clients then comes through SMTP and reaches them all. Once the address is back to one pubkey, NIP-05 shows it again unless the address is private. Only an admin gives an address other pubkeys than the caller's.
+An address delivers its mail to every pubkey it lists, each in its own wrap, and each of them sends from it, the key that created it only as a [member](#members) or an admin, as a SimpleLogin alias does with its mailboxes. A repeated pubkey is kept once, and a pubkey without inbox relays is skipped while another one has some. [NIP-05](#nip-05) shows one pubkey per name, and a Nostr client that finds it writes to it directly, so it shows none for an address with several: mail from Nostr clients then comes through SMTP and reaches them all. Once the address is back to one pubkey, NIP-05 shows it again unless the address is private. Only an admin gives an address other pubkeys than the caller's.
 
 An address is public unless `private` is `true`. A private address receives and sends like a public one, but [NIP-05](#nip-05) does not show its pubkey: nobody can link the address to the key it reaches. `PUT` without `private` makes the address public.
 
@@ -167,7 +185,7 @@ A key behind an address that blocks the sender still gets the message when anoth
 
 ### Shared domains
 
-On a domain an admin shares, any key receives at its npub address, creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. The admins can still change or remove them, and take over those they point at other pubkeys.
+On a domain an admin shares, any key receives at its npub address, creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. It sends from them as a [member](#members). The admins can still change or remove them, and take over those they point at other pubkeys.
 
 The routes are those of the [addresses](#addresses). For a key that is not an admin:
 
@@ -195,7 +213,7 @@ The deleted addresses go with the domain, like the addresses.
 
 With the catch-all on, mail to an address the domain does not know creates it for the key the admin picked, private, once the first message to it is delivered: `shop@` or `you+news@` need no declaring. A sender that only names the address in `RCPT TO`, or whose message is refused, creates nothing, so nobody can use up the [quota](#quotas) of the domain by trying names. A `+` is no separator: `you+news` is an address of its own, which can be deleted without touching `you`. Reserved names and deleted addresses are never created, nor any address past the hourly [quota](#quotas) of the domain: the mail is then refused like for an unknown address, as SimpleLogin does.
 
-A domain is shared or catch-all, not both, since the catch-all would take the names a shared domain leaves to the keys that create them: sharing a catch-all domain answers `409 domain_catch_all`. The key of the catch-all sends from the addresses created for it, and manages them.
+A domain is shared or catch-all, not both, since the catch-all would take the names a shared domain leaves to the keys that create them: sharing a catch-all domain answers `409 domain_catch_all`. The key of the catch-all manages the addresses created for it, and sends from them while the catch-all is on, or as a [member](#members).
 
 ## Admin
 
@@ -203,16 +221,17 @@ The routes of the server itself, for the admins. Any other key gets `403 not_adm
 
 | Method | Path | Action |
 |--------|------|--------|
-| `GET` | `/admin/domains` | `{"domains": [...], "blockedKeys": [...], "settings": {...}, "abuseReports": [...], "serverRecords": [...]}`: every [domain](#domains), with the count of its named addresses in `addressCount`, the [blocked keys](#blocked-keys), the [settings](#settings), every [abuse report](#abuse-reports), newest first, and the [server's own records](#server-records) |
+| `GET` | `/admin/domains` | `{"domains": [...], "members": [...], "blockedKeys": [...], "settings": {...}, "abuseReports": [...], "serverRecords": [...]}`: every [domain](#domains), with the count of its named addresses in `addressCount`, the [members](#members), oldest first, each with the count of those it brought in, directly or not, in `broughtIn`, the [blocked keys](#blocked-keys), the [settings](#settings), every [abuse report](#abuse-reports), newest first, and the [server's own records](#server-records) |
 | `GET` | `/admin/abuse-reports/{id}` | The message of an [abuse report](#abuse-reports), or `404 abuse_report_not_found` |
 | `DELETE` | `/admin/abuse-reports/{id}` | Delete the abuse report: `204`, or `404 abuse_report_not_found` |
 | `PUT` | `/admin/blocked-keys/{npub or hex}` | [Block the key](#blocked-keys): `201` when blocked, `200` when it already was, `400 invalid_pubkey`, `400 admin_key` for an admin |
+| `PUT` | `/admin/blocked-keys/{npub or hex}/branch` | Block the key and every member it brought in, directly or not: `200` with `{"blockedKeys": [...]}`, the key first, `400 invalid_pubkey`, `400 admin_key` for an admin |
 | `DELETE` | `/admin/blocked-keys/{npub or hex}` | Unblock it: `204`, or `404 blocked_key_not_found` |
 | `PATCH` | `/admin/settings` | Body with any of the [settings](#settings), the others keep their value, and so do the quotas left out of `quotas`: returns them all as `{"settings": {...}}`, or `400` with `invalid_max_message_bytes`, `invalid_max_blob_storage_bytes`, `invalid_blossom_servers`, `invalid_indexer_relays`, `invalid_dnsbl_zones` or `invalid_quotas` |
 
 ### Blocked keys
 
-A blocked key sends no mail, whatever the address, and creates no address. The addresses it has still receive, and it still manages them: an admin removes those that should stop too. Each one is returned as `{"pubkey": "<hex>", "blockedAt": "<date>"}`.
+A blocked key sends no mail, whatever the address, creates no address and invites nobody. The addresses it has still receive, and it still manages them: an admin removes those that should stop too. A blocked [member](#members) stays one, and sends again once unblocked. Blocking a branch leaves out a member who became an admin, with those it invited. Each blocked key is returned as `{"pubkey": "<hex>", "blockedAt": "<date>"}`.
 
 ### Settings
 
@@ -225,7 +244,7 @@ What the admins change from the site, stored in Postgres and applied without a r
 | `blossomServers` | `https://blossom.nmail.li`, `https://blossom.yakihonne.com`, `https://blossom.ditto.pub` | `https://` Blossom servers given to new domains for the large mail they receive, and used by the server's own key; connected domains keep theirs |
 | `indexerRelays` | `wss://purplepag.es/`, `wss://user.kindpag.es/`, `wss://indexer.coracle.social/` | `wss://` relays where the lists of other pubkeys (kinds 10002, 10050 and 10063) are looked up, and where the domain keys publish their [lists](#lists-of-the-domain-key) |
 | `dnsblZones` | none | Five DNS [blocklists](#blocklists) at most, like `zen.spamhaus.org`, that refuse mail from the servers they list. Empty checks none |
-| `quotas` | every one `null` | The [quotas](#quotas) |
+| `quotas` | `invitations` 5, `daysBeforeInviting` 30, the others `null` | The [quotas](#quotas) |
 
 URLs must point at public hosts, and each list of URLs needs one at least.
 
@@ -236,9 +255,11 @@ What the users may do. The quotas apply to every key but the admins', and the on
 | Quota | Counts | Once reached |
 |-------|--------|--------------|
 | `addressesPerHour` | The addresses one key created over the last hour, and those the catch-all of one domain did, deleted since or not | A new address answers `429 address_rate_quota`, and the catch-all creates none |
-| `recipientsPerDay` | The recipients one domain sent to over the last 24 hours, whoever sent from it | A mail that would go over is [refused](#receiving-the-wraps), unless an admin sends it |
+| `recipientsPerDay` | The recipients one key sent to over the last 24 hours, from every domain together | A mail that would go over is [refused](#receiving-the-wraps) |
 | `addressesPerIpPerHour` | The addresses every key created over the last hour from the [client](#client-address) of this request, deleted since or not. IPv6 addresses count by /64. The count stays in memory: no IP address is stored, and a restart starts it over | A new address answers `429 address_ip_quota`. The catch-all has no client and counts nothing |
 | `recipientsPerIpPerHour` | The recipients of the mail every key sent over the last hour from the client that gave the wraps to the [server relay](#receiving-the-wraps), counted like `addressesPerIpPerHour`. The mail of the admins is not limited | A mail that would go over is answered `rate-limited`, and the client sends it again later. One with more recipients than the quota is refused |
+| `invitations` | The keys a [member](#members) brought in, blocked since or not. With `0`, only the admins bring members in | An invitation answers `403 invitation_limit` |
+| `daysBeforeInviting` | The days since a key became a member | Until then, an invitation answers `403 invitation_too_early` |
 
 ### Server records
 
@@ -442,8 +463,9 @@ A wrap is refused, and never sent, when:
 | A blob, if the rumor points to one, is in the clear or named with `aes-gcm`, its key and its nonce | The email points to a blob it gives no way to decrypt |
 | The author is not a [blocked key](#blocked-keys) | `This key is blocked on this server` |
 | `mail-from` is a declared address of the domain that delivers to the author, private or not | `<address> is not an address of the sender`, or `<address> only receives mail: send from an address created on <domain>` for the author's own `npub1...` |
+| The author is a [member](#members) or an admin, or an admin gave it the address | `<address> only receives mail until a member of this server invites its key` |
 | 1 to 50 `rcpt-to` tags, each `local@domain` with a dot-atom local part | Not an address mail can be relayed to |
-| The domain stays within its daily [quota](#quotas), this mail's recipients included, or the author is an admin | `<domain> sends mail to <n> recipients a day at most` |
+| The author stays within its daily [quota](#quotas), this mail's recipients included, or is an admin | `One key sends mail to <n> recipients a day at most` |
 | The mail has no more recipients than the hourly quota of its client | `One IP address sends mail to <n> recipients an hour at most` |
 
 The refusal is recorded with the wrap id and logged.

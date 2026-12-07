@@ -10,7 +10,7 @@ One machine runs everything with Docker Compose:
 | `rspamd` | Rspamd, which [filters](../server/README.md#spam-filter) the mail `server` receives | none |
 | `unbound` | A recursive DNS resolver for `rspamd` and `server` | none |
 
-The site and the API share one origin, `SITE_HOST`, because NIP-98 binds each request to the URL the browser signs. Caddy sends `/account`, `/domains/*`, `/admin/*`, `/.well-known/nostr.json`, `/nip05/*` and `/healthz` to the server and keeps the `Host` header. The site's pages are built as `<name>.html`, so `/admin` is the admin page and `/admin/*` the API.
+The site and the API share one origin, `SITE_HOST`, because NIP-98 binds each request to the URL the browser signs. Caddy sends `/account`, `/domains/*`, `/members/*`, `/admin/*`, `/.well-known/nostr.json`, `/nip05/*` and `/healthz` to the server and keeps the `Host` header. The site's pages are built as `<name>.html`, so `/admin` is the admin page and `/admin/*` the API.
 
 The relay (`wss://nostr.SITE_HOST`) and the Blossom server (`https://nostr.SITE_HOST`) that clients send mail through have a host name of their own, so that no file anyone uploads shares the origin of the site, where signed-in accounts keep their keys. Caddy sends that name's `/`, `/upload`, blob paths (`/<sha256>`) and pin paths (`/pin/<sha256>`) to the server, and nothing else.
 

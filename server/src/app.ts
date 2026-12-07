@@ -6,6 +6,7 @@ import { registerAdminRoutes } from './handlers/admin.js'
 import { hashJsonBodies } from './handlers/auth.js'
 import { registerCertificateRoutes } from './handlers/certificates.js'
 import { registerDomainRoutes } from './handlers/domains.js'
+import { registerMemberRoutes } from './handlers/members.js'
 import { registerNip05Routes } from './handlers/nip05.js'
 import { fetchNip05 } from './nip05.js'
 import { QuotaKeeper } from './quotas.js'
@@ -47,6 +48,7 @@ export function buildApp(
   registerDomainRoutes(app, repo, { config, dns, nip05Lookup, relays, settings })
   registerAccountRoutes(app, repo, { admins: config.adminPubkeys, quotas })
   registerAddressRoutes(app, repo, { admins: config.adminPubkeys, quotas })
+  registerMemberRoutes(app, repo, { admins: config.adminPubkeys, quotas })
   registerNip05Routes(app, repo)
   registerCertificateRoutes(app, repo)
   registerAdminRoutes(app, repo, { config, dns, relays, settings })

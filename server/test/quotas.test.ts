@@ -78,18 +78,17 @@ test('the catch-all of a domain creates so many addresses an hour, even for an a
   expect((await repo.listAddresses('example.com')).map(({ localPart }) => localPart)).toEqual(['one'])
 })
 
-test('a domain sends to so many recipients a day, whoever connected it, but for what the admins send', async () => {
+test('a key sends to so many recipients a day, and an admin to any number', async () => {
   const { repo, admin, alice } = await setup()
   const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, recipientsPerDay: 3 } })
   const quotas = new QuotaKeeper(repo, settings, [admin.pubkey])
 
-  await quotas.recordRecipients('example.com', 2)
+  await quotas.recordRecipients(alice.pubkey, 2)
 
-  expect(await quotas.exceededRecipients(alice.pubkey, 'example.com', 1)).toBeNull()
-  expect(await quotas.exceededRecipients(alice.pubkey, 'example.com', 2)).toBe(3)
-  expect(await quotas.exceededRecipients(signer().pubkey, 'example.com', 2)).toBe(3)
-  expect(await quotas.exceededRecipients(alice.pubkey, 'other.example', 3)).toBeNull()
-  expect(await quotas.exceededRecipients(admin.pubkey, 'example.com', 100)).toBeNull()
+  expect(await quotas.exceededRecipients(alice.pubkey, 1)).toBeNull()
+  expect(await quotas.exceededRecipients(alice.pubkey, 2)).toBe(3)
+  expect(await quotas.exceededRecipients(signer().pubkey, 3)).toBeNull()
+  expect(await quotas.exceededRecipients(admin.pubkey, 100)).toBeNull()
 })
 
 // Caddy, on the Docker network, names the client.

@@ -55,7 +55,8 @@ export class Outbox {
     // The name the server greets the recipients' servers with.
     private readonly mxHost: string,
     private readonly logger: OutboxLogger,
-    private readonly quotas = new QuotaKeeper(repo, settings, []),
+    private readonly admins: string[] = [],
+    private readonly quotas = new QuotaKeeper(repo, settings, admins),
   ) {}
 
   start(): void {
@@ -127,9 +128,9 @@ export class Outbox {
     let email: OutboundEmail
     try {
       email = openOutboundWrap(wrap, hexToBytes(domain.bridgePrivateKey))
-      await checkSender(this.repo, domain, email)
-      const quota = await this.quotas.exceededRecipients(email.senderPubkey, domain.domain, email.recipients.length)
-      if (quota !== null) throw new Refusal(`${domain.domain} sends mail to ${quota} recipients a day at most`)
+      await checkSender(this.repo, domain, email, this.admins)
+      const quota = await this.quotas.exceededRecipients(email.senderPubkey, email.recipients.length)
+      if (quota !== null) throw new Refusal(`One key sends mail to ${quota} recipients a day at most`)
       this.checkIpQuota(email, ip)
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
@@ -147,7 +148,7 @@ export class Outbox {
       recipients: email.recipients,
       blobSha256,
     })
-    await this.quotas.recordRecipients(domain.domain, email.recipients.length)
+    await this.quotas.recordRecipients(email.senderPubkey, email.recipients.length)
     if (ip) this.quotas.recordIpRecipients(ip, email.recipients.length)
     const sender = parseEmailAddress(email.mailFrom)
     if (sender) await this.repo.countMail(domain.domain, sender.localPart, 'sent')
@@ -179,7 +180,7 @@ export class Outbox {
       email = openOutboundWrap(message.wrap, hexToBytes(domain.bridgePrivateKey))
       await checkBlocked(this.repo, email.senderPubkey)
       mime = await this.loadMime(domain, email)
-      await checkAuthor(this.repo, domain, email.senderPubkey, mime)
+      await checkAuthor(this.repo, domain, email.senderPubkey, mime, this.admins)
       results = await this.send(email.mailFrom, addresses, await signMessage(mime, domain))
     } catch (error) {
       const result: DeliveryResult =

@@ -103,6 +103,14 @@ export interface BlockedKey {
   blockedAt: string
 }
 
+// A key that sends mail from the addresses it creates, and invites others. The admins do both without being listed.
+export interface Member {
+  pubkey: string
+  // The admin or the member who brought it in.
+  invitedBy: string
+  joinedAt: string
+}
+
 // What the admins change from the /admin page.
 export interface ServerSettings {
   // Largest message received over SMTP, and largest blob read to send one.
@@ -122,12 +130,16 @@ export interface ServerSettings {
 export interface Quotas {
   // Addresses a key creates in an hour, or the catch-all of a domain does, deleted since or not.
   addressesPerHour: number | null
-  // Recipients a domain sends mail to in a day, whoever sends from it.
+  // Recipients a key sends mail to in a day, from every domain together.
   recipientsPerDay: number | null
   // Addresses created in an hour from one IP address, by every key together, deleted since or not.
   addressesPerIpPerHour: number | null
   // Recipients of the mail sent in an hour from one IP address, by every key together.
   recipientsPerIpPerHour: number | null
+  // Keys a member invites, blocked since or not.
+  invitations: number | null
+  // Days a member waits before its first invitation.
+  daysBeforeInviting: number | null
 }
 
 export type QuotaName = keyof Quotas
@@ -256,6 +268,15 @@ export interface DomainRepository {
   // Returns the existing entry when the key is already blocked.
   blockKey(pubkey: string): Promise<BlockedKey>
   unblockKey(pubkey: string): Promise<boolean>
+  // Oldest first. With `invitedBy`, only those this key brought in.
+  listMembers(invitedBy?: string): Promise<Member[]>
+  findMember(pubkey: string): Promise<Member | null>
+  // Adds the member unless the key that invites it already brought in `limit` others.
+  addMember(
+    pubkey: string,
+    invitedBy: string,
+    limit: number | null,
+  ): Promise<Member | 'already_member' | 'invitation_limit'>
   addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void>
   // What the subject used of the quota since then.
   countQuotaUsage(quota: PeriodQuota, subject: string, since: Date): Promise<number>

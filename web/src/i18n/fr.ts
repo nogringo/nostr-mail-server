@@ -26,7 +26,8 @@ const fr: Messages = {
     },
     admin: {
       title: 'Admin de Nostr Mail',
-      description: "Les domaines, les quotas, les signalements d'abus et les paramètres de ce serveur Nostr Mail.",
+      description:
+        "Les domaines, les membres, les quotas, les signalements d'abus et les paramètres de ce serveur Nostr Mail.",
     },
   },
 
@@ -35,6 +36,7 @@ const fr: Messages = {
     cancel: 'Annuler',
     yourAddresses: 'Vos adresses',
     yourKey: 'votre clé',
+    yourNpub: 'votre npub',
     yourKeyReceiveOnly: 'votre clé, en réception seulement',
     deliveredTo: (to: string) => `Distribué à ${to}`,
     noReport: "Aucun signalement pour l'instant.",
@@ -57,11 +59,11 @@ const fr: Messages = {
   landing: {
     title: 'Une adresse e-mail pour votre npub.',
     intro:
-      "Connectez-vous avec votre clé Nostr et créez des adresses : une pour vos contacts, d'autres pour les sites qui en demandent une. Leurs e-mails vous parviennent dans Nostr Mail, et vous envoyez aussi depuis ces adresses.",
+      "Connectez-vous avec votre clé Nostr et créez des adresses : une pour vos contacts, d'autres pour les sites qui en demandent une. Leurs e-mails vous parviennent dans Nostr Mail, et vous envoyez aussi depuis ces adresses une fois invité par un membre.",
     getAddress: 'Obtenir une adresse',
     getApp: 'Obtenir Nostr Mail',
     caption:
-      "Les adresses que vous créez reçoivent et envoient. Votre npub est aussi une adresse, qui reçoit seulement. Une adresse publique est aussi votre identifiant NIP-05, alors qu'une adresse privée garde votre clé cachée.",
+      "Les adresses que vous créez reçoivent, et envoient une fois qu'un membre du serveur vous a invité. Votre npub est aussi une adresse, qui reçoit seulement. Une adresse publique est aussi votre identifiant NIP-05, alors qu'une adresse privée garde votre clé cachée.",
     how: 'Comment ça marche',
     steps: [
       {
@@ -74,7 +76,7 @@ const fr: Messages = {
       },
       {
         title: 'Lisez et envoyez ses e-mails dans Nostr Mail',
-        text: "Les e-mails envoyés à l'adresse arrivent à votre clé via Nostr. Ceux que vous en envoyez partent signés pour son domaine, et les destinataires leur font donc confiance.",
+        text: "Les e-mails envoyés à l'adresse arrivent à votre clé via Nostr. Une fois invité par un membre, ceux que vous en envoyez partent signés pour son domaine, et les destinataires leur font donc confiance.",
       },
     ],
     selfHost: 'Vous avez un domaine ? Installez ce serveur chez vous et connectez-le.',
@@ -136,13 +138,19 @@ const fr: Messages = {
   dashboard: {
     intro:
       'Créez des adresses distribuées à votre clé, et supprimez-les quand vous voulez. Les admins de ce serveur peuvent aussi les supprimer.',
+    blocked:
+      "Les admins de ce serveur ont bloqué cette clé : elle n'envoie aucun e-mail et ne crée aucune adresse. Vos adresses reçoivent toujours.",
+    notMember: {
+      title: 'Les adresses que vous créez reçoivent seulement',
+      text: 'Pour envoyer depuis celles-ci, demandez à un membre ou à un admin de ce serveur de vous inviter, en lui donnant votre npub.',
+    },
     adminEmpty:
       "Aucune adresse n'est distribuée à votre clé pour l'instant. Ajoutez-en une depuis la page d'un domaine, ou ouvrez un domaine à tous.",
     quotas: {
       title: 'Limites sur ce serveur',
       addressesPerHour: (limit: number) => `${count(limit, 'nouvelle adresse', 'nouvelles adresses')} par heure`,
       recipientsPerDay: (limit: number) =>
-        `${count(limit, 'destinataire', 'destinataires')} par jour pour chaque domaine, toutes clés confondues`,
+        `${count(limit, 'destinataire', 'destinataires')} par jour pour les e-mails que vous envoyez`,
       addressesPerIpPerHour: (limit: number) =>
         `${count(limit, 'nouvelle adresse', 'nouvelles adresses')} par heure depuis une même adresse IP, toutes clés confondues`,
       recipientsPerIpPerHour: (limit: number) =>
@@ -153,7 +161,18 @@ const fr: Messages = {
   privateServer: {
     title: 'Ce serveur est privé',
     text: 'Son admin attribue les adresses. Envoyez-lui votre npub pour en obtenir une.',
-    yourNpub: 'votre npub',
+  },
+
+  invitations: {
+    title: 'Invitations',
+    note: "Vous êtes membre : vous envoyez des e-mails depuis les adresses que vous créez, et les personnes que vous invitez aussi. Invitez des personnes de confiance : si l'une d'elles abuse du serveur, ses admins peuvent vous bloquer avec toutes celles que vous avez fait entrer.",
+    invited: (when: string) => `Invité ${when}`,
+    left: (n: number) =>
+      n ? `${count(n, 'invitation restante', 'invitations restantes')}` : 'Aucune invitation restante',
+    waiting: (when: string) => `Vous pourrez commencer à inviter ${when}.`,
+    newKey: 'Clé à inviter',
+    submit: 'Inviter',
+    submitting: 'Invitation',
   },
 
   connect: {
@@ -191,7 +210,7 @@ const fr: Messages = {
     shared: {
       title: 'Ouvert à tous',
       label: (domain: string) => `Tout le monde peut créer des adresses sur ${domain}`,
-      note: 'Toute personne connectée à ce site les crée pour sa propre clé, et elles apparaissent dans la liste ci-dessus, où vous pouvez les supprimer. Tout npub reçoit aussi des e-mails à npub1...@ sur le domaine. Les noms comme abuse, postmaster et support restent aux admins. Le refermer garde les adresses déjà créées, et les adresses npub des clés qui en ont une publique.',
+      note: "Toute personne connectée à ce site les crée pour sa propre clé, et elles apparaissent dans la liste ci-dessus, où vous pouvez les supprimer. Seuls les membres envoient depuis celles qu'ils créent. Tout npub reçoit aussi des e-mails à npub1...@ sur le domaine. Les noms comme abuse, postmaster et support restent aux admins. Le refermer garde les adresses déjà créées, et les adresses npub des clés qui en ont une publique.",
       blocked: "Désactivez d'abord le catch-all.",
     },
     receive: {
@@ -337,6 +356,7 @@ const fr: Messages = {
   admin: {
     tabs: {
       domains: 'Domaines',
+      members: 'Membres',
       blocked: 'Clés bloquées',
       quotas: 'Quotas',
       abuse: 'Abus',
@@ -361,6 +381,24 @@ const fr: Messages = {
     openToEveryone: 'ouvert à tous',
   },
 
+  members: {
+    note: "Un membre envoie des e-mails depuis les adresses qu'il crée, et invite d'autres personnes dans la limite des quotas. Les autres clés n'envoient que depuis les adresses que vous leur donnez. Un membre bloqué retrouve ses droits une fois sa clé débloquée.",
+    empty: "Aucun membre pour l'instant.",
+    invitedBy: (npub: string, when: string) => `Invité par ${npub} ${when}`,
+    broughtIn: (n: number) => `A fait entrer ${count(n, 'membre', 'membres')}`,
+    blocked: 'Bloqué',
+    blockLabel: (npub: string) => `Bloquer ${npub}`,
+    blockBranch: 'Bloquer la branche',
+    blockBranchLabel: (npub: string) => `Bloquer ${npub} et tous ceux que cette clé a fait entrer`,
+    confirmBranch: (n: number) =>
+      n < 2
+        ? "Bloquer cette clé et le membre qu'elle a fait entrer ?"
+        : `Bloquer cette clé et les ${n} membres qu'elle a fait entrer, directement ou non ?`,
+    newKey: 'Clé à ajouter',
+    submit: 'Ajouter le membre',
+    submitting: 'Ajout',
+  },
+
   blockedKeys: {
     note: "Une clé bloquée n'envoie aucun e-mail et ne crée aucune adresse. Les adresses qu'elle a reçoivent toujours.",
     empty: "Aucune clé n'est bloquée.",
@@ -373,19 +411,24 @@ const fr: Messages = {
   quotas: {
     names: {
       addressesPerHour: 'Adresses créées par heure',
-      recipientsPerDay: 'Destinataires par domaine et par jour',
+      recipientsPerDay: 'Destinataires par clé et par jour',
       addressesPerIpPerHour: 'Adresses créées par heure depuis une même adresse IP',
       recipientsPerIpPerHour: 'Destinataires par heure depuis une même adresse IP',
+      invitations: 'Invitations par membre',
+      daysBeforeInviting: 'Jours avant de pouvoir inviter',
     },
     notes: {
       addressesPerHour:
         "Par une même clé, et par le catch-all d'un même domaine, sur la dernière heure, adresses supprimées comprises. Une fois la limite atteinte par un catch-all, les e-mails aux adresses inconnues de son domaine sont refusés.",
       recipientsPerDay:
-        "Sur les dernières 24 heures, quel que soit l'expéditeur sur le domaine. Un e-mail qui dépasserait la limite n'est pas envoyé, sauf s'il vient d'un admin.",
+        "Sur les dernières 24 heures, depuis toutes les adresses de la clé. Un e-mail qui dépasserait la limite n'est pas envoyé.",
       addressesPerIpPerHour:
         "Sur la dernière heure, toutes clés confondues, adresses supprimées comprises. Les adresses IPv6 comptent par /64. Le compte reste en mémoire : aucune adresse IP n'est enregistrée, et un redémarrage le remet à zéro.",
       recipientsPerIpPerHour:
         'Les destinataires des e-mails envoyés par le relais de ce serveur sur la dernière heure, toutes clés confondues. Un e-mail qui dépasserait attend, et le client le renvoie plus tard. Les adresses IPv6 comptent par /64, et le compte reste en mémoire seulement.',
+      invitations: 'Au total, membres bloqués compris. Avec 0, seuls les admins font entrer des membres.',
+      daysBeforeInviting:
+        "Le temps qu'attend un nouveau membre avant sa première invitation, pour que personne ne crée une chaîne de faux comptes en un jour.",
     },
     serverTitle: 'Quotas du serveur',
     serverNote:
@@ -444,6 +487,10 @@ const fr: Messages = {
       key_in_use: 'Un autre domaine utilise déjà cette clé.',
       not_admin: "Cette clé n'est pas admin de ce serveur. Ajoutez son npub à ADMIN_PUBKEYS.",
       key_blocked: 'Les admins de ce serveur ont bloqué cette clé.',
+      not_member: "Seuls les membres de ce serveur invitent d'autres personnes.",
+      already_member: 'Cette clé est déjà membre.',
+      invitation_too_early: "Vous êtes membre depuis trop peu de temps pour inviter quelqu'un. Réessayez plus tard.",
+      invitation_limit: 'Il ne vous reste aucune invitation.',
       blocked_key_not_found: "Cette clé n'est plus bloquée. Rechargez la page.",
       abuse_report_not_found: "Ce signalement n'existe plus. Rechargez la page.",
       invalid_max_message_bytes: 'Saisissez une taille entre 1 et 1024 Mo.',

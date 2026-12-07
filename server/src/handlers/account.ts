@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
+import { invitesFrom } from '../members.js'
 import type { QuotaKeeper } from '../quotas.js'
-import type { DomainRepository } from '../types.js'
+import type { DomainRepository, Member, Quotas } from '../types.js'
 import { presentAddress } from './addresses.js'
 import { authenticate } from './auth.js'
 
@@ -14,18 +15,35 @@ export function registerAccountRoutes(
     const pubkey = authenticate(request, reply)
     if (pubkey === null) return reply
 
-    const [sharedDomains, addresses] = await Promise.all([repo.listSharedDomains(), repo.listKeyAddresses(pubkey)])
+    const [sharedDomains, addresses, blocked, member] = await Promise.all([
+      repo.listSharedDomains(),
+      repo.listKeyAddresses(pubkey),
+      repo.isBlockedKey(pubkey),
+      repo.findMember(pubkey),
+    ])
     const admin = admins.includes(pubkey)
+    const limits = quotas.of(pubkey)
     const managed = addresses.filter((address) => admin || address.createdBy === pubkey)
     return reply.send({
       admin,
+      blocked,
+      membership: member && !admin ? await presentMembership(repo, member, limits) : null,
       sharedDomains,
       addresses: managed.map(presentAddress),
       // Those an admin gave the key, by name only: their other keys are not its business.
       givenAddresses: addresses
         .filter((address) => !managed.includes(address))
         .map((address) => `${address.localPart}@${address.domain}`),
-      quotas: quotas.of(pubkey),
+      quotas: limits,
     })
   })
+}
+
+async function presentMembership(repo: DomainRepository, member: Member, limits: Quotas) {
+  const invited = await repo.listMembers(member.pubkey)
+  return {
+    joinedAt: member.joinedAt,
+    invitesFrom: invitesFrom(member, limits).toISOString(),
+    invited: invited.map(({ pubkey, joinedAt }) => ({ pubkey, joinedAt })),
+  }
 }

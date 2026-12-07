@@ -1,13 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMessages } from '../i18n'
 import { rememberAdmin } from '../lib/admins'
-import { type Account, createApi, QUOTA_NAMES, type Quotas } from '../lib/api'
+import { type Account, createApi, type QuotaName, type Quotas } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { npubOf } from '../lib/format'
 import type { Signer } from '../lib/signer'
-import PrivateServer from './PrivateServer'
+import Invitations from './Invitations'
+import NpubNotice from './NpubNotice'
 import { ErrorText } from './ui'
 import YourAddresses from './YourAddresses'
+
+// The invitations have a section of their own.
+const LISTED_QUOTAS = [
+  'addressesPerHour',
+  'recipientsPerDay',
+  'addressesPerIpPerHour',
+  'recipientsPerIpPerHour',
+] as const satisfies QuotaName[]
 
 export default function Dashboard({ signer }: { signer: Signer }) {
   const t = useMessages()
@@ -27,6 +36,13 @@ export default function Dashboard({ signer }: { signer: Signer }) {
 
   const hasNone =
     account && !account.sharedDomains.length && !account.addresses.length && !account.givenAddresses.length
+  // The addresses an admin gave a key send without it being a member.
+  const onlyReceives =
+    account &&
+    !account.admin &&
+    !account.blocked &&
+    !account.membership &&
+    (account.sharedDomains.length > 0 || account.addresses.length > 0)
 
   return (
     <div className="pt-10 sm:pt-16">
@@ -42,11 +58,20 @@ export default function Dashboard({ signer }: { signer: Signer }) {
           {account.admin ? (
             <p className="max-w-xl text-muted">{t.dashboard.adminEmpty}</p>
           ) : (
-            <PrivateServer pubkey={signer.pubkey} />
+            <NpubNotice pubkey={signer.pubkey} title={t.privateServer.title} text={t.privateServer.text} />
           )}
         </div>
       )}
+      {account?.blocked && <p className="mt-6 max-w-xl text-bad text-sm">{t.dashboard.blocked}</p>}
+      {onlyReceives && (
+        <div className="mt-6">
+          <NpubNotice pubkey={signer.pubkey} title={t.dashboard.notMember.title} text={t.dashboard.notMember.text} />
+        </div>
+      )}
       {account && !hasNone && <YourAddresses api={api} account={account} npub={npubOf(signer.pubkey)} />}
+      {account?.membership && !account.blocked && (
+        <Invitations api={api} membership={account.membership} limit={account.quotas.invitations} />
+      )}
       {account && <QuotaList quotas={account.quotas} />}
     </div>
   )
@@ -55,7 +80,7 @@ export default function Dashboard({ signer }: { signer: Signer }) {
 // Only the quotas with a limit.
 function QuotaList({ quotas }: { quotas: Quotas }) {
   const t = useMessages().dashboard.quotas
-  const lines = QUOTA_NAMES.flatMap((name) => {
+  const lines = LISTED_QUOTAS.flatMap((name) => {
     const limit = quotas[name]
     return limit === null ? [] : [t[name](limit)]
   })

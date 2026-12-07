@@ -6,11 +6,13 @@ import { checkAuthor, checkSender, MAX_OUTBOUND_RECIPIENTS, openOutboundWrap, Re
 import type { Domain } from '../src/types.js'
 import { MemoryDomainRepository, newDomain, outboundWrap, SENDING, signer } from './helpers.js'
 
+const ADMIN = signer().pubkey
+
 async function setup() {
   const repo = new MemoryDomainRepository()
   const alice = signer()
   const domain = { ...(await repo.createDomain(newDomain('example.com'))), checks: SENDING }
-  await repo.putAddress({ domain: 'example.com', localPart: 'alice', pubkeys: [alice.pubkey], createdBy: alice.pubkey })
+  await repo.putAddress({ domain: 'example.com', localPart: 'alice', pubkeys: [alice.pubkey], createdBy: ADMIN })
   return { repo, alice, domain }
 }
 
@@ -135,11 +137,11 @@ test('a sender writes from the addresses that deliver to its key, even disabled'
     domain: 'example.com',
     localPart: 'shop',
     pubkeys: [alice.pubkey],
-    createdBy: signer().pubkey,
+    createdBy: ADMIN,
     private: true,
     enabled: false,
   })
-  const check = (mailFrom: string) => checkSender(repo, domain, email(alice.pubkey, mailFrom))
+  const check = (mailFrom: string) => checkSender(repo, domain, email(alice.pubkey, mailFrom), [ADMIN])
 
   await expect(check('Alice@Example.com')).resolves.toBeUndefined()
   await expect(check('shop@example.com')).resolves.toBeUndefined()
@@ -152,19 +154,36 @@ test('an npub address only receives, even for the key it names', async () => {
   const { repo, domain, alice } = await setup()
   const address = `${npubEncode(alice.pubkey)}@example.com`
 
-  await expect(checkSender(repo, domain, email(alice.pubkey, address))).rejects.toThrow(
+  await expect(checkSender(repo, domain, email(alice.pubkey, address), [ADMIN])).rejects.toThrow(
     `${address} only receives mail: send from an address created on example.com`,
   )
   await expect(
-    checkAuthor(repo, domain, alice.pubkey, Buffer.from(`From: ${address}\r\n\r\nHello\r\n`)),
+    checkAuthor(repo, domain, alice.pubkey, Buffer.from(`From: ${address}\r\n\r\nHello\r\n`), [ADMIN]),
   ).rejects.toThrow(Refusal)
+})
+
+test('a key sends from an address it created once it is a member, or an admin', async () => {
+  const { repo, domain } = await setup()
+  const bob = signer().pubkey
+  await repo.putCreatedAddress({ domain: 'example.com', localPart: 'bob', pubkeys: [bob], createdBy: bob })
+  const check = (admins: string[]) => checkSender(repo, domain, email(bob, 'bob@example.com'), admins)
+  const refusal = 'bob@example.com only receives mail until a member of this server invites its key'
+
+  await expect(check([ADMIN])).rejects.toThrow(refusal)
+  await expect(
+    checkAuthor(repo, domain, bob, Buffer.from('From: bob@example.com\r\n\r\nHello\r\n'), [ADMIN]),
+  ).rejects.toThrow(refusal)
+  await expect(check([ADMIN, bob])).resolves.toBeUndefined()
+
+  await repo.addMember(bob, ADMIN, null)
+  await expect(check([ADMIN])).resolves.toBeUndefined()
 })
 
 test('a blocked key sends nothing, whatever the address', async () => {
   const { repo, domain, alice } = await setup()
   await repo.blockKey(alice.pubkey)
 
-  await expect(checkSender(repo, domain, email(alice.pubkey, 'alice@example.com'))).rejects.toThrow(
+  await expect(checkSender(repo, domain, email(alice.pubkey, 'alice@example.com'), [ADMIN])).rejects.toThrow(
     'This key is blocked on this server',
   )
 })
@@ -179,18 +198,21 @@ test('each pubkey of an address with several writes from it', async () => {
     pubkeys: [alice.pubkey, bob.pubkey],
     createdBy: admin.pubkey,
   })
-  const check = (pubkey: string) => checkSender(repo, domain, email(pubkey, 'team@example.com'))
+  const check = (pubkey: string) => checkSender(repo, domain, email(pubkey, 'team@example.com'), [admin.pubkey])
 
   await expect(check(alice.pubkey)).resolves.toBeUndefined()
   await expect(check(bob.pubkey)).resolves.toBeUndefined()
   await expect(check(admin.pubkey)).rejects.toThrow(Refusal)
 })
 
-test('an address with a plus sends once it exists, like one the catch-all created', async () => {
+test('the key of the catch-all sends from the addresses created for it, even with a plus, while it is on', async () => {
   const { repo, domain, alice } = await setup()
   await repo.createCatchAllAddress('example.com', 'alice+news', alice.pubkey)
+  const check = (catchAllPubkey: string | null) =>
+    checkSender(repo, { ...domain, catchAllPubkey }, email(alice.pubkey, 'Alice+News@example.com'), [ADMIN])
 
-  await expect(checkSender(repo, domain, email(alice.pubkey, 'Alice+News@example.com'))).resolves.toBeUndefined()
+  await expect(check(alice.pubkey)).resolves.toBeUndefined()
+  await expect(check(null)).rejects.toThrow('Alice+News@example.com only receives mail')
 })
 
 test('a domain sends nothing until its SPF and DKIM records are found', async () => {
@@ -198,16 +220,22 @@ test('a domain sends nothing until its SPF and DKIM records are found', async ()
   const missing = { status: 'missing' as const, found: [] }
 
   for (const checks of [null, { ...SENDING, dkim: missing }, { ...SENDING, spf: missing }]) {
-    await expect(checkSender(repo, { ...domain, checks }, email(alice.pubkey, 'alice@example.com'))).rejects.toThrow(
-      'does not send mail until its SPF and DKIM records are found',
-    )
+    await expect(
+      checkSender(repo, { ...domain, checks }, email(alice.pubkey, 'alice@example.com'), [ADMIN]),
+    ).rejects.toThrow('does not send mail until its SPF and DKIM records are found')
   }
 })
 
 test('the From field has to be one address of the sender', async () => {
   const { repo, domain, alice } = await setup()
   const check = (header: string) =>
-    checkAuthor(repo, domain, alice.pubkey, Buffer.from(`${header}\r\nSubject: Hi\r\n\r\nFrom: nobody@example.com\r\n`))
+    checkAuthor(
+      repo,
+      domain,
+      alice.pubkey,
+      Buffer.from(`${header}\r\nSubject: Hi\r\n\r\nFrom: nobody@example.com\r\n`),
+      [ADMIN],
+    )
 
   await expect(check('From: "Alice A." <alice@example.com>')).resolves.toBeUndefined()
   await expect(check('from:\r\n Alice\r\n <alice@example.com>')).resolves.toBeUndefined()

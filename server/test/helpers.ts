@@ -27,6 +27,7 @@ import type {
   DomainSummary,
   KeyPair,
   MailCount,
+  Member,
   MxRecord,
   NewAbuseReport,
   NewAddress,
@@ -107,6 +108,7 @@ export class MemoryDomainRepository implements DomainRepository {
   // Each blob with its pins, by key.
   readonly blobs = new Map<string, StoredBlob & { pins: Map<string, string> }>()
   readonly blockedKeys = new Map<string, BlockedKey>()
+  readonly members = new Map<string, Member>()
   quotaUsage: { quota: PeriodQuota; subject: string; amount: number; usedAt: Date }[] = []
   storedSettings: StoredSettings = {
     ...testSettings,
@@ -222,6 +224,31 @@ export class MemoryDomainRepository implements DomainRepository {
   async unblockKey(pubkey: string): Promise<boolean> {
     this.assertAvailable()
     return this.blockedKeys.delete(pubkey)
+  }
+
+  async listMembers(invitedBy?: string): Promise<Member[]> {
+    this.assertAvailable()
+    return [...this.members.values()].filter((member) => invitedBy === undefined || member.invitedBy === invitedBy)
+  }
+
+  async findMember(pubkey: string): Promise<Member | null> {
+    this.assertAvailable()
+    return this.members.get(pubkey) ?? null
+  }
+
+  async addMember(
+    pubkey: string,
+    invitedBy: string,
+    limit: number | null,
+  ): Promise<Member | 'already_member' | 'invitation_limit'> {
+    this.assertAvailable()
+    const invited = [...this.members.values()].filter((member) => member.invitedBy === invitedBy)
+    if (limit !== null && invited.length >= limit) return 'invitation_limit'
+    if (this.members.has(pubkey)) return 'already_member'
+
+    const member = { pubkey, invitedBy, joinedAt: new Date().toISOString() }
+    this.members.set(pubkey, member)
+    return member
   }
 
   async addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void> {
@@ -614,14 +641,15 @@ export const SENDING: DomainChecks = {
   dmarc: { status: 'missing', found: [] },
 }
 
-// Stores a domain whose SPF and DKIM records were found, with a real DKIM key, and alice@ for these keys.
+// Stores a domain whose SPF and DKIM records were found, with a real DKIM key, and alice@, which an admin gave these
+// keys.
 export async function sendingDomain(repo: DomainRepository, domain: string, ...alice: string[]): Promise<Domain> {
   const dkim = await generateDkimKeyPair()
   await repo.createDomain({ ...newDomain(domain), dkimPublicKey: dkim.publicKey, dkimPrivateKey: dkim.privateKey })
   const sending = await repo.recordChecks(domain, SENDING)
   if (!sending) throw new Error(`The domain ${domain} disappeared`)
 
-  if (alice.length) await repo.putAddress({ domain, localPart: 'alice', pubkeys: alice, createdBy: alice[0] })
+  if (alice.length) await repo.putAddress({ domain, localPart: 'alice', pubkeys: alice, createdBy: signer().pubkey })
   return sending
 }
 

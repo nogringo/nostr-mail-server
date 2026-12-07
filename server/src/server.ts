@@ -63,6 +63,7 @@ const outbox = new Outbox(
   settings,
   config.mxHost,
   app.log.child({ component: 'outbox' }),
+  config.adminPubkeys,
   quotas,
 )
 registerRelayRoutes(app, repo, outbox)

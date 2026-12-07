@@ -50,11 +50,16 @@ export function openOutboundWrap(wrap: NostrEvent, domainKey: Uint8Array): Outbo
 }
 
 // The domain relays for the addresses it serves, once SPF and DKIM let it send.
-export async function checkSender(repo: DomainRepository, domain: Domain, email: OutboundEmail): Promise<void> {
+export async function checkSender(
+  repo: DomainRepository,
+  domain: Domain,
+  email: OutboundEmail,
+  admins: string[],
+): Promise<void> {
   if (!sendsMail(domain))
     throw new Refusal(`${domain.domain} does not send mail until its SPF and DKIM records are found`)
   await checkBlocked(repo, email.senderPubkey)
-  await checkAddress(repo, domain, email.mailFrom, email.senderPubkey)
+  await checkAddress(repo, domain, email.mailFrom, email.senderPubkey, admins)
 }
 
 export async function checkBlocked(repo: DomainRepository, pubkey: string): Promise<void> {
@@ -68,25 +73,38 @@ export async function checkAuthor(
   domain: Domain,
   senderPubkey: string,
   mime: Buffer,
+  admins: string[],
 ): Promise<void> {
   const fields = fieldValues(mime, 'from')
   const addresses = fields.length === 1 ? addressparser(fields[0], { flatten: true }) : []
   if (addresses.length !== 1) throw new Refusal('The email needs a From field with one address')
 
   const [{ address }] = addresses
-  await checkAddress(repo, domain, address, senderPubkey)
+  await checkAddress(repo, domain, address, senderPubkey, admins)
 }
 
-// A sender writes from the addresses created on the domain that deliver to its key, private and disabled ones
-// included. An npub address only receives: every key has one without asking, so blocking a key or limiting what
-// an IP address creates would stop nobody.
-async function checkAddress(repo: DomainRepository, domain: Domain, address: string, pubkey: string): Promise<void> {
+// A sender writes from the addresses that deliver to its key, private and disabled ones included: those an admin gave
+// it, and, for a member or an admin, those it created. A new key costs nothing, so one nobody vouches for only
+// receives, at its npub address too.
+async function checkAddress(
+  repo: DomainRepository,
+  domain: Domain,
+  address: string,
+  pubkey: string,
+  admins: string[],
+): Promise<void> {
   const parsed = parseEmailAddress(address)
   if (parsed?.domain === domain.domain) {
     if (decodeNpub(parsed.localPart)) {
       throw new Refusal(`${address} only receives mail: send from an address created on ${domain.domain}`)
     }
-    if ((await repo.findAddress(domain.domain, parsed.localPart))?.pubkeys.includes(pubkey)) return
+    const stored = await repo.findAddress(domain.domain, parsed.localPart)
+    if (stored?.pubkeys.includes(pubkey)) {
+      // Only an admin creates addresses for another key, and picks the key of a catch-all.
+      const given = stored.createdBy !== pubkey || domain.catchAllPubkey === pubkey
+      if (given || admins.includes(pubkey) || (await repo.findMember(pubkey))) return
+      throw new Refusal(`${address} only receives mail until a member of this server invites its key`)
+    }
   }
   throw new Refusal(`${address} is not an address of the sender`)
 }

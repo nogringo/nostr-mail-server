@@ -66,6 +66,10 @@ export interface AbuseReport {
 // What any key sees of the server.
 export interface Account {
   admin: boolean
+  // It sends no mail and creates no address.
+  blocked: boolean
+  // Null for a key that is no member, and for an admin, who needs not be one.
+  membership: Membership | null
   // Where any key creates addresses for itself.
   sharedDomains: string[]
   // Those that deliver to this key and that it manages.
@@ -75,14 +79,34 @@ export interface Account {
   quotas: Quotas
 }
 
-export type QuotaName = 'addressesPerHour' | 'recipientsPerDay' | 'addressesPerIpPerHour' | 'recipientsPerIpPerHour'
+// A member sends mail from the addresses it creates, and invites others.
+export interface Membership {
+  joinedAt: string
+  // When it may start inviting.
+  invitesFrom: string
+  invited: Pick<Member, 'pubkey' | 'joinedAt'>[]
+}
 
-export const QUOTA_NAMES: QuotaName[] = [
+export interface Member {
+  pubkey: string
+  // The admin or the member who brought it in.
+  invitedBy: string
+  joinedAt: string
+}
+
+// With how many members it brought in, directly or not.
+export type AdminMember = Member & { broughtIn: number }
+
+export const QUOTA_NAMES = [
   'addressesPerHour',
   'recipientsPerDay',
   'addressesPerIpPerHour',
   'recipientsPerIpPerHour',
-]
+  'invitations',
+  'daysBeforeInviting',
+] as const
+
+export type QuotaName = (typeof QUOTA_NAMES)[number]
 
 // What the keys of the users may do, null for no limit. The admins have none.
 export type Quotas = Record<QuotaName, number | null>
@@ -151,6 +175,8 @@ export type SettingsChanges = Partial<Omit<ServerSettings, 'quotas'>> & { quotas
 
 export interface AdminOverview {
   domains: AdminDomain[]
+  // Oldest first.
+  members: AdminMember[]
   blockedKeys: BlockedKey[]
   settings: ServerSettings
   abuseReports: AbuseReport[]
@@ -249,6 +275,9 @@ export function createApi(
       const path = `${domainPath(name)}/deleted-addresses`
       await call('DELETE', localPart === undefined ? path : `${path}/${encodeURIComponent(localPart)}`)
     },
+    // An npub or hex key.
+    addMember: async (key: string): Promise<Member> =>
+      (await call('PUT', `/members/${encodeURIComponent(key)}`)).member,
     adminOverview: (): Promise<AdminOverview> => call('GET', '/admin/domains'),
     abuseMessage: async (id: number): Promise<Blob> => (await send('GET', `/admin/abuse-reports/${id}`)).blob(),
     deleteAbuseReport: async (id: number): Promise<void> => {
@@ -256,6 +285,9 @@ export function createApi(
     },
     blockKey: async (key: string): Promise<BlockedKey> =>
       (await call('PUT', `/admin/blocked-keys/${encodeURIComponent(key)}`)).blockedKey,
+    // Blocks the key and everyone it brought in.
+    blockBranch: async (pubkey: string): Promise<BlockedKey[]> =>
+      (await call('PUT', `/admin/blocked-keys/${pubkey}/branch`)).blockedKeys,
     unblockKey: async (pubkey: string): Promise<void> => {
       await call('DELETE', `/admin/blocked-keys/${pubkey}`)
     },

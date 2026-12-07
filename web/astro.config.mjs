@@ -13,6 +13,6 @@ export default defineConfig({
   build: { format: 'file' },
   vite: {
     plugins: [tailwindcss()],
-    server: { proxy: { '/account': api, '/domains/': api, '/admin/': api } },
+    server: { proxy: { '/account': api, '/domains/': api, '/members/': api, '/admin/': api } },
   },
 })

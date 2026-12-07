@@ -10,7 +10,7 @@
 {$SITE_HOST} {
 	encode
 
-	@api path /account /domains/* /admin/* /.well-known/nostr.json /nip05/* /healthz
+	@api path /account /domains/* /members/* /admin/* /.well-known/nostr.json /nip05/* /healthz
 	handle @api {
 		reverse_proxy server:3000
 	}
