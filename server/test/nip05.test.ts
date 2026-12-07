@@ -4,13 +4,11 @@ import { buildApp } from '../src/app.js'
 import {
   type App,
   apiConfig,
-  claim,
+  connectDomain,
   FakeDns,
   FakeRelayNetwork,
   MemoryDomainRepository,
   settingsStore,
-  signer,
-  verifyDomain,
 } from './helpers.js'
 
 const PUBKEY = 'a'.repeat(64)
@@ -18,10 +16,9 @@ const PUBKEY = 'a'.repeat(64)
 async function setup() {
   const repo = new MemoryDomainRepository()
   const app = buildApp(repo, apiConfig, new FakeDns(), new FakeRelayNetwork(), settingsStore(repo))
-  const owner = signer()
-  await verifyDomain(repo, 'example.com', owner.pubkey)
-  await repo.putAddress({ domain: 'example.com', localPart: 'alice', pubkeys: [PUBKEY], ownerPubkey: owner.pubkey })
-  return { repo, app, owner }
+  await connectDomain(repo, 'example.com')
+  await repo.putAddress({ domain: 'example.com', localPart: 'alice', pubkeys: [PUBKEY], createdBy: PUBKEY })
+  return { repo, app }
 }
 
 function lookup(app: App, host: string, query: string) {
@@ -41,8 +38,8 @@ test('a declared address resolves on its domain, with CORS open', async () => {
 })
 
 test('an address with several pubkeys resolves to none of them, and to its pubkey once it has one', async () => {
-  const { repo, app, owner } = await setup()
-  const team = { domain: 'example.com', localPart: 'team', ownerPubkey: owner.pubkey }
+  const { repo, app } = await setup()
+  const team = { domain: 'example.com', localPart: 'team', createdBy: PUBKEY }
   await repo.putAddress({ ...team, pubkeys: [PUBKEY, 'b'.repeat(64)] })
 
   const several = await lookup(app, 'example.com', '?name=team')
@@ -59,8 +56,8 @@ test('an address with several pubkeys resolves to none of them, and to its pubke
 
 test('_smtp resolves to the own key of each domain', async () => {
   const { repo, app } = await setup()
-  const other = await verifyDomain(repo, 'other.example', signer().pubkey)
-  const example = await repo.findVerifiedDomain('example.com')
+  const other = await connectDomain(repo, 'other.example')
+  const example = await repo.findDomain('example.com')
 
   const first = await lookup(app, 'example.com', '?name=_smtp')
   const second = await lookup(app, 'other.example', '?name=_smtp')
@@ -84,12 +81,12 @@ test('an npub local part resolves without a stored address', async () => {
 })
 
 test.each([{ private: true }, { enabled: false }])('an address with %j does not show its pubkey', async (settings) => {
-  const { repo, app, owner } = await setup()
+  const { repo, app } = await setup()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'shop',
     pubkeys: [PUBKEY],
-    ownerPubkey: owner.pubkey,
+    createdBy: PUBKEY,
     ...settings,
   })
 
@@ -113,11 +110,12 @@ test('an unknown name returns no names', async () => {
   await app.close()
 })
 
-test('a domain that is not verified resolves nothing', async () => {
+test('a domain that is not connected resolves nothing', async () => {
   const { repo, app } = await setup()
-  await repo.createDomain(claim('pending.example', PUBKEY))
+  await connectDomain(repo, 'removed.example')
+  await repo.deleteDomain('removed.example')
 
-  for (const host of ['pending.example', 'unknown.example', 'localhost']) {
+  for (const host of ['removed.example', 'unknown.example', 'localhost']) {
     for (const name of ['_smtp', npubEncode(PUBKEY), 'alice']) {
       expect((await lookup(app, host, `?name=${name}`)).json(), `${name}@${host}`).toEqual({ names: {} })
     }
@@ -126,24 +124,13 @@ test('a domain that is not verified resolves nothing', async () => {
   await app.close()
 })
 
-test('a suspended domain resolves nothing', async () => {
-  const { repo, app } = await setup()
-  await repo.suspendDomain('example.com')
-
-  for (const name of ['_smtp', npubEncode(PUBKEY), 'alice']) {
-    expect((await lookup(app, 'example.com', `?name=${name}`)).json(), name).toEqual({ names: {} })
-  }
-
-  await app.close()
-})
-
 test('a domain relayed by its own website resolves on its path, whatever the Host', async () => {
-  const { repo, app, owner } = await setup()
+  const { repo, app } = await setup()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'shop',
     pubkeys: [PUBKEY],
-    ownerPubkey: owner.pubkey,
+    createdBy: PUBKEY,
     private: true,
   })
   const relayed = (path: string) => app.inject({ method: 'GET', url: path, headers: { host: 'mail.example.org' } })

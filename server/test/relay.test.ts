@@ -35,9 +35,10 @@ async function setup(outbox?: Pick<Outbox, 'receive'>) {
     outbox ?? new Outbox(repo, network, new FakeBlobStore(), NO_DELIVERY, settings, domainConfig.mxHost, logger),
   )
   await app.ready()
-  const domain = await sendingDomain(repo, 'example.com', signer().pubkey)
+  const alice = signer()
+  const domain = await sendingDomain(repo, 'example.com', alice.pubkey)
   const socket = await app.injectWS('/')
-  return { repo, app, domain, socket }
+  return { repo, app, alice, domain, socket }
 }
 
 function exchange(socket: WebSocket, message: unknown): Promise<unknown> {
@@ -54,8 +55,8 @@ function giftWrap(tags: string[][], overrides: Partial<NostrEvent> = {}): NostrE
 }
 
 test('a wrap to a domain key is queued, and acknowledged', async () => {
-  const { repo, app, domain, socket } = await setup()
-  const wrap = outboundWrap(signer(), domain.bridgePubkey)
+  const { repo, app, alice, domain, socket } = await setup()
+  const wrap = outboundWrap(alice, domain.bridgePubkey)
 
   expect(await exchange(socket, ['EVENT', wrap])).toEqual(['OK', wrap.id, true, ''])
   expect(await exchange(socket, ['EVENT', wrap])).toEqual(['OK', wrap.id, true, ''])

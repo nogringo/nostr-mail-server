@@ -7,6 +7,7 @@ import {
   API_HOST,
   apiConfig,
   authorization,
+  connectDomain,
   FakeDns,
   FakeRelayNetwork,
   fakeNip05,
@@ -17,76 +18,55 @@ import {
   settingsStore,
   signer,
   testSettings,
-  verifyDomain,
 } from './helpers.js'
 
 function setup() {
   const repo = new MemoryDomainRepository()
+  const admin = signer()
   const dns = new FakeDns()
   const nip05: Nip05Answers = {}
   const network = new FakeRelayNetwork()
-  const app = buildApp(repo, apiConfig, dns, network, settingsStore(repo, { openRegistration: true }), {
-    nip05Lookup: fakeNip05(nip05),
-  })
-  return { repo, dns, nip05, network, app }
-}
-
-function publishOwnership(dns: FakeDns, domain: string, value: string) {
-  dns.txtRecords.set(`_nostr-mail.${domain}`, [...(dns.txtRecords.get(`_nostr-mail.${domain}`) ?? []), value])
+  const config = { ...apiConfig, adminPubkeys: [admin.pubkey] }
+  const app = buildApp(repo, config, dns, network, settingsStore(repo), { nip05Lookup: fakeNip05(nip05) })
+  return { repo, admin, dns, nip05, network, app }
 }
 
 function recordOf(body: { domain: { records: { id: string }[] } }, id: string) {
   return body.domain.records.find((record) => record.id === id)
 }
 
-function ownershipValue(body: { domain: { records: { id: string; value: string }[] } }): string {
-  const record = body.domain.records.find((record) => record.id === 'ownership')
-  if (!record) throw new Error('The ownership record is missing')
-  return record.value
-}
+test('PUT connects a domain, in service at once, and returns the records to publish', async () => {
+  const { repo, app, admin } = setup()
 
-test('PUT claims a domain and returns the records to publish', async () => {
-  const { repo, app } = setup()
-  const alice = signer()
-
-  const response = await request(app, alice, 'PUT', '/domains/Example.com')
+  const response = await request(app, admin, 'PUT', '/domains/Example.com')
 
   expect(response.statusCode).toBe(201)
   const { domain } = response.json()
-  expect(domain.domain).toBe('example.com')
-  expect(domain.verifiedAt).toBeNull()
+  expect(domain).toMatchObject({ domain: 'example.com', checkedAt: null, shared: false, catchAllPubkey: null })
   expect(domain.blossomServers).toEqual(testSettings.blossomServers)
-  expect(domain.records.map((record: { id: string }) => record.id)).toEqual([
-    'ownership',
-    'mx',
-    'nip05',
-    'spf',
-    'dkim',
-    'dmarc',
-  ])
-  expect(domain.records.map((record: { check: unknown }) => record.check)).toEqual([null, null, null, null, null, null])
-  expect(ownershipValue(response.json())).toMatch(/^nostr-mail-verification=[0-9a-f]{32}$/)
+  expect(domain.records.map((record: { id: string }) => record.id)).toEqual(['mx', 'nip05', 'spf', 'dkim', 'dmarc'])
+  expect(domain.records.map((record: { check: unknown }) => record.check)).toEqual(Array(5).fill(null))
 
-  const stored = await repo.findDomain('example.com', alice.pubkey)
-  const dkim = domain.records.find((record: { id: string }) => record.id === 'dkim')
-  expect(dkim.value).toBe(`v=DKIM1; k=rsa; p=${stored?.dkimPublicKey}`)
+  const stored = await repo.findDomain('example.com')
+  expect(recordOf(response.json(), 'dkim')).toMatchObject({ value: `v=DKIM1; k=rsa; p=${stored?.dkimPublicKey}` })
   expect(stored?.bridgePubkey).toBe(getPublicKey(Buffer.from(stored?.bridgePrivateKey ?? '', 'hex')))
+  const nip05 = await app.inject({ method: 'GET', url: '/nip05/example.com?name=_smtp' })
+  expect(nip05.json()).toEqual({ names: { _smtp: stored?.bridgePubkey } })
 
   await app.close()
 })
 
-test('the private keys are never returned', async () => {
-  const { repo, app } = setup()
-  const alice = signer()
+test('the private keys are never returned with a domain', async () => {
+  const { repo, app, admin } = setup()
 
-  const created = await request(app, alice, 'PUT', '/domains/example.com')
-  const listed = await request(app, alice, 'GET', '/domains')
-  const stored = await repo.findDomain('example.com', alice.pubkey)
+  const created = await request(app, admin, 'PUT', '/domains/example.com')
+  const read = await request(app, admin, 'GET', '/domains/example.com')
+  const stored = await repo.findDomain('example.com')
   const dkimPrivateKey = stored?.dkimPrivateKey ?? ''
 
   expect(dkimPrivateKey).toMatch(/^-----BEGIN PRIVATE KEY-----/)
   expect(stored?.bridgePrivateKey).toMatch(/^[0-9a-f]{64}$/)
-  for (const response of [created, listed]) {
+  for (const response of [created, read]) {
     expect(response.body).not.toContain('PRIVATE KEY')
     expect(response.body).not.toContain(dkimPrivateKey.split('\n')[1])
     expect(response.body).not.toContain(stored?.bridgePrivateKey)
@@ -95,23 +75,25 @@ test('the private keys are never returned', async () => {
   await app.close()
 })
 
-test('PUT again by the same key returns the same claim with 200', async () => {
-  const { app } = setup()
-  const alice = signer()
+test('PUT again, by any admin, returns the same domain with 200', async () => {
+  const repo = new MemoryDomainRepository()
+  const [alice, bob] = [signer(), signer()]
+  const config = { ...apiConfig, adminPubkeys: [alice.pubkey, bob.pubkey] }
+  const app = buildApp(repo, config, new FakeDns(), new FakeRelayNetwork(), settingsStore(repo))
 
   const first = await request(app, alice, 'PUT', '/domains/example.com')
-  const second = await request(app, alice, 'PUT', '/domains/example.com')
+  const second = await request(app, bob, 'PUT', '/domains/example.com')
 
   expect(second.statusCode).toBe(200)
-  expect(ownershipValue(second.json())).toBe(ownershipValue(first.json()))
+  expect(second.json()).toEqual(first.json())
 
   await app.close()
 })
 
 test('PUT rejects an invalid domain', async () => {
-  const { app } = setup()
+  const { app, admin } = setup()
 
-  const response = await request(app, signer(), 'PUT', '/domains/localhost')
+  const response = await request(app, admin, 'PUT', '/domains/localhost')
 
   expect(response.statusCode).toBe(400)
   expect(response.json()).toEqual({ error: 'invalid_domain' })
@@ -119,243 +101,83 @@ test('PUT rejects an invalid domain', async () => {
   await app.close()
 })
 
-test('two keys can claim the same domain with different tokens and keys', async () => {
-  const { repo, app } = setup()
-  const alice = signer()
-  const bob = signer()
+test.each([
+  ['PUT', ''],
+  ['GET', ''],
+  ['DELETE', ''],
+  ['POST', '/check'],
+  ['PUT', '/nip05'],
+  ['PUT', '/shared'],
+  ['PUT', '/catch-all'],
+  ['GET', '/key'],
+  ['PUT', '/key'],
+] as const)('%s /domains/:domain%s is for the admins only, and needs a connected domain', async (method, route) => {
+  const { repo, app, admin } = setup()
+  const before = await connectDomain(repo, 'example.com')
 
-  const aliceClaim = await request(app, alice, 'PUT', '/domains/example.com')
-  const bobClaim = await request(app, bob, 'PUT', '/domains/example.com')
+  const refused = await request(app, signer(), method, `/domains/example.com${route}`)
+  const refusedNew = await request(app, signer(), method, `/domains/new.example${route}`)
 
-  expect(bobClaim.statusCode).toBe(201)
-  expect(ownershipValue(bobClaim.json())).not.toBe(ownershipValue(aliceClaim.json()))
-  expect((await repo.findDomain('example.com', bob.pubkey))?.bridgePubkey).not.toBe(
-    (await repo.findDomain('example.com', alice.pubkey))?.bridgePubkey,
-  )
+  for (const response of [refused, refusedNew]) {
+    expect(response.statusCode).toBe(403)
+    expect(response.json()).toEqual({ error: 'not_admin' })
+  }
+  expect([...repo.domains.values()]).toEqual([before])
+  if (method !== 'PUT' || route !== '') {
+    const unknown = await request(app, admin, method, `/domains/new.example${route}`)
+    expect(unknown.statusCode).toBe(404)
+    expect(unknown.json()).toEqual({ error: 'domain_not_found' })
+  }
 
   await app.close()
 })
 
-test('GET /domains lists only the caller claims', async () => {
-  const { app } = setup()
-  const alice = signer()
-  const bob = signer()
-  await request(app, alice, 'PUT', '/domains/b.example')
-  await request(app, alice, 'PUT', '/domains/a.example')
-  await request(app, bob, 'PUT', '/domains/c.example')
+test('check stores what the DNS records show, and publishes the lists of the domain key', async () => {
+  const { repo, dns, network, app, admin } = setup()
+  await request(app, admin, 'PUT', '/domains/example.com')
+  expect(network.published).toHaveLength(0)
+  dns.mxRecords.set('example.com', [{ exchange: apiConfig.mxHost, priority: 10 }])
 
-  const response = await request(app, alice, 'GET', '/domains')
+  const response = await request(app, admin, 'POST', '/domains/example.com/check')
 
   expect(response.statusCode).toBe(200)
-  expect(response.json().domains.map((domain: { domain: string }) => domain.domain)).toEqual(['a.example', 'b.example'])
-  expect(response.json().canClaim).toBe(true)
-
-  await app.close()
-})
-
-function closedSetup() {
-  const repo = new MemoryDomainRepository()
-  const admin = signer()
-  const app = buildApp(
-    repo,
-    { ...apiConfig, adminPubkeys: [admin.pubkey] },
-    new FakeDns(),
-    new FakeRelayNetwork(),
-    settingsStore(repo),
-  )
-  return { repo, app, admin }
-}
-
-test('while registration is closed only the admins and the allowed keys connect a domain', async () => {
-  const { repo, app, admin } = closedSetup()
-  const alice = signer()
-  const stranger = signer()
-  await repo.allowKey(alice.pubkey)
-
-  const refused = await request(app, stranger, 'PUT', '/domains/stranger.example')
-  const allowed = await request(app, alice, 'PUT', '/domains/alice.example')
-  const byAdmin = await request(app, admin, 'PUT', '/domains/admin.example')
-
-  expect(refused.statusCode).toBe(403)
-  expect(refused.json()).toEqual({ error: 'not_allowed' })
-  expect(await repo.findDomain('stranger.example', stranger.pubkey)).toBeNull()
-  expect([allowed.statusCode, byAdmin.statusCode]).toEqual([201, 201])
-
-  await app.close()
-})
-
-test('GET /domains tells whether the key can connect a domain', async () => {
-  const { repo, app, admin } = closedSetup()
-  const alice = signer()
-  await repo.allowKey(alice.pubkey)
-
-  const answers = await Promise.all(
-    [signer(), alice, admin].map(async (user) => (await request(app, user, 'GET', '/domains')).json().canClaim),
-  )
-
-  expect(answers).toEqual([false, true, true])
-
-  await app.close()
-})
-
-test('a key no longer allowed keeps its claims but makes no new one', async () => {
-  const { repo, app } = closedSetup()
-  const alice = signer()
-  await repo.allowKey(alice.pubkey)
-  await request(app, alice, 'PUT', '/domains/alice.example')
-  await repo.disallowKey(alice.pubkey)
-
-  const again = await request(app, alice, 'PUT', '/domains/alice.example')
-  const other = await request(app, alice, 'PUT', '/domains/other.example')
-  const listed = await request(app, alice, 'GET', '/domains')
-
-  expect(again.statusCode).toBe(200)
-  expect(other.statusCode).toBe(403)
-  expect(listed.json().domains.map((domain: { domain: string }) => domain.domain)).toEqual(['alice.example'])
-
-  await app.close()
-})
-
-test('GET /domains/:domain hides the claims of other keys', async () => {
-  const { app } = setup()
-  await request(app, signer(), 'PUT', '/domains/example.com')
-
-  const response = await request(app, signer(), 'GET', '/domains/example.com')
-
-  expect(response.statusCode).toBe(404)
-  expect(response.json()).toEqual({ error: 'domain_not_found' })
-
-  await app.close()
-})
-
-test('check verifies the domain once the ownership record is published', async () => {
-  const { dns, app } = setup()
-  const alice = signer()
-  const created = await request(app, alice, 'PUT', '/domains/example.com')
-
-  const before = await request(app, alice, 'POST', '/domains/example.com/check')
-  expect(before.statusCode).toBe(200)
-  expect(before.json().domain.verifiedAt).toBeNull()
-  expect(before.json().domain.checkedAt).toBeTypeOf('string')
-  expect(before.json().domain.records[0].check).toEqual({ status: 'missing', found: [] })
-
-  publishOwnership(dns, 'example.com', ownershipValue(created.json()))
-  const after = await request(app, alice, 'POST', '/domains/example.com/check')
-
-  expect(after.statusCode).toBe(200)
-  expect(after.json().domain.verifiedAt).toBeTypeOf('string')
-  expect(after.json().domain.records[0].check.status).toBe('ok')
-  expect(after.json().domain.records[1].check.status).toBe('missing')
-
-  await app.close()
-})
-
-test('a check that finds the domain verified publishes the lists of its key', async () => {
-  const { repo, dns, network, app } = setup()
-  const alice = signer()
-  const created = await request(app, alice, 'PUT', '/domains/example.com')
-  await request(app, alice, 'POST', '/domains/example.com/check')
-  expect(network.published).toHaveLength(0)
-
-  publishOwnership(dns, 'example.com', ownershipValue(created.json()))
-  await request(app, alice, 'POST', '/domains/example.com/check')
-
-  const claim = await repo.findDomain('example.com', alice.pubkey)
+  expect(response.json().domain.checkedAt).toBeTypeOf('string')
+  expect(recordOf(response.json(), 'mx')).toMatchObject({ check: { status: 'ok' } })
+  expect(recordOf(response.json(), 'spf')).toMatchObject({ check: { status: 'missing', found: [] } })
+  const stored = await repo.findDomain('example.com')
   expect(network.published.map(({ event }) => event.kind)).toEqual([10002, 10050, 10063, 11708])
   for (const { relays, event, authPubkey } of network.published) {
     expect(relays).toEqual(['wss://indexer.example.org/'])
-    expect(event.pubkey).toBe(claim?.bridgePubkey)
+    expect(event.pubkey).toBe(stored?.bridgePubkey)
     expect(verifyEvent(event)).toBe(true)
-    expect(authPubkey).toBe(claim?.bridgePubkey)
+    expect(authPubkey).toBe(stored?.bridgePubkey)
   }
   expect(network.published[0].event.tags).toEqual([['r', apiConfig.relayUrl, 'read']])
   expect(network.published[1].event.tags).toEqual([['relay', apiConfig.relayUrl]])
   expect(network.published[2].event.tags).toEqual([['server', apiConfig.blossomUrl]])
+  await app.close()
 })
 
 test('a check still succeeds when the lists cannot be published', async () => {
-  const { dns, network, app } = setup()
-  const alice = signer()
-  const created = await request(app, alice, 'PUT', '/domains/example.com')
+  const { network, app, admin } = setup()
+  await request(app, admin, 'PUT', '/domains/example.com')
   network.down.add('wss://indexer.example.org/')
 
-  publishOwnership(dns, 'example.com', ownershipValue(created.json()))
-  const response = await request(app, alice, 'POST', '/domains/example.com/check')
+  const response = await request(app, admin, 'POST', '/domains/example.com/check')
 
   expect(response.statusCode).toBe(200)
-  expect(response.json().domain.verifiedAt).toBeTypeOf('string')
-})
-
-test('verification sticks when a later check fails to find the record', async () => {
-  const { dns, app } = setup()
-  const alice = signer()
-  const created = await request(app, alice, 'PUT', '/domains/example.com')
-  publishOwnership(dns, 'example.com', ownershipValue(created.json()))
-  const verified = await request(app, alice, 'POST', '/domains/example.com/check')
-
-  dns.txtRecords.clear()
-  const later = await request(app, alice, 'POST', '/domains/example.com/check')
-
-  expect(later.json().domain.verifiedAt).toBe(verified.json().domain.verifiedAt)
-  expect(later.json().domain.records[0].check.status).toBe('missing')
-
+  expect(response.json().domain.checkedAt).toBeTypeOf('string')
   await app.close()
 })
 
-test('the key that verifies a domain drops the other claims on it', async () => {
-  const { repo, dns, app } = setup()
-  const alice = signer()
-  const bob = signer()
-  const aliceClaim = await request(app, alice, 'PUT', '/domains/example.com')
-  await request(app, bob, 'PUT', '/domains/example.com')
-
-  publishOwnership(dns, 'example.com', ownershipValue(aliceClaim.json()))
-  await request(app, alice, 'POST', '/domains/example.com/check')
-
-  expect(await repo.findDomain('example.com', bob.pubkey)).toBeNull()
-  expect((await request(app, bob, 'GET', '/domains/example.com')).statusCode).toBe(404)
-
-  await app.close()
-})
-
-test('a new key that proves control of the DNS takes the domain over', async () => {
-  const { repo, dns, app } = setup()
-  const alice = signer()
-  const bob = signer()
-  const aliceClaim = await request(app, alice, 'PUT', '/domains/example.com')
-  publishOwnership(dns, 'example.com', ownershipValue(aliceClaim.json()))
-  await request(app, alice, 'POST', '/domains/example.com/check')
-
-  const bobClaim = await request(app, bob, 'PUT', '/domains/example.com')
-  expect(bobClaim.statusCode).toBe(201)
-  dns.txtRecords.set('_nostr-mail.example.com', [ownershipValue(bobClaim.json())])
-  const taken = await request(app, bob, 'POST', '/domains/example.com/check')
-
-  expect(taken.json().domain.verifiedAt).toBeTypeOf('string')
-  expect(await repo.findDomain('example.com', alice.pubkey)).toBeNull()
-
-  await app.close()
-})
-
-test('check of an unknown claim returns 404', async () => {
-  const { app } = setup()
-
-  const response = await request(app, signer(), 'POST', '/domains/example.com/check')
-
-  expect(response.statusCode).toBe(404)
-
-  await app.close()
-})
-
-test('the owner serves NIP-05 from their own website, then _smtp is checked instead of the A record', async () => {
-  const { repo, dns, nip05, app } = setup()
-  const alice = signer()
-  await request(app, alice, 'PUT', '/domains/example.com')
-  const bridgePubkey = (await repo.findDomain('example.com', alice.pubkey))?.bridgePubkey ?? ''
+test('NIP-05 served by the website of the domain has _smtp checked instead of the A record', async () => {
+  const { repo, dns, nip05, app, admin } = setup()
+  await request(app, admin, 'PUT', '/domains/example.com')
+  const bridgePubkey = (await repo.findDomain('example.com'))?.bridgePubkey ?? ''
   dns.addressRecords.set('example.com', [apiConfig.publicIpv4])
   nip05['_smtp@example.com'] = { pubkey: bridgePubkey }
 
-  const owner = await request(app, alice, 'PUT', '/domains/example.com/nip05', { nip05: 'owner' })
+  const owner = await request(app, admin, 'PUT', '/domains/example.com/nip05', { nip05: 'owner' })
 
   expect(owner.statusCode).toBe(200)
   expect(owner.json().domain.nip05).toBe('owner')
@@ -366,7 +188,7 @@ test('the owner serves NIP-05 from their own website, then _smtp is checked inst
     check: { status: 'ok', found: [bridgePubkey] },
   })
 
-  const server = await request(app, alice, 'PUT', '/domains/example.com/nip05', { nip05: 'server' })
+  const server = await request(app, admin, 'PUT', '/domains/example.com/nip05', { nip05: 'server' })
 
   expect(server.json().domain.nip05).toBe('server')
   expect(recordOf(server.json(), 'nip05')).toMatchObject({
@@ -378,83 +200,50 @@ test('the owner serves NIP-05 from their own website, then _smtp is checked inst
   await app.close()
 })
 
-test('the NIP-05 host is server or owner, set by the key of an unsuspended claim', async () => {
-  const { repo, app } = setup()
-  const alice = signer()
-  await request(app, alice, 'PUT', '/domains/example.com')
+test('the NIP-05 host is server or owner', async () => {
+  const { repo, app, admin } = setup()
+  await connectDomain(repo, 'example.com')
 
-  const invalid = await request(app, alice, 'PUT', '/domains/example.com/nip05', { nip05: 'elsewhere' })
-  const other = await request(app, signer(), 'PUT', '/domains/example.com/nip05', { nip05: 'owner' })
-  await repo.suspendDomain('example.com')
-  const suspended = await request(app, alice, 'PUT', '/domains/example.com/nip05', { nip05: 'owner' })
+  const invalid = await request(app, admin, 'PUT', '/domains/example.com/nip05', { nip05: 'elsewhere' })
 
   expect(invalid.statusCode).toBe(400)
   expect(invalid.json()).toEqual({ error: 'invalid_nip05' })
-  expect(other.statusCode).toBe(404)
-  expect(suspended.statusCode).toBe(403)
-  expect(await repo.findDomain('example.com', alice.pubkey)).toMatchObject({ nip05: 'server', checkedAt: null })
+  expect(await repo.findDomain('example.com')).toMatchObject({ nip05: 'server', checkedAt: null })
 
   await app.close()
 })
 
-test('a suspended domain shows to its owner, cannot be checked nor claimed by another key', async () => {
-  const { repo, app } = setup()
-  const alice = signer()
-  await request(app, alice, 'PUT', '/domains/example.com')
-  const suspension = await repo.suspendDomain('example.com')
+test('an admin reads the nsec of the domain key', async () => {
+  const { repo, app, admin } = setup()
+  const created = await request(app, admin, 'PUT', '/domains/example.com')
 
-  const listed = await request(app, alice, 'GET', '/domains')
-  const again = await request(app, alice, 'PUT', '/domains/example.com')
-  const check = await request(app, alice, 'POST', '/domains/example.com/check')
-  const other = await request(app, signer(), 'PUT', '/domains/example.com')
+  const response = await request(app, admin, 'GET', '/domains/example.com/key')
 
-  expect(listed.json().domains[0].suspendedAt).toBe(suspension.suspendedAt)
-  expect(again.statusCode).toBe(200)
-  expect(again.json().domain.suspendedAt).toBe(suspension.suspendedAt)
-  expect(check.statusCode).toBe(403)
-  expect(check.json()).toEqual({ error: 'domain_suspended' })
-  expect(other.statusCode).toBe(403)
-  expect(other.json()).toEqual({ error: 'domain_suspended' })
-  expect(await repo.findDomain('example.com', alice.pubkey)).toMatchObject({ checkedAt: null })
-
-  await app.close()
-})
-
-test('the owner reads the nsec of the domain key, no other key can', async () => {
-  const { repo, app } = setup()
-  const alice = signer()
-  const created = await request(app, alice, 'PUT', '/domains/example.com')
-
-  const response = await request(app, alice, 'GET', '/domains/example.com/key')
-  const other = await request(app, signer(), 'GET', '/domains/example.com/key')
-
-  const stored = await repo.findDomain('example.com', alice.pubkey)
+  const stored = await repo.findDomain('example.com')
   expect(created.json().domain.bridgePubkey).toBe(stored?.bridgePubkey)
   expect(response.statusCode).toBe(200)
   expect(response.headers['cache-control']).toBe('no-store')
   expect(response.json()).toEqual({ nsec: nsecEncode(hexToBytes(stored?.bridgePrivateKey ?? '')) })
-  expect(other.statusCode).toBe(404)
 
   await app.close()
 })
 
-test('the owner replaces the domain key with an nsec, whose lists are published at once', async () => {
-  const { repo, network, app } = setup()
-  const alice = signer()
-  const verified = await verifyDomain(repo, 'example.com', alice.pubkey)
+test('an admin replaces the domain key with an nsec, whose lists are published at once', async () => {
+  const { repo, network, app, admin } = setup()
+  const domain = await connectDomain(repo, 'example.com')
   await repo.addOutboundMessage({
     wrapId: 'queued',
-    bridgePubkey: verified.bridgePubkey,
-    wrap: outboundWrap(signer(), verified.bridgePubkey),
+    bridgePubkey: domain.bridgePubkey,
+    wrap: outboundWrap(signer(), domain.bridgePubkey),
     recipients: ['bob@remote.example'],
   })
   const replacement = signer()
 
-  const response = await request(app, alice, 'PUT', '/domains/example.com/key', { nsec: nsecEncode(replacement.sk) })
+  const response = await request(app, admin, 'PUT', '/domains/example.com/key', { nsec: nsecEncode(replacement.sk) })
 
   expect(response.statusCode).toBe(200)
   expect(response.json().domain.bridgePubkey).toBe(replacement.pubkey)
-  expect(await repo.findDomain('example.com', alice.pubkey)).toMatchObject({
+  expect(await repo.findDomain('example.com')).toMatchObject({
     bridgePubkey: replacement.pubkey,
     bridgePrivateKey: bytesToHex(replacement.sk),
   })
@@ -475,34 +264,18 @@ test('the owner replaces the domain key with an nsec, whose lists are published 
   await app.close()
 })
 
-test('an unverified claim takes a new key without publishing its lists', async () => {
-  const { repo, network, app } = setup()
-  const alice = signer()
-  await request(app, alice, 'PUT', '/domains/example.com')
-  const replacement = signer()
-
-  const response = await request(app, alice, 'PUT', '/domains/example.com/key', { nsec: nsecEncode(replacement.sk) })
-
-  expect(response.statusCode).toBe(200)
-  expect((await repo.findDomain('example.com', alice.pubkey))?.bridgePubkey).toBe(replacement.pubkey)
-  expect(network.published).toEqual([])
-
-  await app.close()
-})
-
-test('the domain key cannot become a bad nsec, the owner key or the key of another domain', async () => {
-  const { repo, app } = setup()
-  const alice = signer()
-  await request(app, alice, 'PUT', '/domains/example.com')
-  const other = await verifyDomain(repo, 'other.example', signer().pubkey)
-  const before = await repo.findDomain('example.com', alice.pubkey)
-  const put = (payload?: object) => request(app, alice, 'PUT', '/domains/example.com/key', payload)
+test('the domain key cannot become a bad nsec, the key of an admin or of another domain', async () => {
+  const { repo, app, admin } = setup()
+  await request(app, admin, 'PUT', '/domains/example.com')
+  const other = await connectDomain(repo, 'other.example')
+  const before = await repo.findDomain('example.com')
+  const put = (payload?: object) => request(app, admin, 'PUT', '/domains/example.com/key', payload)
 
   const answers = [
     await put(),
     await put({ nsec: 'nsec1nope' }),
-    await put({ nsec: npubEncode(alice.pubkey) }),
-    await put({ nsec: nsecEncode(alice.sk) }),
+    await put({ nsec: npubEncode(admin.pubkey) }),
+    await put({ nsec: nsecEncode(admin.sk) }),
     await put({ nsec: nsecEncode(hexToBytes(other.bridgePrivateKey)) }),
   ]
 
@@ -510,64 +283,43 @@ test('the domain key cannot become a bad nsec, the owner key or the key of anoth
     [400, 'invalid_nsec'],
     [400, 'invalid_nsec'],
     [400, 'invalid_nsec'],
-    [400, 'owner_key'],
+    [400, 'admin_key'],
     [409, 'key_in_use'],
   ])
-  expect(await repo.findDomain('example.com', alice.pubkey)).toEqual(before)
+  expect(await repo.findDomain('example.com')).toEqual(before)
 
   await app.close()
 })
 
-test('giving the current key again changes nothing, a suspended domain keeps its key', async () => {
-  const { repo, network, app } = setup()
-  const alice = signer()
-  const verified = await verifyDomain(repo, 'example.com', alice.pubkey)
-  await repo.addOutboundMessage({ wrapId: 'refused', bridgePubkey: verified.bridgePubkey, refusal: 'No' })
-  const current = { nsec: nsecEncode(hexToBytes(verified.bridgePrivateKey)) }
+test('giving the current key again changes nothing', async () => {
+  const { repo, network, app, admin } = setup()
+  const domain = await connectDomain(repo, 'example.com')
+  await repo.addOutboundMessage({ wrapId: 'refused', bridgePubkey: domain.bridgePubkey, refusal: 'No' })
 
-  const same = await request(app, alice, 'PUT', '/domains/example.com/key', current)
-  await repo.suspendDomain('example.com')
-  const suspended = await request(app, alice, 'PUT', '/domains/example.com/key', { nsec: nsecEncode(signer().sk) })
-  const read = await request(app, alice, 'GET', '/domains/example.com/key')
-  const unknown = await request(app, signer(), 'PUT', '/domains/example.com/key', current)
+  const same = await request(app, admin, 'PUT', '/domains/example.com/key', {
+    nsec: nsecEncode(hexToBytes(domain.bridgePrivateKey)),
+  })
 
   expect(same.statusCode).toBe(200)
-  expect(same.json().domain.bridgePubkey).toBe(verified.bridgePubkey)
+  expect(same.json().domain.bridgePubkey).toBe(domain.bridgePubkey)
   expect(repo.outbound.has('refused')).toBe(true)
   expect(network.published).toEqual([])
-  expect(suspended.statusCode).toBe(403)
-  expect(suspended.json()).toEqual({ error: 'domain_suspended' })
-  expect(read.json()).toEqual(current)
-  expect(unknown.statusCode).toBe(404)
-  expect(await repo.findDomain('example.com', alice.pubkey)).toEqual(verified)
+  expect(await repo.findDomain('example.com')).toEqual(domain)
 
   await app.close()
 })
 
-test('DELETE releases the claim', async () => {
-  const { app } = setup()
-  const alice = signer()
-  await request(app, alice, 'PUT', '/domains/example.com')
+test('DELETE removes the domain, which stays known as once served', async () => {
+  const { repo, app, admin } = setup()
+  await request(app, admin, 'PUT', '/domains/example.com')
 
-  const deleted = await request(app, alice, 'DELETE', '/domains/example.com')
-  const again = await request(app, alice, 'DELETE', '/domains/example.com')
+  const deleted = await request(app, admin, 'DELETE', '/domains/example.com')
+  const again = await request(app, admin, 'DELETE', '/domains/example.com')
 
   expect(deleted.statusCode).toBe(204)
   expect(again.statusCode).toBe(404)
-  expect((await request(app, alice, 'GET', '/domains/example.com')).statusCode).toBe(404)
-
-  await app.close()
-})
-
-test('DELETE does not touch the claim of another key', async () => {
-  const { repo, app } = setup()
-  const alice = signer()
-  await request(app, alice, 'PUT', '/domains/example.com')
-
-  const response = await request(app, signer(), 'DELETE', '/domains/example.com')
-
-  expect(response.statusCode).toBe(404)
-  expect(await repo.findDomain('example.com', alice.pubkey)).not.toBeNull()
+  expect(await repo.findDomain('example.com')).toBeNull()
+  expect(await repo.hasServedDomain('example.com')).toBe(true)
 
   await app.close()
 })
@@ -575,7 +327,7 @@ test('DELETE does not touch the claim of another key', async () => {
 test('requests without NIP-98 auth are refused', async () => {
   const { app } = setup()
 
-  const response = await app.inject({ method: 'GET', url: '/domains', headers: { host: API_HOST } })
+  const response = await app.inject({ method: 'GET', url: '/domains/example.com', headers: { host: API_HOST } })
 
   expect(response.statusCode).toBe(401)
   expect(response.headers['www-authenticate']).toBe('Nostr')
@@ -656,11 +408,11 @@ test.each([
 
 test('a token is taken once', async () => {
   const { app } = setup()
-  const headers = { host: API_HOST, authorization: authorization(alice.sk, { method: 'GET', path: '/domains' }) }
+  const headers = { host: API_HOST, authorization: authorization(alice.sk, { method: 'GET', path: '/account' }) }
 
-  const first = await app.inject({ method: 'GET', url: '/domains', headers })
-  const again = await app.inject({ method: 'GET', url: '/domains', headers })
-  const fresh = await request(app, alice, 'GET', '/domains')
+  const first = await app.inject({ method: 'GET', url: '/account', headers })
+  const again = await app.inject({ method: 'GET', url: '/account', headers })
+  const fresh = await request(app, alice, 'GET', '/account')
 
   expect(first.statusCode).toBe(200)
   expect(again.statusCode).toBe(401)
@@ -674,7 +426,7 @@ test('a repository failure returns 500 without leaking the error', async () => {
   const { repo, app } = setup()
   repo.fail = true
 
-  const response = await request(app, signer(), 'GET', '/domains')
+  const response = await request(app, signer(), 'GET', '/account')
 
   expect(response.statusCode).toBe(500)
   expect(response.json()).toEqual({ error: 'internal_error' })

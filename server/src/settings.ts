@@ -66,10 +66,6 @@ export function parseSettingsChanges(body: unknown): { changes: SettingsChanges 
 
   const input = body as Record<string, unknown>
   const changes: SettingsChanges = {}
-  if ('openRegistration' in input) {
-    if (typeof input.openRegistration !== 'boolean') return { error: 'invalid_open_registration' }
-    changes.openRegistration = input.openRegistration
-  }
   for (const [name, largest, error] of SIZE_SETTINGS) {
     if (!(name in input)) continue
 

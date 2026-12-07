@@ -1,6 +1,6 @@
-import { type ComponentType, useEffect, useState } from 'react'
+import { type ComponentType, useEffect, useState, useSyncExternalStore } from 'react'
 import { LOCALES, type Locale, LocaleContext, localize, MESSAGES } from '../i18n'
-import { isKnownAdmin } from '../lib/admins'
+import { isKnownAdmin, subscribeToAdmins } from '../lib/admins'
 import { listAccounts, restoreSession, type Signer, signOut, switchAccount } from '../lib/signer'
 import AccountMenu from './AccountMenu'
 import Admin from './Admin'
@@ -12,24 +12,27 @@ import { useHash } from './Tabs'
 import { LanguageLink } from './ui'
 
 interface View {
-  area: 'domains' | 'admin'
+  area: 'addresses' | 'admin'
   Page: ComponentType<{ signer: Signer }>
   // Picks which of the signed-in accounts opens the page.
   prefer?: (pubkey: string) => boolean
 }
 
 const VIEWS: Record<'dashboard' | 'connect' | 'domain' | 'admin', View> = {
-  dashboard: { area: 'domains', Page: Dashboard },
-  connect: { area: 'domains', Page: Connect },
-  domain: { area: 'domains', Page: DomainPage },
+  dashboard: { area: 'addresses', Page: Dashboard },
+  connect: { area: 'admin', Page: Connect, prefer: isKnownAdmin },
+  domain: { area: 'admin', Page: DomainPage, prefer: isKnownAdmin },
   admin: { area: 'admin', Page: Admin, prefer: isKnownAdmin },
 }
+
+const hasAdminAccount = () => listAccounts().some((account) => isKnownAdmin(account.pubkey))
 
 export default function App({ view, locale }: { view: keyof typeof VIEWS; locale: Locale }) {
   const [signer, setSigner] = useState<Signer | null>(null)
   const [restoring, setRestoring] = useState(true)
   const [adding, setAdding] = useState(false)
   const hash = useHash()
+  const linksAdmin = useSyncExternalStore(subscribeToAdmins, hasAdminAccount)
   const { area, Page, prefer } = VIEWS[view]
   const t = MESSAGES[locale]
 
@@ -60,10 +63,10 @@ export default function App({ view, locale }: { view: keyof typeof VIEWS; locale
           </a>
           {signer && (
             <nav aria-label={t.app.nav} className="order-last flex w-full gap-x-5 text-sm sm:order-none sm:w-auto">
-              <NavLink href={localize('/dashboard', locale)} current={area === 'domains'}>
-                {t.common.yourDomains}
+              <NavLink href={localize('/dashboard', locale)} current={area === 'addresses'}>
+                {t.common.yourAddresses}
               </NavLink>
-              {(area === 'admin' || listAccounts().some((account) => isKnownAdmin(account.pubkey))) && (
+              {(area === 'admin' || linksAdmin) && (
                 <NavLink href={localize('/admin', locale)} current={area === 'admin'}>
                   {t.app.admin}
                 </NavLink>

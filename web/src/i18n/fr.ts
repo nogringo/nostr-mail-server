@@ -9,31 +9,33 @@ const fr: Messages = {
 
   pages: {
     index: {
-      title: 'Nostr Mail pour votre domaine',
-      description: 'Connectez un domaine qui vous appartient et recevez ses e-mails dans Nostr Mail.',
+      title: 'Nostr Mail, une adresse e-mail pour votre npub',
+      description: 'Créez des adresses e-mail pour votre clé Nostr, et lisez et envoyez leurs e-mails dans Nostr Mail.',
     },
     dashboard: {
-      title: 'Vos domaines sur Nostr Mail',
-      description: 'Les domaines que vous avez connectés à Nostr Mail.',
+      title: 'Vos adresses sur Nostr Mail',
+      description: 'Les adresses e-mail distribuées à votre clé Nostr.',
     },
     connect: {
       title: 'Connecter un domaine à Nostr Mail',
-      description: 'Connectez un domaine qui vous appartient et recevez ses e-mails dans Nostr Mail.',
+      description: 'Connectez un domaine à ce serveur Nostr Mail.',
     },
     domain: {
       title: 'Domaine sur Nostr Mail',
-      description:
-        "Les adresses, les enregistrements DNS et les signalements d'abus d'un domaine connecté à Nostr Mail.",
+      description: "Les adresses, les enregistrements DNS et les paramètres d'un domaine connecté à Nostr Mail.",
     },
-    admin: { title: 'Admin de Nostr Mail', description: 'Tous les domaines connectés à ce serveur Nostr Mail.' },
+    admin: {
+      title: 'Admin de Nostr Mail',
+      description: "Les domaines, les quotas, les signalements d'abus et les paramètres de ce serveur Nostr Mail.",
+    },
   },
 
   common: {
     signIn: 'Se connecter',
     cancel: 'Annuler',
-    yourDomains: 'Vos domaines',
+    yourAddresses: 'Vos adresses',
     yourKey: 'votre clé',
-    yourKeyAlwaysAvailable: 'votre clé, toujours disponible',
+    yourKeyReceiveOnly: 'votre clé, en réception seulement',
     deliveredTo: (to: string) => `Distribué à ${to}`,
     noReport: "Aucun signalement pour l'instant.",
     checked: (when: string) => `vérifié ${when}`,
@@ -53,43 +55,44 @@ const fr: Messages = {
   },
 
   landing: {
-    title: 'Des e-mails sur votre propre domaine, livrés via Nostr.',
+    title: 'Une adresse e-mail pour votre npub.',
     intro:
-      'Connectez un domaine qui vous appartient. Les e-mails envoyés à ses adresses arrivent à des clés Nostr dans Nostr Mail, et vous envoyez aussi depuis le domaine.',
-    connect: 'Connecter votre domaine',
+      "Connectez-vous avec votre clé Nostr et créez des adresses : une pour vos contacts, d'autres pour les sites qui en demandent une. Leurs e-mails vous parviennent dans Nostr Mail, et vous envoyez aussi depuis ces adresses.",
+    getAddress: 'Obtenir une adresse',
     getApp: 'Obtenir Nostr Mail',
     caption:
-      "Votre clé a toujours son adresse npub. Ajoutez des adresses nommées pour qui vous voulez, chacune pointant vers sa clé. Chaque adresse est aussi l'identifiant NIP-05 de sa clé.",
+      "Les adresses que vous créez reçoivent et envoient. Votre npub est aussi une adresse, qui reçoit seulement. Une adresse publique est aussi votre identifiant NIP-05, alors qu'une adresse privée garde votre clé cachée.",
     how: 'Comment ça marche',
     steps: [
       {
         title: 'Connectez-vous avec votre clé Nostr',
-        text: 'Utilisez une extension de navigateur ou un bunker. La clé utilisée pour vous connecter possède les domaines que vous connectez.',
+        text: 'Utilisez une extension de navigateur, une app de signature ou un bunker. Aucun compte à ouvrir, aucun mot de passe à choisir.',
       },
       {
-        title: 'Connectez un domaine et publiez ses enregistrements DNS',
-        text: 'Le site liste chaque enregistrement à ajouter chez votre fournisseur DNS, puis les vérifie pour vous.',
+        title: 'Créez une adresse',
+        text: 'Choisissez un nom, ou prenez-en un aléatoire pour un site dont vous vous méfiez. Désactivez-la, supprimez-la ou bloquez ses expéditeurs quand vous voulez.',
       },
       {
         title: 'Lisez et envoyez ses e-mails dans Nostr Mail',
-        text: 'Les e-mails envoyés au domaine arrivent à ses clés via Nostr. Ceux que vous en envoyez partent signés pour le domaine, et les destinataires leur font donc confiance.',
+        text: "Les e-mails envoyés à l'adresse arrivent à votre clé via Nostr. Ceux que vous en envoyez partent signés pour son domaine, et les destinataires leur font donc confiance.",
       },
     ],
+    selfHost: 'Vous avez un domaine ? Installez ce serveur chez vous et connectez-le.',
     source: 'Code source',
   },
 
   app: {
-    subtitle: { domains: 'pour votre domaine', admin: 'admin' },
+    subtitle: { addresses: 'pour votre npub', admin: 'admin' },
     signIn: {
-      domains: {
+      addresses: {
         title: 'Connectez-vous avec votre clé Nostr',
         intro:
-          'Elle possède les domaines que vous connectez : reconnectez-vous avec la même clé pour les gérer plus tard.',
+          'Les adresses que vous créez sont distribuées à cette clé : reconnectez-vous avec la même pour les gérer plus tard.',
       },
       admin: {
         title: 'Admin du serveur',
         intro:
-          'Connectez-vous avec une clé listée dans ADMIN_PUBKEYS pour voir tous les domaines connectés à ce serveur.',
+          'Connectez-vous avec une clé listée dans ADMIN_PUBKEYS pour gérer les domaines et les paramètres de ce serveur.',
       },
     },
     nav: 'Site',
@@ -131,30 +134,25 @@ const fr: Messages = {
   },
 
   dashboard: {
-    connect: 'Connecter un domaine',
-    empty:
-      "Aucun domaine pour l'instant. Connectez-en un qui vous appartient pour recevoir ses e-mails dans Nostr Mail.",
-    abuseReports: (n: number) => count(n, "signalement d'abus", "signalements d'abus"),
+    intro:
+      'Créez des adresses distribuées à votre clé, et supprimez-les quand vous voulez. Les admins de ce serveur peuvent aussi les supprimer.',
+    adminEmpty:
+      "Aucune adresse n'est distribuée à votre clé pour l'instant. Ajoutez-en une depuis la page d'un domaine, ou ouvrez un domaine à tous.",
     quotas: {
-      title: 'Vos quotas sur ce serveur',
-      addresses: (used: number, limit: number) =>
-        `${used} sur ${count(limit, 'adresse', 'adresses')}, tous domaines confondus`,
+      title: 'Limites sur ce serveur',
       addressesPerHour: (limit: number) => `${count(limit, 'nouvelle adresse', 'nouvelles adresses')} par heure`,
-      pendingDomains: (limit: number) => `${count(limit, 'domaine', 'domaines')} en attente de vérification à la fois`,
       recipientsPerDay: (limit: number) =>
-        `${count(limit, 'destinataire', 'destinataires')} par jour pour chacun de vos domaines`,
-      keysPerAddress: (limit: number) => `${count(Math.max(limit, 1), 'clé', 'clés')} par adresse`,
+        `${count(limit, 'destinataire', 'destinataires')} par jour pour chaque domaine, toutes clés confondues`,
       addressesPerIpPerHour: (limit: number) =>
         `${count(limit, 'nouvelle adresse', 'nouvelles adresses')} par heure depuis une même adresse IP, toutes clés confondues`,
       recipientsPerIpPerHour: (limit: number) =>
         `${count(limit, 'destinataire', 'destinataires')} par heure pour les e-mails envoyés depuis une même adresse IP, toutes clés confondues`,
-      more: "Demandez à l'admin de ce serveur si vous avez besoin de plus.",
     },
   },
 
   privateServer: {
     title: 'Ce serveur est privé',
-    text: 'Son admin choisit les clés qui connectent des domaines. Envoyez-lui votre npub pour que votre clé soit ajoutée.',
+    text: 'Son admin attribue les adresses. Envoyez-lui votre npub pour en obtenir une.',
     yourNpub: 'votre npub',
   },
 
@@ -167,10 +165,8 @@ const fr: Messages = {
   },
 
   domainStatus: {
-    suspended: "Suspendu par l'admin de ce serveur",
     unchecked: 'Publiez les enregistrements DNS, puis vérifiez-les',
-    unverified: "En attente de l'enregistrement de propriété",
-    noMx: "Vérifié, en attente de l'enregistrement MX",
+    noMx: "En attente de l'enregistrement MX",
     waitingForA: "Reçoit les e-mails, en attente de l'enregistrement A",
     waitingForNip05: 'Reçoit les e-mails, en attente de _smtp dans votre NIP-05',
     waitingForSending: 'Reçoit les e-mails, en attente de SPF et DKIM pour envoyer',
@@ -189,26 +185,18 @@ const fr: Messages = {
 
   domainPage: {
     documentTitle: (domain: string) => `${domain} sur Nostr Mail`,
-    tabs: { addresses: 'Adresses', dns: 'DNS', abuse: "Signalements d'abus", settings: 'Paramètres' },
+    tabs: { addresses: 'Adresses', dns: 'DNS', settings: 'Paramètres' },
     sections: (domain: string) => `Sections de ${domain}`,
-    missing: "Ce domaine n'est pas connecté à votre clé.",
-    suspended: (domain: string) =>
-      `Le domaine ne reçoit ni n'envoie plus d'e-mails, et ses adresses ne se résolvent plus. Les e-mails envoyés à abuse@${domain} vous parviennent toujours, ainsi qu'aux admins de ce serveur. Demandez-leur pourquoi le domaine est suspendu.`,
-    catchAll: {
-      title: 'Catch-all',
-      label: (domain: string) => `Un e-mail à n'importe quelle adresse de ${domain} la crée`,
-      note: "Une adresse qui n'existe pas encore, comme boutique@ ou vous+infos@, est créée pour votre clé à son premier e-mail, privée, et apparaît dans la liste ci-dessus. Une fois supprimée, elle n'est plus recréée.",
-      blocked: "Fermez d'abord le domaine à tous.",
-    },
+    missing: "Ce domaine n'est pas connecté à ce serveur.",
     shared: {
       title: 'Ouvert à tous',
       label: (domain: string) => `Tout le monde peut créer des adresses sur ${domain}`,
-      note: 'Toute personne connectée à ce site les crée pour sa propre clé, et elles apparaissent dans la liste ci-dessus, où vous pouvez les supprimer. Les noms comme abuse, postmaster et support restent à vous. Le refermer garde les adresses déjà créées.',
+      note: 'Toute personne connectée à ce site les crée pour sa propre clé, et elles apparaissent dans la liste ci-dessus, où vous pouvez les supprimer. Les noms comme abuse, postmaster et support restent aux admins. Le refermer garde les adresses déjà créées.',
       blocked: "Désactivez d'abord le catch-all.",
     },
     receive: {
       title: 'Pour recevoir des e-mails',
-      note: "L'enregistrement MX envoie ici tous les e-mails du domaine. Certains fournisseurs DNS ne veulent que la partie du nom avant votre domaine, comme _nostr-mail, et rien pour le domaine lui-même.",
+      note: "L'enregistrement MX envoie ici tous les e-mails du domaine. Certains fournisseurs DNS ne veulent que la partie du nom avant votre domaine, comme _dmarc, et rien pour le domaine lui-même.",
     },
     send: {
       title: 'Pour envoyer des e-mails',
@@ -216,15 +204,25 @@ const fr: Messages = {
     },
     checking: 'Vérification',
     check: 'Vérifier le DNS',
-    abuse: (domain: string) =>
-      `Les e-mails envoyés à abuse@${domain}, du plus récent au plus ancien. Les admins de ce serveur les reçoivent aussi, et gardent les signalements que vous supprimez.`,
     remove: {
       title: 'Retirer le domaine',
-      effect: (domain: string, verified: boolean) =>
-        `${domain} cesse de recevoir et d'envoyer des e-mails${verified ? ', mais les e-mails à abuse@ parviennent toujours aux admins de ce serveur.' : '.'}`,
+      effect: (domain: string) =>
+        `${domain} cesse de recevoir et d'envoyer des e-mails, et ses adresses sont supprimées. Les e-mails à abuse@${domain} parviennent toujours aux admins de ce serveur.`,
       confirm: (domain: string) => `Retirer ${domain} ?`,
       button: 'Retirer le domaine',
     },
+  },
+
+  catchAll: {
+    title: 'Catch-all',
+    on: 'activé',
+    off: 'désactivé',
+    note: "Une adresse qui n'existe pas encore, comme boutique@ ou vous+infos@, est créée à son premier e-mail pour la clé que vous choisissez, privée, et apparaît dans la liste ci-dessus. Une fois supprimée, elle n'est plus recréée.",
+    blocked: "Fermez d'abord le domaine à tous.",
+    key: 'Clé qui reçoit les e-mails',
+    change: 'Changer la clé',
+    turnOn: 'Activer',
+    turnOff: 'Désactiver',
   },
 
   addresses: {
@@ -279,10 +277,9 @@ const fr: Messages = {
     randomNote: 'Le serveur choisit un nom que personne ne détient, comme ribbon_forest042.',
   },
 
-  sharedAddresses: {
-    title: 'Adresses sur des domaines partagés',
-    intro:
-      "Leurs propriétaires permettent à chacun d'y créer des adresses distribuées à sa propre clé. Le propriétaire d'un domaine peut toujours supprimer n'importe laquelle de ses adresses.",
+  yourAddresses: {
+    withOthers: (others: number) => `votre clé et ${count(others, 'autre', 'autres')}`,
+    given: 'votre clé, gérée par les admins de ce serveur',
   },
 
   abuseReport: {
@@ -340,26 +337,18 @@ const fr: Messages = {
   admin: {
     tabs: {
       domains: 'Domaines',
-      access: 'Accès',
+      blocked: 'Clés bloquées',
       quotas: 'Quotas',
-      suspended: 'Suspendus',
       abuse: 'Abus',
       server: 'Serveur',
       settings: 'Paramètres',
     },
     sections: "Sections de l'admin",
     noDomain: "Aucun domaine n'est connecté pour l'instant.",
-    summary: (connected: number, sending: number, suspended: number, addresses: number) =>
-      `${count(connected, 'domaine connecté', 'domaines connectés')}, ${sending} en envoi et réception${suspended ? `, ${count(suspended, 'suspendu', 'suspendus')}` : ''}. ${count(addresses, 'adresse nommée', 'adresses nommées')}.`,
-    connected: 'Connectés',
-    notVerified: 'Non vérifiés',
-    notVerifiedNote:
-      "Des revendications dont l'enregistrement de propriété n'a jamais été trouvé. La première clé dont l'enregistrement est trouvé possède le domaine, et les autres revendications sont alors abandonnées.",
-    suspendedNote:
-      "Le serveur ne reçoit, n'envoie ni ne sert de NIP-05 pour ces domaines, et aucune clé ne peut les revendiquer. Leur abuse@ vous parvient toujours, avec les autres signalements d'abus.",
-    noSuspension: "Aucun domaine n'est suspendu.",
+    summary: (connected: number, sending: number, addresses: number) =>
+      `${count(connected, 'domaine connecté', 'domaines connectés')}, ${sending} en envoi et réception. ${count(addresses, 'adresse nommée', 'adresses nommées')}.`,
     abuseNote:
-      'Les e-mails envoyés à abuse@ des domaines, du plus récent au plus ancien. Leurs propriétaires les reçoivent aussi, et gardent les signalements que vous supprimez.',
+      "Les e-mails envoyés à abuse@ des domaines, du plus récent au plus ancien. Un signalement que vous supprimez l'est pour tous les admins.",
     toFix: (n: number) => count(n, 'enregistrement à corriger', 'enregistrements à corriger'),
     allFound: 'Tous les enregistrements trouvés',
     serverHints: {
@@ -370,75 +359,37 @@ const fr: Messages = {
     },
     namedAddresses: (n: number) => count(n, 'adresse nommée', 'adresses nommées'),
     openToEveryone: 'ouvert à tous',
-    claimed: (when: string) => `revendiqué ${when}`,
-    suspendedSince: (when: string) => `Suspendu ${when}`,
-    noClaim: 'Aucune clé ne le revendique.',
-    verifiedWith: (addresses: number) => `vérifié, ${count(addresses, 'adresse nommée', 'adresses nommées')}`,
-    unverified: 'non vérifié',
-    lifting: 'Levée',
-    lift: 'Lever la suspension',
-    suspendConfirm: (domain: string) =>
-      `Suspendre ${domain} ? Il cesse aussitôt de recevoir et d'envoyer des e-mails, quelle que soit la clé qui le revendique.`,
-    suspending: 'Suspension',
-    suspend: 'Suspendre',
-    suspendDomain: 'Suspendre le domaine',
-    ownerNpub: (domain: string) => `le npub de la clé qui revendique ${domain}`,
-    lastCheck: 'Enregistrements DNS à la dernière vérification',
-    recordNames: { ownership: 'Propriété', mx: 'MX', nip05: 'NIP-05', spf: 'SPF', dkim: 'DKIM', dmarc: 'DMARC' },
-    status: {
-      ownershipNotFound: 'Propriété non trouvée',
-      neverChecked: 'Jamais vérifié',
-      noMx: 'Vérifié, sans enregistrement MX',
-      receivingOnly: 'Réception seulement',
-      ok: 'Envoi et réception',
-    },
-    checks: { ok: 'trouvé', missing: 'absent', mismatch: 'valeur différente', error: 'échec de la recherche' },
   },
 
-  allowedKeys: {
-    registration: 'Qui peut connecter un domaine',
-    closed: 'Les admins et les clés autorisées',
-    open: "N'importe quelle clé Nostr",
-    title: 'Clés autorisées',
-    unused: "Inutilisées tant que n'importe quelle clé peut connecter un domaine.",
-    removeNote:
-      "Une clé que vous retirez garde les domaines qu'elle a déjà connectés : suspendez-les pour les arrêter.",
-    empty: "Aucune clé n'est autorisée pour l'instant.",
-    allowed: (when: string, claims: number) =>
-      `Autorisée ${when}, ${count(claims, 'domaine revendiqué', 'domaines revendiqués')}`,
-    removeLabel: (npub: string) => `Retirer ${npub}`,
-    allowKey: 'Autoriser une clé',
-    allowing: 'Autorisation',
-    submit: 'Autoriser la clé',
+  blockedKeys: {
+    note: "Une clé bloquée n'envoie aucun e-mail et ne crée aucune adresse. Les adresses qu'elle a reçoivent toujours.",
+    empty: "Aucune clé n'est bloquée.",
+    blocked: (when: string) => `Bloquée ${when}`,
+    unblockLabel: (npub: string) => `Débloquer ${npub}`,
+    newKey: 'Clé à bloquer',
+    submit: 'Bloquer la clé',
   },
 
   quotas: {
     names: {
-      addresses: 'Adresses par clé',
       addressesPerHour: 'Adresses créées par heure',
-      pendingDomains: 'Domaines en attente de vérification',
       recipientsPerDay: 'Destinataires par domaine et par jour',
-      keysPerAddress: 'Clés par adresse',
       addressesPerIpPerHour: 'Adresses créées par heure depuis une même adresse IP',
       recipientsPerIpPerHour: 'Destinataires par heure depuis une même adresse IP',
     },
     notes: {
-      addresses:
-        "Toutes les adresses d'une clé : sur ses propres domaines, y compris celles créées par leur catch-all, et sur les domaines partagés. Une fois la limite atteinte, le catch-all de ses domaines ne crée plus d'adresse et leurs e-mails sont refusés.",
-      addressesPerHour: 'Sur la dernière heure, adresses supprimées comprises.',
-      pendingDomains:
-        "Les domaines connectés par une clé dont l'enregistrement de propriété n'est pas encore trouvé. Chacun coûte au serveur une clé DKIM.",
+      addressesPerHour:
+        "Par une même clé, et par le catch-all d'un même domaine, sur la dernière heure, adresses supprimées comprises. Une fois la limite atteinte par un catch-all, les e-mails aux adresses inconnues de son domaine sont refusés.",
       recipientsPerDay:
-        "Sur les dernières 24 heures, quel que soit l'expéditeur sur le domaine. Un e-mail qui dépasserait la limite n'est pas envoyé.",
-      keysPerAddress:
-        'Les clés auxquelles une adresse est distribuée. Une clé est toujours permise, et une adresse garde ses clés quand le quota baisse.',
+        "Sur les dernières 24 heures, quel que soit l'expéditeur sur le domaine. Un e-mail qui dépasserait la limite n'est pas envoyé, sauf s'il vient d'un admin.",
       addressesPerIpPerHour:
         "Sur la dernière heure, toutes clés confondues, adresses supprimées comprises. Les adresses IPv6 comptent par /64. Le compte reste en mémoire : aucune adresse IP n'est enregistrée, et un redémarrage le remet à zéro.",
       recipientsPerIpPerHour:
         'Les destinataires des e-mails envoyés par le relais de ce serveur sur la dernière heure, toutes clés confondues. Un e-mail qui dépasserait attend, et le client le renvoie plus tard. Les adresses IPv6 comptent par /64, et le compte reste en mémoire seulement.',
     },
     serverTitle: 'Quotas du serveur',
-    serverNote: "Chaque clé y est soumise, sauf les admins, qui n'en ont aucun. Un champ vide signifie sans limite.",
+    serverNote:
+      'Ils concernent toutes les clés sauf celles des admins, et le catch-all de chaque domaine. Un champ vide signifie sans limite.',
     noLimit: 'Sans limite',
   },
 
@@ -473,44 +424,35 @@ const fr: Messages = {
   errors: {
     codes: {
       invalid_domain: 'Saisissez un nom de domaine, comme example.com.',
-      domain_not_found: "Ce domaine n'est plus accessible à votre clé. Rechargez la page.",
-      domain_not_verified: "Vérifiez le domaine avant d'ajouter des adresses.",
+      domain_not_found: "Ce domaine n'est plus connecté à ce serveur. Rechargez la page.",
       invalid_local_part: 'Utilisez des lettres, chiffres, points, tirets et tirets bas, 64 caractères au plus.',
       reserved_local_part: 'Ce nom est réservé.',
       invalid_pubkey: 'Saisissez un npub ou une clé publique hexadécimale.',
       invalid_pubkeys: 'Saisissez un npub ou une clé publique hexadécimale.',
+      too_many_pubkeys: "Une adresse a 50 clés au plus. Retirez-en une d'abord.",
       address_not_found: "Cette adresse n'existe plus. Rechargez la page.",
       address_taken: 'Cette adresse est prise. Choisissez un autre nom.',
       address_deleted:
-        "Cette adresse a été supprimée. Le propriétaire du domaine doit l'autoriser à nouveau avant que quiconque la crée.",
+        "Cette adresse a été supprimée. Un admin de ce serveur doit l'autoriser à nouveau avant que quiconque la crée.",
       deleted_address_not_found: "Cette adresse n'est plus supprimée. Rechargez la page.",
       domain_not_shared: 'Ce domaine ne laisse plus tout le monde créer des adresses. Rechargez la page.',
       invalid_shared: "Le serveur n'a pas compris ce changement. Rechargez la page.",
-      invalid_catch_all: "Le serveur n'a pas compris ce changement. Rechargez la page.",
       domain_shared: "Tout le monde peut créer des adresses sur ce domaine. Fermez-le d'abord à tous.",
       domain_catch_all: "Le catch-all est activé. Désactivez-le d'abord.",
       invalid_nsec: 'Saisissez une clé secrète commençant par nsec1.',
-      owner_key: "C'est la clé utilisée pour vous connecter. Utilisez une clé créée pour ce domaine seulement.",
+      admin_key: "Cette clé est celle d'un admin de ce serveur. Utilisez-en une autre.",
       key_in_use: 'Un autre domaine utilise déjà cette clé.',
       not_admin: "Cette clé n'est pas admin de ce serveur. Ajoutez son npub à ADMIN_PUBKEYS.",
-      domain_suspended: "L'admin de ce serveur a suspendu ce domaine.",
-      suspension_not_found: "Ce domaine n'est plus suspendu. Rechargez la page.",
-      not_allowed: 'Ce serveur est privé : son admin choisit les clés qui connectent des domaines.',
-      allowed_key_not_found: "Cette clé n'est plus autorisée. Rechargez la page.",
+      key_blocked: 'Les admins de ce serveur ont bloqué cette clé.',
+      blocked_key_not_found: "Cette clé n'est plus bloquée. Rechargez la page.",
       abuse_report_not_found: "Ce signalement n'existe plus. Rechargez la page.",
       invalid_max_message_bytes: 'Saisissez une taille entre 1 et 1024 Mo.',
       invalid_max_blob_storage_bytes: 'Saisissez une taille entre 1 Mo et 1 To.',
       invalid_quotas: 'Saisissez des nombres entiers, ou laissez un champ vide.',
-      pending_domain_quota:
-        "Vous avez autant de domaines en attente de vérification que ce serveur le permet. Vérifiez-en ou retirez-en un d'abord.",
-      address_quota:
-        "Vous avez autant d'adresses que ce serveur le permet. Supprimez-en une d'abord, ou demandez-en plus à son admin.",
       address_rate_quota:
         "Vous avez créé autant d'adresses en une heure que ce serveur le permet. Réessayez plus tard.",
       address_ip_quota:
         "Autant d'adresses ont été créées depuis votre adresse IP en une heure que ce serveur le permet. Réessayez plus tard.",
-      keys_per_address_quota:
-        "Cette adresse a autant de clés que ce serveur le permet. Retirez-en une d'abord, ou demandez-en plus à son admin.",
       invalid_sender: 'Saisissez une adresse, comme spam@example.com, ou un domaine, comme example.com.',
       blocked_senders_limit:
         "Cette adresse bloque autant d'expéditeurs qu'elle le peut. Débloquez-en un d'abord, ou bloquez leur domaine.",

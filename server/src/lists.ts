@@ -56,14 +56,14 @@ export async function publishDomainLists(
   return accepted.every((relays) => relays.length > 0)
 }
 
-// Every verified domain key publishes its lists again. Returns the domains whose lists did not go out.
+// Every domain key publishes its lists again. Returns the domains whose lists did not go out.
 export async function publishEveryDomainLists(
   repo: DomainRepository,
   network: RelayNetwork,
   targets: ListsTargets,
 ): Promise<string[]> {
   const failed: string[] = []
-  for (const domain of await repo.listVerifiedDomains()) {
+  for (const domain of await repo.listDomains()) {
     if (!(await publishDomainLists(network, domain, targets))) failed.push(domain.domain)
   }
   return failed

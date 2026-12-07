@@ -103,7 +103,6 @@ function StaticNames({ domain, api }: { domain: Domain; api: Api }) {
 
   // Read on each opening, so that the addresses changed meanwhile show.
   async function load() {
-    if (!domain.verifiedAt) return
     setError(null)
     try {
       const { addresses } = await api.listAddresses(domain.domain)

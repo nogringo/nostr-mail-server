@@ -6,7 +6,7 @@ import { deliveryReport, type FailedRecipient } from './bounce.js'
 import type { DeliveryResult, MailTransport } from './delivery.js'
 import { signMessage } from './dkim.js'
 import { emailIdOf, MAX_INLINE_MIME_BYTES, wrapInboundEmail } from './inbound.js'
-import { checkAuthor, checkSender, type OutboundEmail, openOutboundWrap, Refusal } from './outbound.js'
+import { checkAuthor, checkBlocked, checkSender, type OutboundEmail, openOutboundWrap, Refusal } from './outbound.js'
 import { QuotaKeeper } from './quotas.js'
 import type { RelayNetwork } from './relays.js'
 import type { SettingsStore } from './settings.js'
@@ -121,14 +121,14 @@ export class Outbox {
 
   private async queue(wrap: NostrEvent, bridgePubkey: string, ip?: string): Promise<string | null> {
     if (await this.repo.hasOutboundMessage(wrap.id)) return null
-    const domain = await this.repo.findVerifiedDomainByBridgePubkey(bridgePubkey)
+    const domain = await this.repo.findDomainByBridgePubkey(bridgePubkey)
     if (!domain) return null
 
     let email: OutboundEmail
     try {
       email = openOutboundWrap(wrap, hexToBytes(domain.bridgePrivateKey))
       await checkSender(this.repo, domain, email)
-      const quota = await this.quotas.exceededRecipients(domain, email.recipients.length)
+      const quota = await this.quotas.exceededRecipients(email.senderPubkey, domain.domain, email.recipients.length)
       if (quota !== null) throw new Refusal(`${domain.domain} sends mail to ${quota} recipients a day at most`)
       this.checkIpQuota(email, ip)
     } catch (error) {
@@ -147,7 +147,7 @@ export class Outbox {
       recipients: email.recipients,
       blobSha256,
     })
-    await this.quotas.recordRecipients(domain, email.recipients.length)
+    await this.quotas.recordRecipients(domain.domain, email.recipients.length)
     if (ip) this.quotas.recordIpRecipients(ip, email.recipients.length)
     const sender = parseEmailAddress(email.mailFrom)
     if (sender) await this.repo.countMail(domain.domain, sender.localPart, 'sent')
@@ -169,7 +169,7 @@ export class Outbox {
 
   private async attempt(message: OutboundMessage): Promise<void> {
     const addresses = message.recipients.map((recipient) => recipient.address)
-    const domain = await this.repo.findVerifiedDomainByBridgePubkey(message.bridgePubkey)
+    const domain = await this.repo.findDomainByBridgePubkey(message.bridgePubkey)
 
     let email: OutboundEmail | undefined
     let mime: Buffer | undefined
@@ -177,6 +177,7 @@ export class Outbox {
     try {
       if (!domain) throw new Refusal('The domain is no longer connected')
       email = openOutboundWrap(message.wrap, hexToBytes(domain.bridgePrivateKey))
+      await checkBlocked(this.repo, email.senderPubkey)
       mime = await this.loadMime(domain, email)
       await checkAuthor(this.repo, domain, email.senderPubkey, mime)
       results = await this.send(email.mailFrom, addresses, await signMessage(mime, domain))

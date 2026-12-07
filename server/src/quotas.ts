@@ -1,39 +1,28 @@
 import { isIP } from 'node:net'
 import type { SettingsStore } from './settings.js'
-import type { Domain, DomainRepository, PeriodQuota, QuotaName, Quotas } from './types.js'
+import type { DomainRepository, PeriodQuota, QuotaName, Quotas } from './types.js'
 
 const HOUR_MS = 3600_000
 const DAY_MS = 24 * HOUR_MS
 
 export const QUOTA_NAMES: QuotaName[] = [
-  'addresses',
   'addressesPerHour',
-  'pendingDomains',
   'recipientsPerDay',
-  'keysPerAddress',
   'addressesPerIpPerHour',
   'recipientsPerIpPerHour',
 ]
 
 export const NO_QUOTAS: Quotas = {
-  addresses: null,
   addressesPerHour: null,
-  pendingDomains: null,
   recipientsPerDay: null,
-  keysPerAddress: null,
   addressesPerIpPerHour: null,
   recipientsPerIpPerHour: null,
 }
 
 // Why a key creates no address for now.
-export type AddressRefusal = 'address_quota' | 'address_rate_quota' | 'address_ip_quota'
+export type AddressRefusal = 'address_rate_quota' | 'address_ip_quota'
 
-// What a key uses of the quotas that count its own actions.
-export interface QuotaUsage {
-  addresses: number
-}
-
-// Applies the server's quotas to every key but the admins'.
+// Applies the server's quotas to every key but the admins', and to every domain.
 export class QuotaKeeper {
   private prunedAt = 0
   private readonly ipCreations = new IpCounter()
@@ -49,53 +38,45 @@ export class QuotaKeeper {
     return this.admins.includes(pubkey) ? NO_QUOTAS : this.settings.current.quotas
   }
 
-  async usage(pubkey: string): Promise<QuotaUsage> {
-    return { addresses: await this.repo.countCreatedAddresses(pubkey) }
-  }
-
-  // The IP address is the client's, unknown when the catch-all creates the address.
-  async refuseAddress(pubkey: string, ip?: string): Promise<AddressRefusal | null> {
-    const { addresses, addressesPerHour, addressesPerIpPerHour } = this.of(pubkey)
-    if (addresses !== null && (await this.repo.countCreatedAddresses(pubkey)) >= addresses) return 'address_quota'
+  // The IP address is the client's.
+  async refuseAddress(pubkey: string, ip: string): Promise<AddressRefusal | null> {
+    const { addressesPerHour, addressesPerIpPerHour } = this.of(pubkey)
     if (addressesPerHour !== null && (await this.used('addressesPerHour', pubkey, HOUR_MS)) >= addressesPerHour) {
       return 'address_rate_quota'
     }
-    if (addressesPerIpPerHour !== null && ip && this.ipCreations.count(ip) >= addressesPerIpPerHour) {
+    if (addressesPerIpPerHour !== null && this.ipCreations.count(ip) >= addressesPerIpPerHour) {
       return 'address_ip_quota'
     }
     return null
   }
 
-  async recordAddress(pubkey: string, ip?: string): Promise<void> {
-    if (ip) this.ipCreations.add(ip, 1)
+  async recordAddress(pubkey: string, ip: string): Promise<void> {
+    this.ipCreations.add(ip, 1)
     await this.record('addressesPerHour', pubkey, 1)
   }
 
-  // One key is always allowed.
-  refusesKeys(pubkey: string, keys: number): boolean {
-    const { keysPerAddress } = this.of(pubkey)
-    return keysPerAddress !== null && keys > Math.max(keysPerAddress, 1)
+  // Anyone who writes to the domain makes its catch-all create addresses, so its own count applies whoever gets
+  // them, an admin included.
+  async refusesCaughtAddress(domain: string): Promise<boolean> {
+    const { addressesPerHour } = this.settings.current.quotas
+    return addressesPerHour !== null && (await this.used('addressesPerHour', domain, HOUR_MS)) >= addressesPerHour
   }
 
-  async refusesPendingDomain(pubkey: string): Promise<boolean> {
-    const { pendingDomains } = this.of(pubkey)
-    if (pendingDomains === null) return false
-
-    const pending = (await this.repo.listDomains(pubkey)).filter((domain) => !domain.verifiedAt)
-    return pending.length >= pendingDomains
+  async recordCaughtAddress(domain: string): Promise<void> {
+    await this.record('addressesPerHour', domain, 1)
   }
 
-  // The daily quota a mail to this many recipients would take the domain over, or null.
-  async exceededRecipients(domain: Domain, recipients: number): Promise<number | null> {
-    const { recipientsPerDay } = this.of(domain.pubkey)
+  // The daily quota a mail the sender sends to this many recipients would take the domain over, or null.
+  async exceededRecipients(sender: string, domain: string, recipients: number): Promise<number | null> {
+    const { recipientsPerDay } = this.of(sender)
     if (recipientsPerDay === null) return null
 
-    const used = await this.used('recipientsPerDay', domain.domain, DAY_MS)
+    const used = await this.used('recipientsPerDay', domain, DAY_MS)
     return used + recipients > recipientsPerDay ? recipientsPerDay : null
   }
 
-  async recordRecipients(domain: Domain, recipients: number): Promise<void> {
-    await this.record('recipientsPerDay', domain.domain, recipients)
+  async recordRecipients(domain: string, recipients: number): Promise<void> {
+    await this.record('recipientsPerDay', domain, recipients)
   }
 
   // The hourly quota a mail the sender sends from this IP address to this many recipients would go over, or null.

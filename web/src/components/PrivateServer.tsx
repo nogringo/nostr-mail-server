@@ -2,7 +2,7 @@ import { useMessages } from '../i18n'
 import { npubOf } from '../lib/format'
 import { CopyButton } from './ui'
 
-// Shown to a key the admin has not allowed, with what to send them.
+// Shown to a key without any address while no domain is shared, with what to send the admin.
 export default function PrivateServer({ pubkey }: { pubkey: string }) {
   const t = useMessages().privateServer
   const npub = npubOf(pubkey)

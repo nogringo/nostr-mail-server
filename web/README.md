@@ -1,28 +1,29 @@
 # nostr-mail-server website
 
-`/` is the home page: what the service does and how it works, rendered at build time. The other pages ask for a Nostr key first. `/dashboard` lists the domains of the key with the state of each. `/connect` connects a new domain and opens its page.
+`/` is the home page: what the service does and how it works, rendered at build time. The other pages ask for a Nostr key first.
 
-`/domain?name=<domain>` is the page of one domain, in tabs:
+`/dashboard` is for everyone: the addresses that deliver to the key. It creates addresses on the domains open to everyone and manages them, lists those an admin gave the key, and shows the limits of the server. On a server without any open domain, a key without addresses sees that the server is private, with its npub to send to the admin.
 
-- Addresses, once the domain is verified: `npub...@<domain>`, always available, and the named ones the owner adds, each pointing at an npub or a hex public key. A named address can be made private, so that NIP-05 does not show the key it reaches, and disabled, so that its mail is dropped while it still sends. Each one shows how much mail it received, blocked and sent, and lists the senders it blocks. The server can also pick a random name.
+The other pages are for the keys of the server's `ADMIN_PUBKEYS`. `/connect` connects a new domain and opens its page. `/domain?name=<domain>` is the page of one domain, in tabs:
+
+- Addresses: `npub...@<domain>`, which only receives, and the named ones the admins and the users add. An admin points an address at an npub or a hex public key, or at several. A named address can be made private, so that NIP-05 does not show the key it reaches, and disabled, so that its mail is dropped while it still sends. Each one shows how much mail it received, blocked and sent, and lists the senders it blocks. The server can also pick a random name. Below come the catch-all, with the key that gets its mail, and the switch that opens the domain to everyone.
 - DNS: the records to publish, and their check.
-- Abuse reports: the mail sent to `abuse@<domain>` since the owner verified it, each message shown or downloaded as `.eml`. A report the owner deletes stays with the admins.
-- Settings: the domain key (`_smtp@<domain>`), whose nsec the owner can show or replace with one of their own, and removing the domain.
+- Settings: the domain key (`_smtp@<domain>`), whose nsec an admin can show or replace with another one, and removing the domain.
 
-The page opens on DNS until the domain sends and receives mail, then on Addresses. Each tab has its own URL fragment (`#dns`, `#abuse`, etc.).
+The page opens on DNS until the domain sends and receives mail, then on Addresses. Each tab has its own URL fragment (`#dns`, `#settings`, etc.).
 
 `/admin` sums up the server, then splits it in tabs:
 
-- Domains: every domain connected to the server, verified or not, with its owner, its named addresses and the records of its last check. Each one can be suspended.
-- Access: who can connect a domain (the admins and the allowed keys, or any key), then the allowed keys, with the adding and removal of a key. A key that may not connect a domain sees, on its domains page and on `/connect`, that the server is private, with its npub to send to the admin.
-- Suspended: the suspended domains, and the lifting of a suspension.
-- Abuse: the mail sent to `abuse@` of every domain. A report the admin deletes stays with the domain owner.
+- Domains: every domain of the server, with its state and its count of named addresses, and the button to connect another one.
+- Blocked keys: the keys that neither send mail nor create addresses, with the blocking and unblocking of a key.
+- Quotas: what the keys of the users may do.
+- Abuse: the mail sent to `abuse@` of every domain, each message shown or downloaded as `.eml`.
 - Server: the server's own DNS records (A, PTR, SPF, and the A of the relay and Blossom host), checked when the page loads and again with its button. The page opens on this tab while a record needs fixing.
-- Settings: the largest message, the blob storage, the Blossom servers given to new domains and the indexer relays. Each one is saved on its own.
+- Settings: the largest message, the blob storage, the Blossom servers given to new domains, the indexer relays and the DNS blocklists. Each one is saved on its own.
 
-`/admin/*` is the API, so the tabs are URL fragments (`/admin#abuse`). Only the keys of the server's `ADMIN_PUBKEYS` can open the page.
+`/admin/*` is the API, so the tabs are URL fragments (`/admin#abuse`).
 
-Signed in, the header of every page links to the key's domains. It links to `/admin` too once one of the signed-in keys has opened it in this browser: the site remembers these keys in `localStorage` rather than asking the server on every page, and `/admin` opens on such a key.
+Signed in, the header of every page links to the key's addresses. It links to `/admin` too once the server told this browser that one of the signed-in keys is an admin: the site remembers these keys in `localStorage` rather than asking on every page, and the admin pages open on such a key.
 
 Several keys can stay signed in at once. The account menu of the header switches between them, adds one and signs out of the one in use. Each tab keeps its own account, and a new tab opens on the last one picked. Only the account in use connects to its bunker. A browser holds one extension account: the one selected in the extension.
 
@@ -38,7 +39,7 @@ Start the [API](../server/README.md) on port 3000, then:
 
 ```sh
 npm install
-npm run dev         # http://localhost:4321, /domains and /admin/* proxied to the API
+npm run dev         # http://localhost:4321, /account, /domains/* and /admin/* proxied to the API
 ```
 
 `API_URL` points the proxy at another API (default `http://localhost:3000`).

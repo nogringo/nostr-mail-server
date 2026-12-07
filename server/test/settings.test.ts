@@ -22,9 +22,9 @@ test('changing a setting keeps the relay and Blossom server announced, and retur
   const repo = new MemoryDomainRepository()
   const settings = settingsStore(repo)
 
-  const updated = await settings.update({ openRegistration: true })
+  const updated = await settings.update({ maxMessageBytes: 2 * 1024 * 1024 })
 
-  expect(updated).toEqual({ ...settings.current, openRegistration: true })
+  expect(updated).toEqual({ ...settings.current, maxMessageBytes: 2 * 1024 * 1024 })
   expect(updated).not.toHaveProperty('domainRelay')
   expect(updated).not.toHaveProperty('domainBlossomServer')
   expect(repo.storedSettings.domainRelay).toBe(RELAY)
@@ -34,23 +34,21 @@ test('changing a setting keeps the relay and Blossom server announced, and retur
 test('parses the settings an admin changes, URLs normalized and once each', () => {
   expect(
     parseSettingsChanges({
-      openRegistration: true,
       maxMessageBytes: 10 * 1024 * 1024,
       maxBlobStorageBytes: 50 * 1024 * 1024 * 1024,
       blossomServers: ['https://Blossom.Example.com/', 'https://blossom.example.com'],
       indexerRelays: [' wss://indexer.example.com/ '],
       dnsblZones: ['Zen.Spamhaus.org.', 'zen.spamhaus.org', 'bl.spamcop.net'],
-      quotas: { addresses: 0, recipientsPerDay: null },
+      quotas: { addressesPerHour: 0, recipientsPerDay: null },
     }),
   ).toEqual({
     changes: {
-      openRegistration: true,
       maxMessageBytes: 10 * 1024 * 1024,
       maxBlobStorageBytes: 50 * 1024 * 1024 * 1024,
       blossomServers: ['https://blossom.example.com'],
       indexerRelays: ['wss://indexer.example.com/'],
       dnsblZones: ['zen.spamhaus.org', 'bl.spamcop.net'],
-      quotas: { addresses: 0, recipientsPerDay: null },
+      quotas: { addressesPerHour: 0, recipientsPerDay: null },
     },
   })
   expect(parseSettingsChanges({ dnsblZones: [] })).toEqual({ changes: { dnsblZones: [] } })
@@ -61,7 +59,6 @@ test('parses the settings an admin changes, URLs normalized and once each', () =
 test.each([
   [null, 'invalid_settings'],
   [[], 'invalid_settings'],
-  [{ openRegistration: 'true' }, 'invalid_open_registration'],
   [{ maxMessageBytes: 1024 }, 'invalid_max_message_bytes'],
   [{ maxMessageBytes: 1.5 * 1024 * 1024 + 0.5 }, 'invalid_max_message_bytes'],
   [{ maxMessageBytes: 2 * 1024 * 1024 * 1024 }, 'invalid_max_message_bytes'],
@@ -77,10 +74,10 @@ test.each([
     'invalid_dnsbl_zones',
   ],
   [{ quotas: null }, 'invalid_quotas'],
-  [{ quotas: { addresses: -1 } }, 'invalid_quotas'],
-  [{ quotas: { addresses: 1.5 } }, 'invalid_quotas'],
-  [{ quotas: { addresses: '5' } }, 'invalid_quotas'],
-  [{ quotas: { mailboxes: 5 } }, 'invalid_quotas'],
+  [{ quotas: { addressesPerHour: -1 } }, 'invalid_quotas'],
+  [{ quotas: { addressesPerHour: 1.5 } }, 'invalid_quotas'],
+  [{ quotas: { addressesPerHour: '5' } }, 'invalid_quotas'],
+  [{ quotas: { addresses: 5 } }, 'invalid_quotas'],
 ])('refuses %j with %s', (body, error) => {
   expect(parseSettingsChanges(body)).toEqual({ error })
 })

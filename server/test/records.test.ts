@@ -5,8 +5,6 @@ import { apiConfig, domainConfig, FakeDns, fakeNip05 } from './helpers.js'
 
 const domain: Domain = {
   domain: 'example.com',
-  pubkey: 'a'.repeat(64),
-  verificationToken: 'token123',
   dkimSelector: 'nostrmail',
   dkimPublicKey: 'MIIBIjANBgkqh+kiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA==',
   dkimPrivateKey: 'unused',
@@ -15,10 +13,9 @@ const domain: Domain = {
   blossomServers: [],
   nip05: 'server',
   shared: false,
-  catchAll: false,
+  catchAllPubkey: null,
   checks: null,
   checkedAt: null,
-  verifiedAt: null,
   createdAt: new Date().toISOString(),
 }
 
@@ -38,17 +35,10 @@ function configuredDns(): FakeDns {
   return dns
 }
 
-test('expectedRecords lists the six records with their names and values', () => {
+test('expectedRecords lists the five records with their names and values', () => {
   const records = expectedRecords(domain, domainConfig)
 
   expect(records.map(({ id, type, name, value, required }) => ({ id, type, name, value, required }))).toEqual([
-    {
-      id: 'ownership',
-      type: 'TXT',
-      name: '_nostr-mail.example.com',
-      value: 'nostr-mail-verification=token123',
-      required: true,
-    },
     { id: 'mx', type: 'MX', name: 'example.com', value: 'mx.example.org', required: true },
     { id: 'nip05', type: 'A', name: 'example.com', value: '192.0.2.10', required: true },
     { id: 'spf', type: 'TXT', name: 'example.com', value: 'v=spf1 include:_spf.example.org ~all', required: true },
@@ -76,25 +66,6 @@ test('checkRecords reports missing records when nothing is published', async () 
   const checks = await checkRecords(domain, domainConfig, new FakeDns(), fakeNip05())
 
   for (const [id, check] of Object.entries(checks)) expect(check, id).toEqual({ status: 'missing', found: [] })
-})
-
-test('ownership is a mismatch when only another token is published', async () => {
-  const dns = new FakeDns()
-  dns.txtRecords.set('_nostr-mail.example.com', ['nostr-mail-verification=someone-else'])
-
-  const checks = await checkRecords(domain, domainConfig, dns, fakeNip05())
-  expect(checks.ownership).toEqual({ status: 'mismatch', found: ['nostr-mail-verification=someone-else'] })
-})
-
-test('ownership passes when other keys also published their token', async () => {
-  const dns = new FakeDns()
-  dns.txtRecords.set('_nostr-mail.example.com', [
-    'nostr-mail-verification=someone-else',
-    'nostr-mail-verification=token123',
-  ])
-
-  const checks = await checkRecords(domain, domainConfig, dns, fakeNip05())
-  expect(checks.ownership.status).toBe('ok')
 })
 
 test('MX is a mismatch while another mail server is still listed', async () => {
@@ -232,7 +203,7 @@ test('a failing lookup is reported as an error without affecting the others', as
 
   const checks = await checkRecords(domain, domainConfig, dns, fakeNip05())
   expect(checks.dmarc).toEqual({ status: 'error', found: [] })
-  expect(checks.ownership.status).toBe('ok')
+  expect(checks.mx.status).toBe('ok')
 })
 
 function configuredServerDns(): FakeDns {

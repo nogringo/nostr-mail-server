@@ -1,28 +1,15 @@
-import { randomBytes } from 'node:crypto'
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { nsecEncode } from 'nostr-tools/nip19'
 import { hexToBytes } from 'nostr-tools/utils'
 import { generateDkimKeyPair } from '../dkim.js'
 import { normalizeDomain } from '../domain.js'
 import { listsTargets, publishDomainLists } from '../lists.js'
-import { generateKeyPair, parseNsec } from '../nostr.js'
-import type { QuotaKeeper } from '../quotas.js'
+import { generateKeyPair, parseNsec, parsePubkey } from '../nostr.js'
 import { checkRecords, expectedRecords } from '../records.js'
 import type { RelayNetwork } from '../relays.js'
 import type { SettingsStore } from '../settings.js'
-import type {
-  AbuseReport,
-  ApiConfig,
-  DnsLookup,
-  Domain,
-  DomainConfig,
-  DomainRepository,
-  Nip05Lookup,
-  Suspension,
-} from '../types.js'
-import { listOwnReports } from './abuse.js'
-import { presentAddress } from './addresses.js'
-import { authenticate } from './auth.js'
+import type { ApiConfig, DnsLookup, Domain, DomainConfig, DomainRepository, Nip05Lookup } from '../types.js'
+import { authenticateAdmin } from './auth.js'
 
 interface DomainParams {
   domain: string
@@ -35,11 +22,11 @@ type KeyRequest = FastifyRequest<{ Params: DomainParams; Body: { nsec?: unknown 
 type Nip05Request = FastifyRequest<{ Params: DomainParams; Body: { nip05?: unknown } | undefined }>
 
 type SharedRequest = FastifyRequest<{ Params: DomainParams; Body: { shared?: unknown } | undefined }>
-type CatchAllRequest = FastifyRequest<{ Params: DomainParams; Body: { catchAll?: unknown } | undefined }>
 
-// Domain lifecycle, authenticated with NIP-98: the signing pubkey owns the
-// claims it makes, and a claim becomes the domain's owner once its ownership
-// TXT record is found.
+type CatchAllRequest = FastifyRequest<{ Params: DomainParams; Body: { pubkey?: unknown } | undefined }>
+
+// The domains of the server, which every admin manages. One is in service from the moment it is connected: its
+// DNS records decide what reaches it.
 export function registerDomainRoutes(
   app: FastifyInstance,
   repo: DomainRepository,
@@ -49,82 +36,57 @@ export function registerDomainRoutes(
     nip05Lookup,
     relays,
     settings,
-    quotas,
   }: {
     config: ApiConfig
     dns: DnsLookup
     nip05Lookup: Nip05Lookup
     relays: RelayNetwork
     settings: SettingsStore
-    quotas: QuotaKeeper
   },
 ): void {
-  const publishLists = (domain: Domain) => publishDomainLists(relays, domain, listsTargets(config, settings.current))
-  const canClaim = async (pubkey: string) =>
-    config.adminPubkeys.includes(pubkey) || settings.current.openRegistration || (await repo.isAllowedKey(pubkey))
+  async function publishLists(request: FastifyRequest, domain: Domain): Promise<void> {
+    if (await publishDomainLists(relays, domain, listsTargets(config, settings.current))) return
+    request.log.warn({ domain: domain.domain }, 'The lists of the domain key were not all published')
+  }
 
-  // Every check of a verified domain republishes its lists, so checking again
-  // is how a failed publication is retried.
+  // Every check republishes the lists of the domain key, so checking again is how a failed publication is retried.
   async function check(request: FastifyRequest, domain: Domain): Promise<Domain | null> {
-    const checks = await checkRecords(domain, config, dns, nip05Lookup)
-    const updated = await repo.recordChecks(domain.domain, domain.pubkey, checks, checks.ownership.status === 'ok')
-    if (updated?.verifiedAt && !(await publishLists(updated))) {
-      request.log.warn({ domain: updated.domain }, 'The lists of the domain key were not all published')
-    }
+    const updated = await repo.recordChecks(domain.domain, await checkRecords(domain, config, dns, nip05Lookup))
+    if (updated) await publishLists(request, updated)
     return updated
   }
 
-  app.get('/domains', async (request, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
+  // Null after sending why the caller does not manage the domain.
+  async function findManagedDomain(request: DomainRequest, reply: FastifyReply): Promise<Domain | null> {
+    if (authenticateAdmin(request, reply, config.adminPubkeys) === null) return null
 
-    const [domains, suspensions, allowed, addresses, shared, usage] = await Promise.all([
-      repo.listDomains(pubkey),
-      repo.listSuspensions(),
-      canClaim(pubkey),
-      repo.listCreatedAddresses(pubkey),
-      repo.listSharedDomains(),
-      quotas.usage(pubkey),
-    ])
-    const suspended = new Map(suspensions.map((suspension) => [suspension.domain, suspension]))
-    const owned = new Set(domains.filter((domain) => domain.verifiedAt).map((domain) => domain.domain))
-    return reply.send({
-      domains: await Promise.all(
-        domains.map(async (domain) =>
-          present(domain, config, suspended.get(domain.domain) ?? null, await listOwnReports(repo, domain)),
-        ),
-      ),
-      canClaim: allowed,
-      // Where this key creates addresses for itself, and those it created.
-      sharedDomains: shared.filter((name) => !owned.has(name)),
-      addresses: addresses.map(presentAddress),
-      quotas: quotas.of(pubkey),
-      usage,
-    })
-  })
+    const name = normalizeDomain(request.params.domain)
+    const domain = name ? await repo.findDomain(name) : null
+    if (!domain) reply.code(404).send({ error: 'domain_not_found' })
+    return domain
+  }
+
+  // Another admin may remove the domain while a request changes it.
+  function sendDomain(reply: FastifyReply, domain: Domain | null) {
+    return domain
+      ? reply.send({ domain: presentDomain(domain, config) })
+      : reply.code(404).send({ error: 'domain_not_found' })
+  }
 
   app.put('/domains/:domain', async (request: DomainRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
+    const admin = authenticateAdmin(request, reply, config.adminPubkeys)
+    if (admin === null) return reply
 
     const name = normalizeDomain(request.params.domain)
     if (!name) return reply.code(400).send({ error: 'invalid_domain' })
 
-    const existing = await repo.findDomain(name, pubkey)
-    const suspension = await repo.findSuspension(name)
-    if (existing) {
-      return reply.send({ domain: present(existing, config, suspension, await listOwnReports(repo, existing)) })
-    }
-    if (!(await canClaim(pubkey))) return reply.code(403).send({ error: 'not_allowed' })
-    if (suspension) return reply.code(403).send({ error: 'domain_suspended' })
-    if (await quotas.refusesPendingDomain(pubkey)) return reply.code(403).send({ error: 'pending_domain_quota' })
+    const existing = await repo.findDomain(name)
+    if (existing) return sendDomain(reply, existing)
 
     const dkim = await generateDkimKeyPair()
     const bridge = generateKeyPair()
     const created = await repo.createDomain({
       domain: name,
-      pubkey,
-      verificationToken: randomBytes(16).toString('hex'),
       dkimSelector: config.dkimSelector,
       dkimPublicKey: dkim.publicKey,
       dkimPrivateKey: dkim.privateKey,
@@ -132,159 +94,105 @@ export function registerDomainRoutes(
       bridgePrivateKey: bridge.privateKey,
       blossomServers: settings.current.blossomServers,
     })
-    return reply.code(201).send({ domain: present(created, config, null, []) })
+    request.log.info({ domain: name, admin }, 'Connected a domain')
+    return sendDomain(reply.code(201), created)
   })
 
   app.get('/domains/:domain', async (request: DomainRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
-
-    const domain = await findOwnDomain(repo, request, pubkey)
-    if (!domain) return reply.code(404).send({ error: 'domain_not_found' })
-
-    const [suspension, reports] = await Promise.all([repo.findSuspension(domain.domain), listOwnReports(repo, domain)])
-    return reply.send({ domain: present(domain, config, suspension, reports) })
+    const domain = await findManagedDomain(request, reply)
+    return domain ? sendDomain(reply, domain) : reply
   })
 
   app.post('/domains/:domain/check', async (request: DomainRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
-
-    const domain = await findOwnDomain(repo, request, pubkey)
-    if (!domain) return reply.code(404).send({ error: 'domain_not_found' })
-    if (await repo.findSuspension(domain.domain)) return reply.code(403).send({ error: 'domain_suspended' })
-
-    const updated = await check(request, domain)
-    if (!updated) return reply.code(404).send({ error: 'domain_not_found' })
-
-    return reply.send({ domain: present(updated, config, null, await listOwnReports(repo, updated)) })
+    const domain = await findManagedDomain(request, reply)
+    return domain ? sendDomain(reply, await check(request, domain)) : reply
   })
 
   // The NIP-05 check depends on who serves it, so a change checks the domain again.
   app.put('/domains/:domain/nip05', async (request: Nip05Request, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
-
-    const domain = await findOwnDomain(repo, request, pubkey)
-    if (!domain) return reply.code(404).send({ error: 'domain_not_found' })
-    if (await repo.findSuspension(domain.domain)) return reply.code(403).send({ error: 'domain_suspended' })
+    const domain = await findManagedDomain(request, reply)
+    if (!domain) return reply
 
     const nip05 = request.body?.nip05
     if (nip05 !== 'server' && nip05 !== 'owner') return reply.code(400).send({ error: 'invalid_nip05' })
 
-    const changed = await repo.setNip05Host(domain.domain, pubkey, nip05)
-    const updated = changed && (await check(request, changed))
-    if (!updated) return reply.code(404).send({ error: 'domain_not_found' })
-
-    return reply.send({ domain: present(updated, config, null, await listOwnReports(repo, updated)) })
+    const changed = await repo.setNip05Host(domain.domain, nip05)
+    return sendDomain(reply, changed && (await check(request, changed)))
   })
 
   app.put('/domains/:domain/shared', async (request: SharedRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
-
-    const domain = await findOwnDomain(repo, request, pubkey)
-    if (!domain) return reply.code(404).send({ error: 'domain_not_found' })
-    if (await repo.findSuspension(domain.domain)) return reply.code(403).send({ error: 'domain_suspended' })
+    const domain = await findManagedDomain(request, reply)
+    if (!domain) return reply
 
     const shared = request.body?.shared
     if (typeof shared !== 'boolean') return reply.code(400).send({ error: 'invalid_shared' })
-    if (shared && domain.catchAll) return reply.code(409).send({ error: 'domain_catch_all' })
+    if (shared && domain.catchAllPubkey) return reply.code(409).send({ error: 'domain_catch_all' })
 
-    const updated = await repo.setShared(domain.domain, pubkey, shared)
-    if (!updated) return reply.code(404).send({ error: 'domain_not_found' })
-
-    return reply.send({ domain: present(updated, config, null, await listOwnReports(repo, updated)) })
+    return sendDomain(reply, await repo.setShared(domain.domain, shared))
   })
 
-  // The catch-all would take for the owner the names a shared domain leaves to the keys that create them.
+  // The catch-all would take for its key the names a shared domain leaves to the keys that create them.
   app.put('/domains/:domain/catch-all', async (request: CatchAllRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
+    const domain = await findManagedDomain(request, reply)
+    if (!domain) return reply
 
-    const domain = await findOwnDomain(repo, request, pubkey)
-    if (!domain) return reply.code(404).send({ error: 'domain_not_found' })
-    if (await repo.findSuspension(domain.domain)) return reply.code(403).send({ error: 'domain_suspended' })
+    const value = request.body?.pubkey
+    const pubkey = value === null ? null : parsePubkey(value)
+    if (value !== null && !pubkey) return reply.code(400).send({ error: 'invalid_pubkey' })
+    if (pubkey && domain.shared) return reply.code(409).send({ error: 'domain_shared' })
 
-    const catchAll = request.body?.catchAll
-    if (typeof catchAll !== 'boolean') return reply.code(400).send({ error: 'invalid_catch_all' })
-    if (catchAll && domain.shared) return reply.code(409).send({ error: 'domain_shared' })
-
-    const updated = await repo.setCatchAll(domain.domain, pubkey, catchAll)
-    if (!updated) return reply.code(404).send({ error: 'domain_not_found' })
-
-    return reply.send({ domain: present(updated, config, null, await listOwnReports(repo, updated)) })
+    return sendDomain(reply, await repo.setCatchAll(domain.domain, pubkey))
   })
 
   app.get('/domains/:domain/key', async (request: DomainRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
-
-    const domain = await findOwnDomain(repo, request, pubkey)
-    if (!domain) return reply.code(404).send({ error: 'domain_not_found' })
+    const domain = await findManagedDomain(request, reply)
+    if (!domain) return reply
 
     return reply.header('cache-control', 'no-store').send({ nsec: nsecEncode(hexToBytes(domain.bridgePrivateKey)) })
   })
 
   app.put('/domains/:domain/key', async (request: KeyRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
-
-    const domain = await findOwnDomain(repo, request, pubkey)
-    if (!domain) return reply.code(404).send({ error: 'domain_not_found' })
-    if (await repo.findSuspension(domain.domain)) return reply.code(403).send({ error: 'domain_suspended' })
+    const domain = await findManagedDomain(request, reply)
+    if (!domain) return reply
 
     const bridgeKey = parseNsec(request.body?.nsec)
     if (!bridgeKey) return reply.code(400).send({ error: 'invalid_nsec' })
     // The server reads every gift wrap sent to the domain key and replaces its lists.
-    if (bridgeKey.pubkey === pubkey) return reply.code(400).send({ error: 'owner_key' })
-    if (bridgeKey.pubkey === domain.bridgePubkey) {
-      return reply.send({ domain: present(domain, config, null, await listOwnReports(repo, domain)) })
-    }
-    if (await repo.hasBridgeKey(bridgeKey.pubkey)) return reply.code(409).send({ error: 'key_in_use' })
+    if (config.adminPubkeys.includes(bridgeKey.pubkey)) return reply.code(400).send({ error: 'admin_key' })
+    if (bridgeKey.pubkey === domain.bridgePubkey) return sendDomain(reply, domain)
+    if (await repo.findDomainByBridgePubkey(bridgeKey.pubkey)) return reply.code(409).send({ error: 'key_in_use' })
 
-    const updated = await repo.replaceBridgeKey(domain.domain, pubkey, bridgeKey)
-    if (!updated) return reply.code(404).send({ error: 'domain_not_found' })
-    if (updated.verifiedAt && !(await publishLists(updated))) {
-      request.log.warn({ domain: updated.domain }, 'The lists of the domain key were not all published')
-    }
-
-    return reply.send({ domain: present(updated, config, null, await listOwnReports(repo, updated)) })
+    const updated = await repo.replaceBridgeKey(domain.domain, bridgeKey)
+    if (updated) await publishLists(request, updated)
+    return sendDomain(reply, updated)
   })
 
   app.delete('/domains/:domain', async (request: DomainRequest, reply) => {
-    const pubkey = authenticate(request, reply)
-    if (pubkey === null) return reply
+    const admin = authenticateAdmin(request, reply, config.adminPubkeys)
+    if (admin === null) return reply
 
     const name = normalizeDomain(request.params.domain)
-    if (!name || !(await repo.deleteDomain(name, pubkey))) return reply.code(404).send({ error: 'domain_not_found' })
+    if (!name || !(await repo.deleteDomain(name))) return reply.code(404).send({ error: 'domain_not_found' })
 
+    request.log.info({ domain: name, admin }, 'Removed a domain')
     return reply.code(204).send()
   })
 }
 
-async function findOwnDomain(repo: DomainRepository, request: DomainRequest, pubkey: string): Promise<Domain | null> {
-  const name = normalizeDomain(request.params.domain)
-  return name ? repo.findDomain(name, pubkey) : null
-}
-
-// The private keys are left out: the owner reads the nsec of the domain key on its own route.
-function present(domain: Domain, config: DomainConfig, suspension: Suspension | null, abuseReports: AbuseReport[]) {
+// The private keys are left out: the nsec of the domain key has its own route.
+export function presentDomain(domain: Domain, config: DomainConfig) {
   return {
     domain: domain.domain,
     bridgePubkey: domain.bridgePubkey,
-    verifiedAt: domain.verifiedAt,
-    suspendedAt: suspension?.suspendedAt ?? null,
     checkedAt: domain.checkedAt,
     blossomServers: domain.blossomServers,
     nip05: domain.nip05,
     shared: domain.shared,
-    catchAll: domain.catchAll,
+    catchAllPubkey: domain.catchAllPubkey,
     createdAt: domain.createdAt,
     records: expectedRecords(domain, config).map((record) => ({
       ...record,
       check: domain.checks?.[record.id] ?? null,
     })),
-    abuseReports,
   }
 }

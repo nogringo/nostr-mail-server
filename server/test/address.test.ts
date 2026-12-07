@@ -1,7 +1,7 @@
 import { npubEncode } from 'nostr-tools/nip19'
 import { expect, test } from 'vitest'
 import {
-  isOwnerLocalPart,
+  isAdminLocalPart,
   isReservedLocalPart,
   normalizeDotAtom,
   normalizeLocalPart,
@@ -46,12 +46,12 @@ test('_smtp and npub local parts are reserved', () => {
   }
 })
 
-test('the RFC 2142 mailboxes and the names that speak for a domain are left to its owner', () => {
+test('the RFC 2142 mailboxes and the names that speak for a domain are left to the admins', () => {
   for (const name of ['abuse', 'postmaster', 'hostmaster', 'webmaster', 'support', 'admin', 'root', 'noreply']) {
-    expect(isOwnerLocalPart(name), name).toBe(true)
+    expect(isAdminLocalPart(name), name).toBe(true)
   }
   for (const name of ['alice', 'abuse.team', 'supporter']) {
-    expect(isOwnerLocalPart(name), name).toBe(false)
+    expect(isAdminLocalPart(name), name).toBe(false)
   }
 })
 

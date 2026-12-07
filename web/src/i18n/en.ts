@@ -6,27 +6,33 @@ const en = {
 
   pages: {
     index: {
-      title: 'Nostr Mail for your domain',
-      description: 'Connect a domain you own and receive its email in Nostr Mail.',
+      title: 'Nostr Mail, an email address for your npub',
+      description: 'Create email addresses for your Nostr key, and read and send their mail in Nostr Mail.',
     },
-    dashboard: { title: 'Your domains on Nostr Mail', description: 'The domains you connected to Nostr Mail.' },
+    dashboard: {
+      title: 'Your addresses on Nostr Mail',
+      description: 'The email addresses that deliver to your Nostr key.',
+    },
     connect: {
       title: 'Connect a domain to Nostr Mail',
-      description: 'Connect a domain you own and receive its email in Nostr Mail.',
+      description: 'Connect a domain to this Nostr Mail server.',
     },
     domain: {
       title: 'Domain on Nostr Mail',
-      description: 'The addresses, DNS records and abuse reports of a domain connected to Nostr Mail.',
+      description: 'The addresses, DNS records and settings of a domain connected to Nostr Mail.',
     },
-    admin: { title: 'Nostr Mail admin', description: 'Every domain connected to this Nostr Mail server.' },
+    admin: {
+      title: 'Nostr Mail admin',
+      description: 'The domains, quotas, abuse reports and settings of this Nostr Mail server.',
+    },
   },
 
   common: {
     signIn: 'Sign in',
     cancel: 'Cancel',
-    yourDomains: 'Your domains',
+    yourAddresses: 'Your addresses',
     yourKey: 'your key',
-    yourKeyAlwaysAvailable: 'your key, always available',
+    yourKeyReceiveOnly: 'your key, for receiving only',
     deliveredTo: (to: string) => `Delivered to ${to}`,
     noReport: 'No report yet.',
     checked: (when: string) => `checked ${when}`,
@@ -46,41 +52,42 @@ const en = {
   },
 
   landing: {
-    title: 'Email at your own domain, delivered over Nostr.',
+    title: 'An email address for your npub.',
     intro:
-      'Connect a domain you own. Mail sent to its addresses reaches Nostr keys in Nostr Mail, and you send from the domain too.',
-    connect: 'Connect your domain',
+      'Sign in with your Nostr key and create addresses: one for people, others for the sites that ask for one. Their mail reaches you in Nostr Mail, and you send from them too.',
+    getAddress: 'Get an address',
     getApp: 'Get Nostr Mail',
     caption:
-      "Your key always has its npub address. Add named ones for anyone, each pointing at their key. Every address is also its key's NIP-05 identifier.",
+      'The addresses you create receive and send. Your npub is an address too, which only receives. A public address is also your NIP-05 identifier, while a private one keeps your key hidden.',
     how: 'How it works',
     steps: [
       {
         title: 'Sign in with your Nostr key',
-        text: 'Use a browser extension or a bunker. The key you sign in with owns the domains you connect.',
+        text: 'Use a browser extension, a signer app or a bunker. There is no account to open and no password to choose.',
       },
       {
-        title: 'Connect a domain and publish its DNS records',
-        text: 'The site lists each record to add at your DNS provider, then checks them for you.',
+        title: 'Create an address',
+        text: 'Pick a name, or take a random one for a site you do not trust. Disable it, remove it or block its senders whenever you want.',
       },
       {
         title: 'Read and send its mail in Nostr Mail',
-        text: 'Mail sent to the domain reaches its keys over Nostr. Mail you send from it leaves signed for the domain, so receivers trust it.',
+        text: 'Mail sent to the address reaches your key over Nostr. Mail you send from it leaves signed for its domain, so receivers trust it.',
       },
     ],
+    selfHost: 'Have a domain? Run this server yourself and connect it.',
     source: 'Source code',
   },
 
   app: {
-    subtitle: { domains: 'for your domain', admin: 'admin' },
+    subtitle: { addresses: 'for your npub', admin: 'admin' },
     signIn: {
-      domains: {
+      addresses: {
         title: 'Sign in with your Nostr key',
-        intro: 'It owns the domains you connect: sign in with the same key to manage them later.',
+        intro: 'The addresses you create deliver to this key: sign in with the same one to manage them later.',
       },
       admin: {
         title: 'Server admin',
-        intro: 'Sign in with a key listed in ADMIN_PUBKEYS to see every domain connected to this server.',
+        intro: 'Sign in with a key listed in ADMIN_PUBKEYS to manage the domains and settings of this server.',
       },
     },
     nav: 'Site',
@@ -122,27 +129,23 @@ const en = {
   },
 
   dashboard: {
-    connect: 'Connect a domain',
-    empty: 'No domain yet. Connect one you own to receive its mail in Nostr Mail.',
-    abuseReports: (n: number) => count(n, 'abuse report'),
+    intro:
+      'Create addresses that deliver to your key, and remove them whenever you want. The admins of this server can remove them too.',
+    adminEmpty: 'No address delivers to your key yet. Add one from the page of a domain, or open a domain to everyone.',
     quotas: {
-      title: 'Your quotas on this server',
-      addresses: (used: number, limit: number) => `${used} of ${count(limit, 'address', 'addresses')}, on every domain`,
+      title: 'Limits on this server',
       addressesPerHour: (limit: number) => `${count(limit, 'new address', 'new addresses')} an hour`,
-      pendingDomains: (limit: number) => `${count(limit, 'domain')} waiting for verification at a time`,
-      recipientsPerDay: (limit: number) => `${count(limit, 'recipient')} a day for each of your domains`,
-      keysPerAddress: (limit: number) => `${count(Math.max(limit, 1), 'key')} per address`,
+      recipientsPerDay: (limit: number) => `${count(limit, 'recipient')} a day for each domain, all keys together`,
       addressesPerIpPerHour: (limit: number) =>
         `${count(limit, 'new address', 'new addresses')} an hour from one IP address, all keys together`,
       recipientsPerIpPerHour: (limit: number) =>
         `${count(limit, 'recipient')} an hour for the mail sent from one IP address, all keys together`,
-      more: 'Ask the admin of this server if you need more.',
     },
   },
 
   privateServer: {
     title: 'This server is private',
-    text: 'Its admin chooses the keys that connect domains. Send them your npub to be added.',
+    text: 'Its admin gives the addresses. Send them your npub to get one.',
     yourNpub: 'your npub',
   },
 
@@ -155,10 +158,8 @@ const en = {
   },
 
   domainStatus: {
-    suspended: 'Suspended by the admin of this server',
     unchecked: 'Publish the DNS records, then check them',
-    unverified: 'Waiting for the ownership record',
-    noMx: 'Verified, waiting for the MX record',
+    noMx: 'Waiting for the MX record',
     waitingForA: 'Receiving mail, waiting for the A record',
     waitingForNip05: 'Receiving mail, waiting for _smtp in your NIP-05',
     waitingForSending: 'Receiving mail, waiting for SPF and DKIM to send',
@@ -177,26 +178,18 @@ const en = {
 
   domainPage: {
     documentTitle: (domain: string) => `${domain} on Nostr Mail`,
-    tabs: { addresses: 'Addresses', dns: 'DNS', abuse: 'Abuse reports', settings: 'Settings' },
+    tabs: { addresses: 'Addresses', dns: 'DNS', settings: 'Settings' },
     sections: (domain: string) => `Sections of ${domain}`,
-    missing: 'This domain is not connected to your key.',
-    suspended: (domain: string) =>
-      `The domain no longer receives nor sends mail, and its addresses no longer resolve. Mail sent to abuse@${domain} still reaches you and the admins of this server. Ask them why the domain is suspended.`,
-    catchAll: {
-      title: 'Catch-all',
-      label: (domain: string) => `Mail to any address on ${domain} creates it`,
-      note: 'An address that does not exist yet, like shop@ or you+news@, is created for your key on its first mail, private, and shows in the list above. Once removed, it is not created again.',
-      blocked: 'Close the domain to everyone first.',
-    },
+    missing: 'This domain is not connected to this server.',
     shared: {
       title: 'Open to everyone',
       label: (domain: string) => `Anyone can create addresses on ${domain}`,
-      note: 'Anyone who signs in on this site creates them for their own key, and they show in the list above, where you can remove them. Names like abuse, postmaster and support stay yours. Closing it again keeps the addresses already created.',
+      note: 'Anyone who signs in on this site creates them for their own key, and they show in the list above, where you can remove them. Names like abuse, postmaster and support stay with the admins. Closing it again keeps the addresses already created.',
       blocked: 'Turn the catch-all off first.',
     },
     receive: {
       title: 'To receive mail',
-      note: 'The MX record sends all mail for the domain here. Some DNS providers want only the part of the name before your domain, like _nostr-mail, and nothing for the domain itself.',
+      note: 'The MX record sends all mail for the domain here. Some DNS providers want only the part of the name before your domain, like _dmarc, and nothing for the domain itself.',
     },
     send: {
       title: 'To send mail',
@@ -204,15 +197,25 @@ const en = {
     },
     checking: 'Checking',
     check: 'Check DNS',
-    abuse: (domain: string) =>
-      `Mail sent to abuse@${domain}, newest first. The admins of this server get it too, and keep the reports you delete.`,
     remove: {
       title: 'Remove the domain',
-      effect: (domain: string, verified: boolean) =>
-        `${domain} stops receiving and sending mail${verified ? ', but mail to abuse@ still reaches the admins of this server.' : '.'}`,
+      effect: (domain: string) =>
+        `${domain} stops receiving and sending mail, and its addresses are deleted. Mail to abuse@${domain} still reaches the admins of this server.`,
       confirm: (domain: string) => `Remove ${domain}?`,
       button: 'Remove domain',
     },
+  },
+
+  catchAll: {
+    title: 'Catch-all',
+    on: 'on',
+    off: 'off',
+    note: 'An address that does not exist yet, like shop@ or you+news@, is created on its first mail for the key you choose, private, and shows in the list above. Once removed, it is not created again.',
+    blocked: 'Close the domain to everyone first.',
+    key: 'Key that gets the mail',
+    change: 'Change key',
+    turnOn: 'Turn on',
+    turnOff: 'Turn off',
   },
 
   addresses: {
@@ -267,10 +270,9 @@ const en = {
     randomNote: 'The server picks a name nobody holds, like ribbon_forest042.',
   },
 
-  sharedAddresses: {
-    title: 'Addresses on shared domains',
-    intro:
-      'Their owners let anyone create addresses that deliver to their own key. The owner of a domain can still remove any address on it.',
+  yourAddresses: {
+    withOthers: (others: number) => `your key and ${count(others, 'other')}`,
+    given: 'your key, managed by the admins of this server',
   },
 
   abuseReport: {
@@ -328,26 +330,17 @@ const en = {
   admin: {
     tabs: {
       domains: 'Domains',
-      access: 'Access',
+      blocked: 'Blocked keys',
       quotas: 'Quotas',
-      suspended: 'Suspended',
       abuse: 'Abuse',
       server: 'Server',
       settings: 'Settings',
     },
     sections: 'Sections of the admin',
     noDomain: 'No domain is connected yet.',
-    summary: (connected: number, sending: number, suspended: number, addresses: number) =>
-      `${count(connected, 'domain')} connected, ${sending} sending and receiving${suspended ? `, ${suspended} suspended` : ''}. ${count(addresses, 'named address', 'named addresses')}.`,
-    connected: 'Connected',
-    notVerified: 'Not verified',
-    notVerifiedNote:
-      'Claims whose ownership record was never found. The first key whose record is found owns the domain, the other claims are then dropped.',
-    suspendedNote:
-      'The server neither receives, sends nor serves NIP-05 for these domains, and no key can claim them. Their abuse@ still reaches you, with the other abuse reports.',
-    noSuspension: 'No domain is suspended.',
-    abuseNote:
-      'Mail sent to abuse@ of the domains, newest first. Their owners get it too, and keep the reports you delete.',
+    summary: (connected: number, sending: number, addresses: number) =>
+      `${count(connected, 'domain')} connected, ${sending} sending and receiving. ${count(addresses, 'named address', 'named addresses')}.`,
+    abuseNote: 'Mail sent to abuse@ of the domains, newest first. A report you delete is deleted for every admin.',
     toFix: (n: number) => `${count(n, 'record')} to fix`,
     allFound: 'Every record found',
     serverHints: {
@@ -358,72 +351,37 @@ const en = {
     },
     namedAddresses: (n: number) => count(n, 'named address', 'named addresses'),
     openToEveryone: 'open to everyone',
-    claimed: (when: string) => `claimed ${when}`,
-    suspendedSince: (when: string) => `Suspended ${when}`,
-    noClaim: 'No key claims it.',
-    verifiedWith: (addresses: number) => `verified, ${count(addresses, 'named address', 'named addresses')}`,
-    unverified: 'not verified',
-    lifting: 'Lifting',
-    lift: 'Lift suspension',
-    suspendConfirm: (domain: string) =>
-      `Suspend ${domain}? It stops receiving and sending mail at once, whichever key claims it.`,
-    suspending: 'Suspending',
-    suspend: 'Suspend',
-    suspendDomain: 'Suspend domain',
-    ownerNpub: (domain: string) => `npub of the key that claims ${domain}`,
-    lastCheck: 'DNS records at the last check',
-    recordNames: { ownership: 'Ownership', mx: 'MX', nip05: 'NIP-05', spf: 'SPF', dkim: 'DKIM', dmarc: 'DMARC' },
-    status: {
-      ownershipNotFound: 'Ownership not found',
-      neverChecked: 'Never checked',
-      noMx: 'Verified, no MX record',
-      receivingOnly: 'Receiving only',
-      ok: 'Sending and receiving',
-    },
-    checks: { ok: 'found', missing: 'missing', mismatch: 'different value', error: 'lookup failed' },
   },
 
-  allowedKeys: {
-    registration: 'Who can connect a domain',
-    closed: 'The admins and the allowed keys',
-    open: 'Any Nostr key',
-    title: 'Allowed keys',
-    unused: 'Not used while any key can connect a domain.',
-    removeNote: 'A key you remove keeps the domains it already connected: suspend them to stop them.',
-    empty: 'No key is allowed yet.',
-    allowed: (when: string, claims: number) => `Allowed ${when}, ${count(claims, 'domain')} claimed`,
-    removeLabel: (npub: string) => `Remove ${npub}`,
-    allowKey: 'Allow a key',
-    allowing: 'Allowing',
-    submit: 'Allow key',
+  blockedKeys: {
+    note: 'A blocked key sends no mail and creates no address. The addresses it has still receive.',
+    empty: 'No key is blocked.',
+    blocked: (when: string) => `Blocked ${when}`,
+    unblockLabel: (npub: string) => `Unblock ${npub}`,
+    newKey: 'Key to block',
+    submit: 'Block key',
   },
 
   quotas: {
     names: {
-      addresses: 'Addresses per key',
       addressesPerHour: 'Addresses created per hour',
-      pendingDomains: 'Domains waiting for verification',
       recipientsPerDay: 'Recipients per domain per day',
-      keysPerAddress: 'Keys per address',
       addressesPerIpPerHour: 'Addresses created per hour from one IP address',
       recipientsPerIpPerHour: 'Recipients per hour from one IP address',
     },
     notes: {
-      addresses:
-        'Every address a key holds: on its own domains, those their catch-all created included, and on shared domains. Once a key reaches it, the catch-all of its domains creates no address and their mail is refused.',
-      addressesPerHour: 'Over the last hour, deleted addresses included.',
-      pendingDomains:
-        'Domains a key connected whose ownership record is not found yet. Each one costs the server a DKIM key.',
-      recipientsPerDay: 'Over the last 24 hours, whoever sends from the domain. A mail that would go over is not sent.',
-      keysPerAddress:
-        'The keys one address delivers to. One is always allowed, and an address keeps its keys when the quota goes down.',
+      addressesPerHour:
+        'By one key, and by the catch-all of one domain, over the last hour, deleted addresses included. Once a catch-all reaches it, mail to unknown addresses of its domain is refused.',
+      recipientsPerDay:
+        'Over the last 24 hours, whoever sends from the domain. A mail that would go over is not sent, unless an admin sends it.',
       addressesPerIpPerHour:
         'Over the last hour, by every key together, deleted addresses included. IPv6 addresses count by /64. The count stays in memory: no IP address is stored, and a restart resets it.',
       recipientsPerIpPerHour:
         'The recipients of the mail sent through the relay of this server over the last hour, by every key together. A mail that would go over waits, and the client sends it again later. IPv6 addresses count by /64, and the count stays in memory only.',
     },
     serverTitle: 'Quotas of the server',
-    serverNote: 'Every key gets them, except the admins, who have none. An empty field is no limit.',
+    serverNote:
+      'They apply to every key except those of the admins, and to the catch-all of every domain. An empty field is no limit.',
     noLimit: 'No limit',
   },
 
@@ -458,29 +416,27 @@ const en = {
   errors: {
     codes: {
       invalid_domain: 'Enter a domain name, like example.com.',
-      domain_not_found: 'This domain is no longer available to your key. Reload the page.',
-      domain_not_verified: 'Verify the domain before adding addresses.',
+      domain_not_found: 'This domain is no longer connected to this server. Reload the page.',
       invalid_local_part: 'Use letters, digits, dots, hyphens and underscores, 64 characters at most.',
       reserved_local_part: 'This name is reserved.',
       invalid_pubkey: 'Enter an npub or a hex public key.',
       invalid_pubkeys: 'Enter an npub or a hex public key.',
+      too_many_pubkeys: 'An address has 50 keys at most. Remove one first.',
       address_not_found: 'This address no longer exists. Reload the page.',
       address_taken: 'This address is taken. Pick another name.',
-      address_deleted: 'This address was deleted. Its domain owner has to allow it again before anyone creates it.',
+      address_deleted:
+        'This address was deleted. An admin of this server has to allow it again before anyone creates it.',
       deleted_address_not_found: 'This address is no longer deleted. Reload the page.',
       domain_not_shared: 'This domain no longer lets anyone create addresses. Reload the page.',
       invalid_shared: 'The server did not understand this change. Reload the page.',
-      invalid_catch_all: 'The server did not understand this change. Reload the page.',
       domain_shared: 'Anyone can create addresses on this domain. Close it to everyone first.',
       domain_catch_all: 'The catch-all is on. Turn it off first.',
       invalid_nsec: 'Enter a secret key starting with nsec1.',
-      owner_key: 'This is the key you signed in with. Use a key made for this domain only.',
+      admin_key: 'This key belongs to an admin of this server. Use another one.',
       key_in_use: 'Another domain already uses this key.',
       not_admin: 'This key is not an admin of this server. Add its npub to ADMIN_PUBKEYS.',
-      domain_suspended: 'The admin of this server suspended this domain.',
-      suspension_not_found: 'This domain is no longer suspended. Reload the page.',
-      not_allowed: 'This server is private: its admin chooses the keys that connect domains.',
-      allowed_key_not_found: 'This key is no longer allowed. Reload the page.',
+      key_blocked: 'The admins of this server blocked this key.',
+      blocked_key_not_found: 'This key is no longer blocked. Reload the page.',
       abuse_report_not_found: 'This report no longer exists. Reload the page.',
       invalid_max_message_bytes: 'Enter a size between 1 and 1024 MB.',
       invalid_max_blob_storage_bytes: 'Enter a size between 1 MB and 1 TB.',
@@ -488,14 +444,9 @@ const en = {
       invalid_indexer_relays: 'Enter at least one wss:// URL of a public relay, one per line.',
       invalid_dnsbl_zones: 'Enter at most five zone names, like zen.spamhaus.org, one per line.',
       invalid_quotas: 'Enter whole numbers, or leave a field empty.',
-      pending_domain_quota:
-        'You have as many domains waiting for verification as this server allows. Verify or remove one first.',
-      address_quota: 'You have as many addresses as this server allows. Remove one first, or ask its admin for more.',
       address_rate_quota: 'You created as many addresses as this server allows in an hour. Try again later.',
       address_ip_quota:
         'As many addresses were created from your IP address in the last hour as this server allows. Try again later.',
-      keys_per_address_quota:
-        'This address has as many keys as this server allows. Remove one first, or ask its admin for more.',
       invalid_sender: 'Enter an address, like spam@example.com, or a domain, like example.com.',
       blocked_senders_limit: 'This address blocks as many senders as it can. Unblock one first, or block their domain.',
       blocked_sender_not_found: 'This sender is no longer blocked. Reload the page.',

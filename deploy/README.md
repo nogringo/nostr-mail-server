@@ -10,11 +10,11 @@ One machine runs everything with Docker Compose:
 | `rspamd` | Rspamd, which [filters](../server/README.md#spam-filter) the mail `server` receives | none |
 | `unbound` | A recursive DNS resolver for `rspamd` and `server` | none |
 
-The site and the API share one origin, `SITE_HOST`, because NIP-98 binds each request to the URL the browser signs. Caddy sends `/domains`, `/domains/*`, `/admin/*`, `/.well-known/nostr.json`, `/nip05/*` and `/healthz` to the server and keeps the `Host` header. The site's pages are built as `<name>.html`, so `/admin` is the admin page and `/admin/*` the API.
+The site and the API share one origin, `SITE_HOST`, because NIP-98 binds each request to the URL the browser signs. Caddy sends `/account`, `/domains/*`, `/admin/*`, `/.well-known/nostr.json`, `/nip05/*` and `/healthz` to the server and keeps the `Host` header. The site's pages are built as `<name>.html`, so `/admin` is the admin page and `/admin/*` the API.
 
 The relay (`wss://nostr.SITE_HOST`) and the Blossom server (`https://nostr.SITE_HOST`) that clients send mail through have a host name of their own, so that no file anyone uploads shares the origin of the site, where signed-in accounts keep their keys. Caddy sends that name's `/`, `/upload`, blob paths (`/<sha256>`) and pin paths (`/pin/<sha256>`) to the server, and nothing else.
 
-The connected domains point their A record at `PUBLIC_IPV4`, this machine. For any other host name, Caddy gets a certificate on demand once the server says the domain is verified, serves `/.well-known/nostr.json` there and redirects every other path to `https://SITE_HOST/`. A domain that keeps its own website relays that path to `https://SITE_HOST/nip05/<domain>` instead.
+The connected domains point their A record at `PUBLIC_IPV4`, this machine. For any other host name, Caddy gets a certificate on demand once the server says the domain is connected, serves `/.well-known/nostr.json` there and redirects every other path to `https://SITE_HOST/`. A domain that keeps its own website relays that path to `https://SITE_HOST/nip05/<domain>` instead.
 
 `SITE_HOST` is also the MX that connected domains point at, and for now the SPF include they are given. The SMTP server offers STARTTLS with the certificate Caddy obtains for it: the server mounts Caddy's data read-only, both images run as uid 10001 since Caddy keeps its keys readable by their owner only, and Caddy uses Let's Encrypt alone so the files stay at the same path.
 
@@ -29,7 +29,7 @@ cp .env.example .env    # set SITE_HOST, PUBLIC_IPV4, POSTGRES_PASSWORD and ADMI
 sudo docker compose up -d --build
 ```
 
-`ADMIN_PUBKEYS` lists the npubs that can sign in at `https://SITE_HOST/admin` and see every domain connected to the server. They also receive the mail sent to `abuse@` on every domain. Only they, and the keys they allow on that page, can connect a domain, unless they open the server to any key there. Caddy gets the certificate when it starts. To update, copy the new code and run `sudo docker compose up -d --build` again. Logs: `sudo docker compose logs -f server`.
+`ADMIN_PUBKEYS` lists the npubs of the admins, who sign in at `https://SITE_HOST/admin`. Only they connect domains, and each of them manages every domain of the server. They also receive the mail sent to `abuse@` and `postmaster@` on every domain. Everyone else gets addresses: those an admin gives them, and those they create on the domains an admin opens to everyone. Caddy gets the certificate when it starts. To update, copy the new code and run `sudo docker compose up -d --build` again. Logs: `sudo docker compose logs -f server`.
 
 The SMTP server waits for that certificate: on a first start it restarts until Caddy has it, which takes a few seconds once the A record resolves.
 

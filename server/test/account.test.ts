@@ -1,0 +1,90 @@
+import { expect, test } from 'vitest'
+import { buildApp } from '../src/app.js'
+import { NO_QUOTAS } from '../src/quotas.js'
+import {
+  API_HOST,
+  apiConfig,
+  connectDomain,
+  FakeDns,
+  FakeRelayNetwork,
+  MemoryDomainRepository,
+  request,
+  settingsStore,
+  signer,
+} from './helpers.js'
+
+async function setup() {
+  const repo = new MemoryDomainRepository()
+  const admin = signer()
+  const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, addressesPerHour: 10 } })
+  const config = { ...apiConfig, adminPubkeys: [admin.pubkey] }
+  const app = buildApp(repo, config, new FakeDns(), new FakeRelayNetwork(), settings)
+  await connectDomain(repo, 'example.com')
+  return { repo, app, admin, alice: signer() }
+}
+
+const names = (addresses: { address: string }[]) => addresses.map(({ address }) => address)
+
+test('a key sees the shared domains, the addresses it created and its quotas', async () => {
+  const { repo, app, alice } = await setup()
+  await connectDomain(repo, 'closed.example')
+  await repo.setShared('example.com', true)
+  await request(app, alice, 'PUT', '/domains/example.com/addresses/zoe')
+  await request(app, alice, 'PUT', '/domains/example.com/addresses/alice')
+  await request(app, signer(), 'PUT', '/domains/example.com/addresses/bob')
+
+  const response = await request(app, alice, 'GET', '/account')
+
+  expect(response.statusCode).toBe(200)
+  expect(response.json()).toEqual({
+    admin: false,
+    sharedDomains: ['example.com'],
+    addresses: [
+      expect.objectContaining({ address: 'alice@example.com', pubkeys: [alice.pubkey] }),
+      expect.objectContaining({ address: 'zoe@example.com' }),
+    ],
+    givenAddresses: [],
+    quotas: { ...NO_QUOTAS, addressesPerHour: 10 },
+  })
+
+  await app.close()
+})
+
+test('a key sees the addresses an admin gave it by name only', async () => {
+  const { app, admin, alice } = await setup()
+  const bob = signer()
+  await request(app, admin, 'PUT', '/domains/example.com/addresses/team', { pubkeys: [alice.pubkey, bob.pubkey] })
+
+  const response = await request(app, alice, 'GET', '/account')
+
+  expect(response.json()).toMatchObject({ addresses: [], givenAddresses: ['team@example.com'] })
+  expect(response.body).not.toContain(bob.pubkey)
+
+  await app.close()
+})
+
+test('an admin manages every address that delivers to it, whoever created it, without quotas', async () => {
+  const { app, repo, admin } = await setup()
+  const team = { pubkeys: [admin.pubkey, signer().pubkey], createdBy: signer().pubkey }
+  await repo.putAddress({ domain: 'example.com', localPart: 'team', ...team })
+  await request(app, admin, 'PUT', '/domains/example.com/addresses/bob', { pubkeys: [signer().pubkey] })
+
+  const account = (await request(app, admin, 'GET', '/account')).json()
+
+  expect(account).toMatchObject({ admin: true, givenAddresses: [], quotas: NO_QUOTAS })
+  expect(names(account.addresses)).toEqual(['team@example.com'])
+
+  await app.close()
+})
+
+test('an unsigned request gets 401', async () => {
+  const { app } = await setup()
+
+  const response = await app.inject({ method: 'GET', url: '/account', headers: { host: API_HOST } })
+
+  expect(response.statusCode).toBe(401)
+  expect(response.headers['www-authenticate']).toBe('Nostr')
+  expect(response.json()).toEqual({ error: 'missing_auth' })
+
+  await app.close()
+})

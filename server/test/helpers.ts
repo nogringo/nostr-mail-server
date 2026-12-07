@@ -1,7 +1,6 @@
 import { isIPv4, isIPv6, type Socket } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import type { DNSResolver } from 'mailauth'
-import { npubEncode } from 'nostr-tools/nip19'
 import { decrypt, getConversationKey } from 'nostr-tools/nip44'
 import { wrapEvent } from 'nostr-tools/nip59'
 import { finalizeEvent, generateSecretKey, getPublicKey, type NostrEvent } from 'nostr-tools/pure'
@@ -15,11 +14,10 @@ import type { Inbox, RelayNetwork } from '../src/relays.js'
 import { SettingsStore } from '../src/settings.js'
 import { readTls, type TlsCredentials } from '../src/tls.js'
 import type {
-  AbuseReader,
   AbuseReport,
   Address,
-  AllowedKey,
   ApiConfig,
+  BlockedKey,
   DeletedAddress,
   DnsLookup,
   Domain,
@@ -42,7 +40,6 @@ import type {
   ServerSettings,
   StoredBlob,
   StoredSettings,
-  Suspension,
   TlsFiles,
 } from '../src/types.js'
 
@@ -64,7 +61,6 @@ export const apiConfig: ApiConfig = {
 }
 
 export const testSettings: ServerSettings = {
-  openRegistration: false,
   maxMessageBytes: 1024 * 1024,
   maxBlobStorageBytes: 16 * 1024 * 1024,
   blossomServers: ['https://blossom.example.org'],
@@ -95,13 +91,10 @@ export interface StoredOutboundMessage {
   recipients: Map<string, StoredRecipient>
 }
 
-// Never dropped: a report both sides deleted only leaves their lists.
 export interface StoredAbuseReport {
   report: AbuseReport
   emailId: string
   message: Buffer
-  adminDeleted: boolean
-  ownerDeleted: boolean
 }
 
 const NEW_ADDRESS_STATE = { receivedCount: 0, blockedCount: 0, sentCount: 0, blockedSenders: [] as string[] }
@@ -109,12 +102,11 @@ const NEW_ADDRESS_STATE = { receivedCount: 0, blockedCount: 0, sentCount: 0, blo
 export class MemoryDomainRepository implements DomainRepository {
   readonly domains = new Map<string, Domain>()
   readonly addresses = new Map<string, Address>()
-  readonly deletedAddresses = new Map<string, DeletedAddress & { ownerPubkey: string }>()
+  readonly deletedAddresses = new Map<string, DeletedAddress>()
   readonly outbound = new Map<string, StoredOutboundMessage>()
   // Each blob with its pins, by key.
   readonly blobs = new Map<string, StoredBlob & { pins: Map<string, string> }>()
-  readonly suspensions = new Map<string, Suspension>()
-  readonly allowedKeys = new Map<string, AllowedKey>()
+  readonly blockedKeys = new Map<string, BlockedKey>()
   quotaUsage: { quota: PeriodQuota; subject: string; amount: number; usedAt: Date }[] = []
   storedSettings: StoredSettings = {
     ...testSettings,
@@ -123,29 +115,18 @@ export class MemoryDomainRepository implements DomainRepository {
   }
   readonly servedDomains = new Set<string>()
   serverKey: KeyPair | null = null
-  readonly abuseReports: StoredAbuseReport[] = []
+  abuseReports: StoredAbuseReport[] = []
+  private lastAbuseReportId = 0
   fail = false
 
-  async findDomain(domain: string, pubkey: string): Promise<Domain | null> {
+  async findDomain(domain: string): Promise<Domain | null> {
     this.assertAvailable()
-    return this.domains.get(key(domain, pubkey)) ?? null
+    return this.domains.get(domain) ?? null
   }
 
-  async findVerifiedDomain(domain: string): Promise<Domain | null> {
+  async findDomainByBridgePubkey(bridgePubkey: string): Promise<Domain | null> {
     this.assertAvailable()
-    return [...this.domains.values()].find((claim) => claim.domain === domain && this.inService(claim)) ?? null
-  }
-
-  async findVerifiedDomainByBridgePubkey(bridgePubkey: string): Promise<Domain | null> {
-    this.assertAvailable()
-    return (
-      [...this.domains.values()].find((claim) => claim.bridgePubkey === bridgePubkey && this.inService(claim)) ?? null
-    )
-  }
-
-  async findOwnedDomain(domain: string): Promise<Domain | null> {
-    this.assertAvailable()
-    return [...this.domains.values()].find((claim) => claim.domain === domain && claim.verifiedAt !== null) ?? null
+    return [...this.domains.values()].find((domain) => domain.bridgePubkey === bridgePubkey) ?? null
   }
 
   async hasServedDomain(domain: string): Promise<boolean> {
@@ -153,175 +134,94 @@ export class MemoryDomainRepository implements DomainRepository {
     return this.servedDomains.has(domain)
   }
 
-  async listVerifiedDomains(): Promise<Domain[]> {
-    this.assertAvailable()
-    return [...this.domains.values()].filter((claim) => this.inService(claim))
-  }
-
-  async listDomains(pubkey: string): Promise<Domain[]> {
-    this.assertAvailable()
-    return [...this.domains.values()]
-      .filter((domain) => domain.pubkey === pubkey)
-      .sort((left, right) => left.domain.localeCompare(right.domain))
-  }
-
-  async listAllDomains(): Promise<DomainSummary[]> {
+  async listDomains(): Promise<DomainSummary[]> {
     this.assertAvailable()
     return [...this.domains.values()]
       .map((domain) => ({
         ...domain,
-        addressCount: [...this.addresses.values()].filter(
-          (address) => address.domain === domain.domain && address.ownerPubkey === domain.pubkey,
-        ).length,
+        addressCount: [...this.addresses.values()].filter((address) => address.domain === domain.domain).length,
       }))
-      .sort((left, right) => left.domain.localeCompare(right.domain) || left.createdAt.localeCompare(right.createdAt))
+      .sort((left, right) => left.domain.localeCompare(right.domain))
   }
 
   async createDomain(input: NewDomain): Promise<Domain> {
     this.assertAvailable()
-    const existing = this.domains.get(key(input.domain, input.pubkey))
-    if (existing) return existing
-
-    const domain: Domain = {
+    const domain: Domain = this.domains.get(input.domain) ?? {
       ...input,
       nip05: 'server',
       shared: false,
-      catchAll: false,
+      catchAllPubkey: null,
       checks: null,
       checkedAt: null,
-      verifiedAt: null,
       createdAt: new Date().toISOString(),
     }
-    this.domains.set(key(input.domain, input.pubkey), domain)
+    this.domains.set(input.domain, domain)
+    this.servedDomains.add(input.domain)
     return domain
   }
 
-  async recordChecks(domain: string, pubkey: string, checks: DomainChecks, verified: boolean): Promise<Domain | null> {
-    this.assertAvailable()
-    const current = this.domains.get(key(domain, pubkey))
-    if (!current) return null
-
-    if (verified) {
-      for (const claim of this.domains.values()) {
-        if (claim.domain === domain && claim.pubkey !== pubkey) this.dropClaim(domain, claim.pubkey)
-      }
-    }
-
-    const now = new Date().toISOString()
-    const next = {
-      ...current,
-      checks,
-      checkedAt: now,
-      verifiedAt: verified ? (current.verifiedAt ?? now) : current.verifiedAt,
-    }
-    this.domains.set(key(domain, pubkey), next)
-    if (verified) this.servedDomains.add(domain)
-    return next
+  async recordChecks(domain: string, checks: DomainChecks): Promise<Domain | null> {
+    return this.updateDomain(domain, { checks, checkedAt: new Date().toISOString() })
   }
 
-  async setNip05Host(domain: string, pubkey: string, nip05: Nip05Host): Promise<Domain | null> {
-    this.assertAvailable()
-    const current = this.domains.get(key(domain, pubkey))
-    if (!current) return null
-
-    const next = { ...current, nip05 }
-    this.domains.set(key(domain, pubkey), next)
-    return next
+  async setNip05Host(domain: string, nip05: Nip05Host): Promise<Domain | null> {
+    return this.updateDomain(domain, { nip05 })
   }
 
-  async setShared(domain: string, pubkey: string, shared: boolean): Promise<Domain | null> {
-    this.assertAvailable()
-    const current = this.domains.get(key(domain, pubkey))
-    if (!current) return null
-
-    const next = { ...current, shared }
-    this.domains.set(key(domain, pubkey), next)
-    return next
+  async setShared(domain: string, shared: boolean): Promise<Domain | null> {
+    return this.updateDomain(domain, { shared })
   }
 
-  async setCatchAll(domain: string, pubkey: string, catchAll: boolean): Promise<Domain | null> {
-    this.assertAvailable()
-    const current = this.domains.get(key(domain, pubkey))
-    if (!current) return null
-
-    const next = { ...current, catchAll }
-    this.domains.set(key(domain, pubkey), next)
-    return next
+  async setCatchAll(domain: string, pubkey: string | null): Promise<Domain | null> {
+    return this.updateDomain(domain, { catchAllPubkey: pubkey })
   }
 
   async listSharedDomains(): Promise<string[]> {
     this.assertAvailable()
     return [...this.domains.values()]
-      .filter((claim) => claim.shared && this.inService(claim))
-      .map((claim) => claim.domain)
+      .filter((domain) => domain.shared)
+      .map((domain) => domain.domain)
       .sort()
   }
 
-  async deleteDomain(domain: string, pubkey: string): Promise<boolean> {
+  // Mirrors the foreign keys: the addresses and the outbound mail of a domain go away with it.
+  async deleteDomain(domain: string): Promise<boolean> {
     this.assertAvailable()
-    return this.dropClaim(domain, pubkey)
-  }
-
-  async hasBridgeKey(bridgePubkey: string): Promise<boolean> {
-    this.assertAvailable()
-    return [...this.domains.values()].some((claim) => claim.bridgePubkey === bridgePubkey)
-  }
-
-  async replaceBridgeKey(domain: string, pubkey: string, bridgeKey: KeyPair): Promise<Domain | null> {
-    this.assertAvailable()
-    const current = this.domains.get(key(domain, pubkey))
-    if (!current) return null
-
-    for (const [wrapId, message] of this.outbound) {
-      if (message.bridgePubkey === current.bridgePubkey) this.outbound.delete(wrapId)
+    for (const addresses of [this.addresses, this.deletedAddresses]) {
+      for (const [addressKey, address] of addresses) {
+        if (address.domain === domain) addresses.delete(addressKey)
+      }
     }
-    const next = { ...current, bridgePubkey: bridgeKey.pubkey, bridgePrivateKey: bridgeKey.privateKey }
-    this.domains.set(key(domain, pubkey), next)
-    return next
+    this.dropOutbound(this.domains.get(domain))
+    return this.domains.delete(domain)
   }
 
-  async listSuspensions(): Promise<Suspension[]> {
+  async replaceBridgeKey(domain: string, bridgeKey: KeyPair): Promise<Domain | null> {
     this.assertAvailable()
-    return [...this.suspensions.values()].sort((left, right) => left.domain.localeCompare(right.domain))
+    this.dropOutbound(this.domains.get(domain))
+    return this.updateDomain(domain, { bridgePubkey: bridgeKey.pubkey, bridgePrivateKey: bridgeKey.privateKey })
   }
 
-  async findSuspension(domain: string): Promise<Suspension | null> {
+  async listBlockedKeys(): Promise<BlockedKey[]> {
     this.assertAvailable()
-    return this.suspensions.get(domain) ?? null
+    return [...this.blockedKeys.values()]
   }
 
-  async suspendDomain(domain: string): Promise<Suspension> {
+  async isBlockedKey(pubkey: string): Promise<boolean> {
     this.assertAvailable()
-    const suspension = this.suspensions.get(domain) ?? { domain, suspendedAt: new Date().toISOString() }
-    this.suspensions.set(domain, suspension)
-    return suspension
+    return this.blockedKeys.has(pubkey)
   }
 
-  async unsuspendDomain(domain: string): Promise<boolean> {
+  async blockKey(pubkey: string): Promise<BlockedKey> {
     this.assertAvailable()
-    return this.suspensions.delete(domain)
+    const blockedKey = this.blockedKeys.get(pubkey) ?? { pubkey, blockedAt: new Date().toISOString() }
+    this.blockedKeys.set(pubkey, blockedKey)
+    return blockedKey
   }
 
-  async listAllowedKeys(): Promise<AllowedKey[]> {
+  async unblockKey(pubkey: string): Promise<boolean> {
     this.assertAvailable()
-    return [...this.allowedKeys.values()]
-  }
-
-  async isAllowedKey(pubkey: string): Promise<boolean> {
-    this.assertAvailable()
-    return this.allowedKeys.has(pubkey)
-  }
-
-  async allowKey(pubkey: string): Promise<AllowedKey> {
-    this.assertAvailable()
-    const allowedKey = this.allowedKeys.get(pubkey) ?? { pubkey, allowedAt: new Date().toISOString() }
-    this.allowedKeys.set(pubkey, allowedKey)
-    return allowedKey
-  }
-
-  async disallowKey(pubkey: string): Promise<boolean> {
-    this.assertAvailable()
-    return this.allowedKeys.delete(pubkey)
+    return this.blockedKeys.delete(pubkey)
   }
 
   async addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void> {
@@ -366,16 +266,11 @@ export class MemoryDomainRepository implements DomainRepository {
     return this.addresses.get(key(domain, localPart)) ?? null
   }
 
-  async listCreatedAddresses(createdBy: string): Promise<Address[]> {
+  async listKeyAddresses(pubkey: string): Promise<Address[]> {
     this.assertAvailable()
     return [...this.addresses.values()]
-      .filter((address) => address.createdBy === createdBy && address.ownerPubkey !== createdBy)
+      .filter((address) => address.pubkeys.includes(pubkey))
       .sort((left, right) => left.domain.localeCompare(right.domain) || left.localPart.localeCompare(right.localPart))
-  }
-
-  async countCreatedAddresses(createdBy: string): Promise<number> {
-    this.assertAvailable()
-    return [...this.addresses.values()].filter((address) => address.createdBy === createdBy).length
   }
 
   async putAddress(input: NewAddress): Promise<Address> {
@@ -385,8 +280,7 @@ export class MemoryDomainRepository implements DomainRepository {
       ...NEW_ADDRESS_STATE,
       ...existing,
       ...input,
-      createdBy:
-        existing?.pubkeys.join() === input.pubkeys.join() ? existing.createdBy : (input.createdBy ?? input.ownerPubkey),
+      createdBy: existing?.pubkeys.join() === input.pubkeys.join() ? existing.createdBy : input.createdBy,
       private: input.private ?? false,
       enabled: input.enabled ?? true,
       createdAt: existing?.createdAt ?? new Date().toISOString(),
@@ -395,7 +289,7 @@ export class MemoryDomainRepository implements DomainRepository {
     return address
   }
 
-  async putCreatedAddress(input: NewAddress & { createdBy: string }): Promise<Address | null> {
+  async putCreatedAddress(input: NewAddress): Promise<Address | null> {
     this.assertAvailable()
     const existing = this.addresses.get(key(input.domain, input.localPart))
     if (existing && existing.createdBy !== input.createdBy) return null
@@ -408,18 +302,16 @@ export class MemoryDomainRepository implements DomainRepository {
     return address
   }
 
-  async createCatchAllAddress(domain: Domain, localPart: string): Promise<boolean> {
+  async createCatchAllAddress(domain: string, localPart: string, pubkey: string): Promise<boolean> {
     this.assertAvailable()
-    if (this.addresses.has(key(domain.domain, localPart))) return false
-    if (this.deletedAddresses.has(key(domain.domain, localPart))) return false
+    if (this.addresses.has(key(domain, localPart)) || this.deletedAddresses.has(key(domain, localPart))) return false
 
-    this.addresses.set(key(domain.domain, localPart), {
+    this.addresses.set(key(domain, localPart), {
       ...NEW_ADDRESS_STATE,
-      domain: domain.domain,
+      domain,
       localPart,
-      pubkeys: [domain.pubkey],
-      ownerPubkey: domain.pubkey,
-      createdBy: domain.pubkey,
+      pubkeys: [pubkey],
+      createdBy: pubkey,
       private: true,
       enabled: true,
       createdAt: new Date().toISOString(),
@@ -433,12 +325,7 @@ export class MemoryDomainRepository implements DomainRepository {
     if (!existing || (createdBy !== undefined && existing.createdBy !== createdBy)) return false
 
     this.addresses.delete(key(domain, localPart))
-    this.deletedAddresses.set(key(domain, localPart), {
-      domain,
-      localPart,
-      ownerPubkey: existing.ownerPubkey,
-      deletedAt: new Date().toISOString(),
-    })
+    this.deletedAddresses.set(key(domain, localPart), { domain, localPart, deletedAt: new Date().toISOString() })
     return true
   }
 
@@ -447,7 +334,6 @@ export class MemoryDomainRepository implements DomainRepository {
     return [...this.deletedAddresses.values()]
       .filter((deleted) => deleted.domain === domain)
       .sort((left, right) => left.localPart.localeCompare(right.localPart))
-      .map(({ ownerPubkey: _, ...deleted }) => deleted)
   }
 
   async isDeletedAddress(domain: string, localPart: string): Promise<boolean> {
@@ -649,34 +535,29 @@ export class MemoryDomainRepository implements DomainRepository {
 
     const report = {
       ...input,
-      id: this.abuseReports.length + 1,
+      id: ++this.lastAbuseReportId,
       size: message.length,
       receivedAt: new Date().toISOString(),
     }
-    this.abuseReports.push({ report, emailId, message, adminDeleted: false, ownerDeleted: false })
+    this.abuseReports.push({ report, emailId, message })
   }
 
-  async listAbuseReports(reader: AbuseReader): Promise<AbuseReport[]> {
+  async listAbuseReports(): Promise<AbuseReport[]> {
     this.assertAvailable()
-    return this.abuseReports
-      .filter((stored) => keptBy(stored, reader))
-      .map(({ report }) => report)
-      .reverse()
+    return this.abuseReports.map(({ report }) => report).reverse()
   }
 
-  async findAbuseMessage(id: number, reader: AbuseReader): Promise<Buffer | null> {
+  async findAbuseMessage(id: number): Promise<Buffer | null> {
     this.assertAvailable()
-    return this.abuseReports.find((stored) => stored.report.id === id && keptBy(stored, reader))?.message ?? null
+    return this.abuseReports.find(({ report }) => report.id === id)?.message ?? null
   }
 
-  async deleteAbuseReport(id: number, reader: AbuseReader): Promise<boolean> {
+  async deleteAbuseReport(id: number): Promise<boolean> {
     this.assertAvailable()
-    const kept = this.abuseReports.find((stored) => stored.report.id === id && keptBy(stored, reader))
-    if (!kept) return false
-
-    if (reader === 'admin') kept.adminDeleted = true
-    else kept.ownerDeleted = true
-    return true
+    const kept = this.abuseReports.filter(({ report }) => report.id !== id)
+    const deleted = kept.length < this.abuseReports.length
+    this.abuseReports = kept
+    return deleted
   }
 
   async findOrCreateServerKey(generated: KeyPair): Promise<KeyPair> {
@@ -685,22 +566,20 @@ export class MemoryDomainRepository implements DomainRepository {
     return this.serverKey
   }
 
-  // Mirrors the foreign keys: the addresses and the outbound mail of a claim go away with it.
-  private dropClaim(domain: string, pubkey: string): boolean {
-    for (const addresses of [this.addresses, this.deletedAddresses]) {
-      for (const [addressKey, address] of addresses) {
-        if (address.domain === domain && address.ownerPubkey === pubkey) addresses.delete(addressKey)
-      }
-    }
-    const claim = this.domains.get(key(domain, pubkey))
-    for (const [wrapId, message] of this.outbound) {
-      if (message.bridgePubkey === claim?.bridgePubkey) this.outbound.delete(wrapId)
-    }
-    return this.domains.delete(key(domain, pubkey))
+  private updateDomain(domain: string, changes: Partial<Domain>): Domain | null {
+    this.assertAvailable()
+    const current = this.domains.get(domain)
+    if (!current) return null
+
+    const next = { ...current, ...changes }
+    this.domains.set(domain, next)
+    return next
   }
 
-  private inService(claim: Domain): boolean {
-    return claim.verifiedAt !== null && !this.suspensions.has(claim.domain)
+  private dropOutbound(domain: Domain | undefined): void {
+    for (const [wrapId, message] of this.outbound) {
+      if (message.bridgePubkey === domain?.bridgePubkey) this.outbound.delete(wrapId)
+    }
   }
 
   private assertAvailable(): void {
@@ -708,21 +587,10 @@ export class MemoryDomainRepository implements DomainRepository {
   }
 }
 
-const OWNERSHIP_ONLY: DomainChecks = {
-  ownership: { status: 'ok', found: [] },
-  mx: { status: 'missing', found: [] },
-  nip05: { status: 'missing', found: [] },
-  spf: { status: 'missing', found: [] },
-  dkim: { status: 'missing', found: [] },
-  dmarc: { status: 'missing', found: [] },
-}
-
-export function claim(domain: string, pubkey: string): NewDomain {
+export function newDomain(domain: string): NewDomain {
   const bridge = generateKeyPair()
   return {
     domain,
-    pubkey,
-    verificationToken: pubkey.slice(0, 32),
     dkimSelector: 'nostrmail',
     dkimPublicKey: 'public',
     dkimPrivateKey: 'private',
@@ -732,18 +600,22 @@ export function claim(domain: string, pubkey: string): NewDomain {
   }
 }
 
-const SENDING: DomainChecks = {
-  ...OWNERSHIP_ONLY,
+export const SENDING: DomainChecks = {
+  mx: { status: 'missing', found: [] },
+  nip05: { status: 'missing', found: [] },
   spf: { status: 'ok', found: [] },
   dkim: { status: 'ok', found: [] },
+  dmarc: { status: 'missing', found: [] },
 }
 
-// Stores a claim whose ownership, SPF and DKIM records were found, with a real DKIM key.
-export async function sendingDomain(repo: DomainRepository, domain: string, pubkey: string): Promise<Domain> {
+// Stores a domain whose SPF and DKIM records were found, with a real DKIM key, and alice@ for these keys.
+export async function sendingDomain(repo: DomainRepository, domain: string, ...alice: string[]): Promise<Domain> {
   const dkim = await generateDkimKeyPair()
-  await repo.createDomain({ ...claim(domain, pubkey), dkimPublicKey: dkim.publicKey, dkimPrivateKey: dkim.privateKey })
-  const sending = await repo.recordChecks(domain, pubkey, SENDING, true)
-  if (!sending) throw new Error(`The claim on ${domain} disappeared`)
+  await repo.createDomain({ ...newDomain(domain), dkimPublicKey: dkim.publicKey, dkimPrivateKey: dkim.privateKey })
+  const sending = await repo.recordChecks(domain, SENDING)
+  if (!sending) throw new Error(`The domain ${domain} disappeared`)
+
+  if (alice.length) await repo.putAddress({ domain, localPart: 'alice', pubkeys: alice, createdBy: alice[0] })
   return sending
 }
 
@@ -756,7 +628,7 @@ interface OutboundOptions {
 
 // A kind 1301 rumor gift wrapped to a domain key, as a Nostr Mail client sends mail for legacy recipients.
 export function outboundWrap(sender: Signer, bridgePubkey: string, options: OutboundOptions = {}): NostrEvent {
-  const mailFrom = options.mailFrom ?? `${npubEncode(sender.pubkey)}@example.com`
+  const mailFrom = options.mailFrom ?? 'alice@example.com'
   const tags = [
     ['p', bridgePubkey],
     ['mail-from', mailFrom],
@@ -767,12 +639,9 @@ export function outboundWrap(sender: Signer, bridgePubkey: string, options: Outb
   return wrapEvent({ kind: 1301, tags, content }, sender.sk, bridgePubkey)
 }
 
-// Stores a claim whose ownership record was found, as a check would.
-export async function verifyDomain(repo: DomainRepository, domain: string, pubkey: string): Promise<Domain> {
-  await repo.createDomain(claim(domain, pubkey))
-  const verified = await repo.recordChecks(domain, pubkey, OWNERSHIP_ONLY, true)
-  if (!verified) throw new Error(`The claim on ${domain} disappeared`)
-  return verified
+// Stores a domain no check was run for.
+export async function connectDomain(repo: DomainRepository, domain: string): Promise<Domain> {
+  return repo.createDomain(newDomain(domain))
 }
 
 export class FakeDns implements DnsLookup {
@@ -958,11 +827,6 @@ export function request(
 
 function key(domain: string, id: string): string {
   return `${domain}:${id}`
-}
-
-function keptBy(stored: StoredAbuseReport, reader: AbuseReader): boolean {
-  if (reader === 'admin') return !stored.adminDeleted
-  return !stored.ownerDeleted && stored.report.domain === reader.domain && stored.report.receivedAt >= reader.since
 }
 
 const FINAL_LINE = /^\d{3} .*\r\n/m

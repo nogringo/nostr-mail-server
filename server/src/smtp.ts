@@ -10,7 +10,7 @@ import {
 import {
   ABUSE_LOCAL_PART,
   catchAddress,
-  catchesAddress,
+  catchAllTarget,
   findMailbox,
   POSTMASTER_LOCAL_PART,
   parseEmailAddress,
@@ -66,8 +66,8 @@ interface StoredAddress {
 
 interface Found {
   targets: Target[]
-  // The catch-all domain that creates the address once a message to it is delivered.
-  catchingDomain?: Domain
+  // The key the catch-all creates the address for once a message to it is delivered.
+  caughtFor?: string
   address?: StoredAddress
 }
 
@@ -78,8 +78,9 @@ interface Delivery {
 }
 
 interface CaughtAddress {
-  domain: Domain
+  domain: string
   localPart: string
+  pubkey: string
 }
 
 // What the recipients named since MAIL FROM add up to.
@@ -107,7 +108,7 @@ const silent: SmtpLogger = { info() {}, error() {} }
 
 type SmtpError = Error & { responseCode?: number }
 
-// Receives mail for the verified domains and publishes it to the recipients
+// Receives mail for the connected domains and publishes it to the recipients
 // before answering DATA: there is no queue, a failure is retried by the sender.
 export function createSmtpServer(
   repo: DomainRepository,
@@ -198,7 +199,7 @@ export function createSmtpServer(
           : await findTargets(parsed.domain, parsed.localPart)
     if (!parsed || !found) throw smtpError(550, '5.1.1 No such user here')
 
-    const { targets, catchingDomain } = found
+    const { targets, caughtFor } = found
 
     const added = targets.filter((target) => !recipients.some((recipient) => recipient.pubkey === target.pubkey))
     const inboxes = await Promise.all(added.map((target) => relays.findInbox(target.pubkey)))
@@ -214,7 +215,7 @@ export function createSmtpServer(
     })
     if (abuse || postmaster) transaction.roleMail = true
     if (abuse) transaction.abuseDomains.add(parsed.domain)
-    if (catchingDomain) transaction.caughtAddresses.push({ domain: catchingDomain, localPart: parsed.localPart })
+    if (caughtFor) transaction.caughtAddresses.push({ ...parsed, pubkey: caughtFor })
 
     const stored = found.address
     const named = stored && deliveries.some((other) => other.address && sameAddress(other.address, stored))
@@ -222,13 +223,13 @@ export function createSmtpServer(
   }
 
   async function findTargets(name: string, localPart: string): Promise<Found | null> {
-    const domain = await repo.findVerifiedDomain(name)
+    const domain = await repo.findDomain(name)
     if (!domain) return null
 
     const mailbox = await findMailbox(repo, name, localPart)
     if (!mailbox) {
-      if (!(await catchesAddress(repo, quotas, domain, localPart))) return null
-      return { targets: [{ writer: domainWriter(domain), pubkey: domain.pubkey }], catchingDomain: domain }
+      const pubkey = await catchAllTarget(repo, quotas, domain, localPart)
+      return pubkey ? { targets: [{ writer: domainWriter(domain), pubkey }], caughtFor: pubkey } : null
     }
     const address = mailbox.stored ? { domain: name, localPart, blockedSenders: mailbox.blockedSenders } : undefined
     // Accepted like the others, so the sender cannot tell the address is disabled.
@@ -236,30 +237,26 @@ export function createSmtpServer(
     return { targets: mailbox.pubkeys.map((pubkey) => ({ writer: domainWriter(domain), pubkey })), address }
   }
 
-  // A complaint reaches the admins, and the owner of the domain while it has one,
-  // whoever abuse@ is declared to. The server takes complaints about itself and
-  // about every domain it sent mail for, suspended or released since.
+  // The server takes complaints about itself and about every domain it ever served, removed since or not.
   async function findComplaintTargets(name: string): Promise<Found | null> {
-    const owned = await repo.findOwnedDomain(name)
-    if (owned) return { targets: await roleTargets(owned, ABUSE_LOCAL_PART, adminPubkeys) }
-    if (name !== mxHost && !(await repo.hasServedDomain(name)) && !(await repo.findSuspension(name))) return null
-
-    return { targets: adminTargets() }
+    const domain = await repo.findDomain(name)
+    if (domain) return { targets: await roleTargets(domain, ABUSE_LOCAL_PART) }
+    return name === mxHost || (await repo.hasServedDomain(name)) ? { targets: adminTargets() } : null
   }
 
-  // postmaster@ of a domain in service reaches its owner, whoever it is declared to, and postmaster@MX_HOST
-  // reaches the admins. Unlike a complaint, it is not kept, and it waits for inbox relays like other mail.
+  // Unlike a complaint, mail to postmaster@ is not kept, and it waits for inbox relays like other mail.
   async function findPostmasterTargets(name: string): Promise<Found | null> {
-    if (name === mxHost) return adminPubkeys.length ? { targets: adminTargets() } : null
+    const domain = await repo.findDomain(name)
+    if (!domain && name !== mxHost) return null
 
-    const domain = await repo.findVerifiedDomain(name)
-    return domain && { targets: await roleTargets(domain, POSTMASTER_LOCAL_PART, []) }
+    const targets = domain ? await roleTargets(domain, POSTMASTER_LOCAL_PART) : adminTargets()
+    return targets.length ? { targets } : null
   }
 
-  // A role address declared and disabled stops reaching its own keys, never the owner.
-  async function roleTargets(domain: Domain, localPart: string, others: string[]): Promise<Target[]> {
+  // A role address reaches the admins, whoever it is declared to. Once disabled, it stops reaching its own keys.
+  async function roleTargets(domain: Domain, localPart: string): Promise<Target[]> {
     const declared = await repo.findAddress(domain.domain, localPart)
-    const pubkeys = [...(declared?.enabled ? declared.pubkeys : []), domain.pubkey, ...others]
+    const pubkeys = [...(declared?.enabled ? declared.pubkeys : []), ...adminPubkeys]
     return [...new Set(pubkeys)].map((pubkey) => ({ writer: domainWriter(domain), pubkey }))
   }
 
@@ -270,11 +267,9 @@ export function createSmtpServer(
 
   // An address that fails to be created only misses from the list: the message is delivered already.
   async function createCaughtAddresses(session: SMTPServerSession): Promise<void> {
-    for (const { domain, localPart } of transactionOf(session).caughtAddresses) {
+    for (const caught of transactionOf(session).caughtAddresses) {
       try {
-        if (await catchAddress(repo, quotas, domain, localPart)) {
-          await repo.countMail(domain.domain, localPart, 'received')
-        }
+        if (await catchAddress(repo, quotas, caught)) await repo.countMail(caught.domain, caught.localPart, 'received')
       } catch (error) {
         logger.error({ session: session.id, error }, 'A caught address could not be created')
       }

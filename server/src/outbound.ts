@@ -1,11 +1,11 @@
 import addressparser from 'nodemailer/lib/addressparser'
 import { unwrapEvent } from 'nostr-tools/nip59'
 import type { NostrEvent } from 'nostr-tools/pure'
-import { normalizeRecipient, ownsAddress } from './address.js'
+import { normalizeRecipient, parseEmailAddress } from './address.js'
 import type { EncryptedBlob } from './blossom.js'
 import { EMAIL_KIND } from './inbound.js'
 import { fieldValues } from './mime.js'
-import { findTagValue } from './nostr.js'
+import { decodeNpub, findTagValue } from './nostr.js'
 import { sendsMail } from './records.js'
 import type { Domain, DomainRepository } from './types.js'
 
@@ -53,9 +53,12 @@ export function openOutboundWrap(wrap: NostrEvent, domainKey: Uint8Array): Outbo
 export async function checkSender(repo: DomainRepository, domain: Domain, email: OutboundEmail): Promise<void> {
   if (!sendsMail(domain))
     throw new Refusal(`${domain.domain} does not send mail until its SPF and DKIM records are found`)
-  if (!(await ownsAddress(repo, domain.domain, email.mailFrom, email.senderPubkey))) {
-    throw new Refusal(`${email.mailFrom} is not an address of the sender`)
-  }
+  await checkBlocked(repo, email.senderPubkey)
+  await checkAddress(repo, domain, email.mailFrom, email.senderPubkey)
+}
+
+export async function checkBlocked(repo: DomainRepository, pubkey: string): Promise<void> {
+  if (await repo.isBlockedKey(pubkey)) throw new Refusal('This key is blocked on this server')
 }
 
 // DMARC aligns the From address with the domain's DKIM signature, so it has to
@@ -71,9 +74,21 @@ export async function checkAuthor(
   if (addresses.length !== 1) throw new Refusal('The email needs a From field with one address')
 
   const [{ address }] = addresses
-  if (!(await ownsAddress(repo, domain.domain, address, senderPubkey))) {
-    throw new Refusal(`From ${address} is not an address of the sender`)
+  await checkAddress(repo, domain, address, senderPubkey)
+}
+
+// A sender writes from the addresses created on the domain that deliver to its key, private and disabled ones
+// included. An npub address only receives: every key has one without asking, so blocking a key or limiting what
+// an IP address creates would stop nobody.
+async function checkAddress(repo: DomainRepository, domain: Domain, address: string, pubkey: string): Promise<void> {
+  const parsed = parseEmailAddress(address)
+  if (parsed?.domain === domain.domain) {
+    if (decodeNpub(parsed.localPart)) {
+      throw new Refusal(`${address} only receives mail: send from an address created on ${domain.domain}`)
+    }
+    if ((await repo.findAddress(domain.domain, parsed.localPart))?.pubkeys.includes(pubkey)) return
   }
+  throw new Refusal(`${address} is not an address of the sender`)
 }
 
 function recipientsOf(tags: string[][]): string[] {

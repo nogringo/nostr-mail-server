@@ -64,7 +64,7 @@ export function registerBlossomRoutes(
     if (!named.length) return [auth.pubkey]
     if (named.length > MAX_PINNED_KEYS) return null
     for (const pubkey of named) {
-      if (!SHA256.test(pubkey) || !(await repo.findVerifiedDomainByBridgePubkey(pubkey))) return null
+      if (!SHA256.test(pubkey) || !(await repo.findDomainByBridgePubkey(pubkey))) return null
     }
     return named
   }

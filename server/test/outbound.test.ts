@@ -4,22 +4,27 @@ import { hexToBytes } from 'nostr-tools/utils'
 import { expect, test } from 'vitest'
 import { checkAuthor, checkSender, MAX_OUTBOUND_RECIPIENTS, openOutboundWrap, Refusal } from '../src/outbound.js'
 import type { Domain } from '../src/types.js'
-import { MemoryDomainRepository, outboundWrap, signer, verifyDomain } from './helpers.js'
+import { MemoryDomainRepository, newDomain, outboundWrap, SENDING, signer } from './helpers.js'
 
 async function setup() {
   const repo = new MemoryDomainRepository()
-  const owner = signer()
   const alice = signer()
-  const domain = await verifyDomain(repo, 'example.com', owner.pubkey)
-  const sending = { ...domain, checks: domain.checks && { ...domain.checks, spf: ok, dkim: ok } }
-  return { repo, owner, alice, domain: sending, aliceAddress: `${npubEncode(alice.pubkey)}@example.com` }
+  const domain = { ...(await repo.createDomain(newDomain('example.com'))), checks: SENDING }
+  await repo.putAddress({ domain: 'example.com', localPart: 'alice', pubkeys: [alice.pubkey], createdBy: alice.pubkey })
+  return { repo, alice, domain }
 }
 
 const keyOf = (domain: Domain) => hexToBytes(domain.bridgePrivateKey)
-const ok = { status: 'ok' as const, found: [] }
+
+const email = (senderPubkey: string, mailFrom: string) => ({
+  senderPubkey,
+  mailFrom,
+  recipients: [],
+  body: { mime: '' },
+})
 
 test('a client wrap gives the sender, the envelope and the MIME', async () => {
-  const { domain, alice, aliceAddress } = await setup()
+  const { domain, alice } = await setup()
   const wrap = outboundWrap(alice, domain.bridgePubkey, {
     rcptTo: ['bob@Remote.Example', 'BOB@remote.example', 'carol+news@other.example'],
   })
@@ -27,7 +32,7 @@ test('a client wrap gives the sender, the envelope and the MIME', async () => {
   const email = openOutboundWrap(wrap, keyOf(domain))
 
   expect(email.senderPubkey).toBe(alice.pubkey)
-  expect(email.mailFrom).toBe(aliceAddress)
+  expect(email.mailFrom).toBe('alice@example.com')
   expect(email.recipients).toEqual(['BOB@remote.example', 'carol+news@other.example'])
   expect(email.body).toEqual({ mime: expect.stringContaining('Hello Bob') })
 })
@@ -124,99 +129,92 @@ test('a rumor claiming another author than its seal is refused', async () => {
   expect(() => openOutboundWrap(wrap, keyOf(domain))).toThrow(Refusal)
 })
 
-test('a sender writes from its npub address and from the names declared for it, even disabled', async () => {
-  const { repo, owner, domain, alice, aliceAddress } = await setup()
-  await repo.putAddress({
-    domain: 'example.com',
-    localPart: 'alice',
-    pubkeys: [alice.pubkey],
-    ownerPubkey: owner.pubkey,
-  })
+test('a sender writes from the addresses that deliver to its key, even disabled', async () => {
+  const { repo, domain, alice } = await setup()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'shop',
     pubkeys: [alice.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: signer().pubkey,
     private: true,
     enabled: false,
   })
-  const email = (mailFrom: string) => ({ senderPubkey: alice.pubkey, mailFrom, recipients: [], body: { mime: '' } })
+  const check = (mailFrom: string) => checkSender(repo, domain, email(alice.pubkey, mailFrom))
 
-  await expect(checkSender(repo, domain, email(aliceAddress))).resolves.toBeUndefined()
-  await expect(checkSender(repo, domain, email('Alice@Example.com'))).resolves.toBeUndefined()
-  await expect(checkSender(repo, domain, email('shop@example.com'))).resolves.toBeUndefined()
-  await expect(checkSender(repo, domain, email(`${npubEncode(owner.pubkey)}@example.com`))).rejects.toThrow(Refusal)
-  await expect(checkSender(repo, domain, email('alice+news@example.com'))).rejects.toThrow(Refusal)
-  await expect(checkSender(repo, domain, email('nobody@example.com'))).rejects.toThrow(Refusal)
-  await expect(checkSender(repo, domain, email(`${npubEncode(alice.pubkey)}@other.example`))).rejects.toThrow(Refusal)
+  await expect(check('Alice@Example.com')).resolves.toBeUndefined()
+  await expect(check('shop@example.com')).resolves.toBeUndefined()
+  for (const address of ['alice+news@example.com', 'nobody@example.com', 'alice@other.example']) {
+    await expect(check(address)).rejects.toThrow(`${address} is not an address of the sender`)
+  }
+})
+
+test('an npub address only receives, even for the key it names', async () => {
+  const { repo, domain, alice } = await setup()
+  const address = `${npubEncode(alice.pubkey)}@example.com`
+
+  await expect(checkSender(repo, domain, email(alice.pubkey, address))).rejects.toThrow(
+    `${address} only receives mail: send from an address created on example.com`,
+  )
+  await expect(
+    checkAuthor(repo, domain, alice.pubkey, Buffer.from(`From: ${address}\r\n\r\nHello\r\n`)),
+  ).rejects.toThrow(Refusal)
+})
+
+test('a blocked key sends nothing, whatever the address', async () => {
+  const { repo, domain, alice } = await setup()
+  await repo.blockKey(alice.pubkey)
+
+  await expect(checkSender(repo, domain, email(alice.pubkey, 'alice@example.com'))).rejects.toThrow(
+    'This key is blocked on this server',
+  )
 })
 
 test('each pubkey of an address with several writes from it', async () => {
-  const { repo, owner, domain, alice } = await setup()
+  const { repo, domain, alice } = await setup()
   const bob = signer()
+  const admin = signer()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'team',
     pubkeys: [alice.pubkey, bob.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: admin.pubkey,
   })
-  const email = (senderPubkey: string) => ({
-    senderPubkey,
-    mailFrom: 'team@example.com',
-    recipients: [],
-    body: { mime: '' },
-  })
+  const check = (pubkey: string) => checkSender(repo, domain, email(pubkey, 'team@example.com'))
 
-  await expect(checkSender(repo, domain, email(alice.pubkey))).resolves.toBeUndefined()
-  await expect(checkSender(repo, domain, email(bob.pubkey))).resolves.toBeUndefined()
-  await expect(checkSender(repo, domain, email(owner.pubkey))).rejects.toThrow(Refusal)
+  await expect(check(alice.pubkey)).resolves.toBeUndefined()
+  await expect(check(bob.pubkey)).resolves.toBeUndefined()
+  await expect(check(admin.pubkey)).rejects.toThrow(Refusal)
 })
 
 test('an address with a plus sends once it exists, like one the catch-all created', async () => {
   const { repo, domain, alice } = await setup()
-  await repo.putAddress({
-    domain: 'example.com',
-    localPart: 'alice+news',
-    pubkeys: [alice.pubkey],
-    ownerPubkey: domain.pubkey,
-  })
+  await repo.createCatchAllAddress('example.com', 'alice+news', alice.pubkey)
 
-  await expect(
-    checkSender(repo, domain, {
-      senderPubkey: alice.pubkey,
-      mailFrom: 'Alice+News@example.com',
-      recipients: [],
-      body: { mime: '' },
-    }),
-  ).resolves.toBeUndefined()
+  await expect(checkSender(repo, domain, email(alice.pubkey, 'Alice+News@example.com'))).resolves.toBeUndefined()
 })
 
 test('a domain sends nothing until its SPF and DKIM records are found', async () => {
-  const { repo, domain, alice, aliceAddress } = await setup()
-  const pending = {
-    ...domain,
-    checks: domain.checks && { ...domain.checks, dkim: { status: 'missing' as const, found: [] } },
-  }
+  const { repo, domain, alice } = await setup()
+  const missing = { status: 'missing' as const, found: [] }
 
-  await expect(
-    checkSender(repo, pending, {
-      senderPubkey: alice.pubkey,
-      mailFrom: aliceAddress,
-      recipients: [],
-      body: { mime: '' },
-    }),
-  ).rejects.toThrow('does not send mail until its SPF and DKIM records are found')
+  for (const checks of [null, { ...SENDING, dkim: missing }, { ...SENDING, spf: missing }]) {
+    await expect(checkSender(repo, { ...domain, checks }, email(alice.pubkey, 'alice@example.com'))).rejects.toThrow(
+      'does not send mail until its SPF and DKIM records are found',
+    )
+  }
 })
 
 test('the From field has to be one address of the sender', async () => {
-  const { repo, domain, alice, aliceAddress } = await setup()
+  const { repo, domain, alice } = await setup()
   const check = (header: string) =>
     checkAuthor(repo, domain, alice.pubkey, Buffer.from(`${header}\r\nSubject: Hi\r\n\r\nFrom: nobody@example.com\r\n`))
 
-  await expect(check(`From: "Alice A." <${aliceAddress}>`)).resolves.toBeUndefined()
-  await expect(check(`from:\r\n Alice\r\n <${aliceAddress}>`)).resolves.toBeUndefined()
-  await expect(check('From: Alice <boss@example.com>')).rejects.toThrow('From boss@example.com is not an address')
-  await expect(check(`From: ${aliceAddress}, boss@example.com`)).rejects.toThrow(Refusal)
-  await expect(check(`From: ${aliceAddress}\r\nFrom: ${aliceAddress}`)).rejects.toThrow(Refusal)
+  await expect(check('From: "Alice A." <alice@example.com>')).resolves.toBeUndefined()
+  await expect(check('from:\r\n Alice\r\n <alice@example.com>')).resolves.toBeUndefined()
+  await expect(check('From: Alice <boss@example.com>')).rejects.toThrow(
+    'boss@example.com is not an address of the sender',
+  )
+  await expect(check('From: alice@example.com, boss@example.com')).rejects.toThrow(Refusal)
+  await expect(check('From: alice@example.com\r\nFrom: alice@example.com')).rejects.toThrow(Refusal)
   await expect(check('Sender: x@example.com')).rejects.toThrow(Refusal)
 })

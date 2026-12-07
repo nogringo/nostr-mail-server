@@ -1,12 +1,14 @@
 import { expect, test, vi } from 'vitest'
+import { catchAddress, catchAllTarget } from '../src/address.js'
 import { buildApp } from '../src/app.js'
-import { ipSubject, NO_QUOTAS } from '../src/quotas.js'
+import { ipSubject, NO_QUOTAS, QuotaKeeper } from '../src/quotas.js'
 import type { Quotas } from '../src/types.js'
 import {
   API_HOST,
   type App,
   apiConfig,
   authorization,
+  connectDomain,
   FakeDns,
   FakeRelayNetwork,
   MemoryDomainRepository,
@@ -14,117 +16,112 @@ import {
   type Signer,
   settingsStore,
   signer,
-  verifyDomain,
 } from './helpers.js'
 
 async function setup(quotas: Partial<Quotas> = {}) {
   const repo = new MemoryDomainRepository()
   const admin = signer()
-  const settings = settingsStore(repo, { openRegistration: true, quotas: { ...NO_QUOTAS, ...quotas } })
+  const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, ...quotas } })
   const config = { ...apiConfig, adminPubkeys: [admin.pubkey] }
   const app = buildApp(repo, config, new FakeDns(), new FakeRelayNetwork(), settings)
-  const owner = signer()
-  await verifyDomain(repo, 'example.com', owner.pubkey)
-  return { repo, app, admin, owner }
+  await connectDomain(repo, 'example.com')
+  await repo.setShared('example.com', true)
+  return { repo, app, admin, alice: signer() }
 }
 
-function putOwned(app: App, owner: Signer, localPart: string) {
-  return request(app, owner, 'PUT', `/domains/example.com/addresses/${localPart}`, { pubkeys: [owner.pubkey] })
+function put(app: App, user: Signer, localPart: string) {
+  return request(app, user, 'PUT', `/domains/example.com/addresses/${localPart}`)
 }
 
-test('a key creates no address past its quota, and frees one by deleting an address', async () => {
-  const { app, owner } = await setup({ addresses: 2 })
+test('a key creates so many addresses an hour, deleted ones included, and an admin any number', async () => {
+  const { repo, app, admin, alice } = await setup({ addressesPerHour: 2 })
 
-  const first = await putOwned(app, owner, 'a')
-  await putOwned(app, owner, 'b')
-  const over = await putOwned(app, owner, 'c')
-  const changed = await request(app, owner, 'PUT', '/domains/example.com/addresses/a', {
-    pubkeys: [owner.pubkey],
-    private: true,
-  })
-  await request(app, owner, 'DELETE', '/domains/example.com/addresses/a')
-  const freed = await putOwned(app, owner, 'c')
-
-  expect(first.statusCode).toBe(201)
-  expect(over.statusCode).toBe(403)
-  expect(over.json()).toEqual({ error: 'address_quota' })
-  expect(changed.statusCode).toBe(200)
-  expect(freed.statusCode).toBe(201)
-})
-
-test('the addresses of a key count on every domain, shared ones included', async () => {
-  const { repo, app, owner } = await setup({ addresses: 2 })
-  const member = signer()
-  await verifyDomain(repo, 'own.example', member.pubkey)
-  await repo.putAddress({
-    domain: 'own.example',
-    localPart: 'me',
-    pubkeys: [member.pubkey],
-    ownerPubkey: member.pubkey,
-  })
-  await repo.setShared('example.com', owner.pubkey, true)
-
-  const first = await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
-  const over = await request(app, member, 'PUT', '/domains/example.com/addresses/zoe')
-  const byOwner = await putOwned(app, owner, 'support')
-
-  expect(first.statusCode).toBe(201)
-  expect(over.statusCode).toBe(403)
-  expect(over.json()).toEqual({ error: 'address_quota' })
-  expect(byOwner.statusCode).toBe(201)
-})
-
-test('a key creates so many addresses an hour, deleted ones included', async () => {
-  const { repo, app, owner } = await setup({ addressesPerHour: 2 })
-
-  await putOwned(app, owner, 'a')
-  await request(app, owner, 'DELETE', '/domains/example.com/addresses/a')
-  await putOwned(app, owner, 'b')
-  const over = await putOwned(app, owner, 'c')
+  await put(app, alice, 'a')
+  await request(app, alice, 'DELETE', '/domains/example.com/addresses/a')
+  await put(app, alice, 'b')
+  const over = await put(app, alice, 'c')
+  const random = await request(app, alice, 'POST', '/domains/example.com/addresses', {})
+  const changed = await put(app, alice, 'b')
+  const byAdmin = [await put(app, admin, 'x'), await put(app, admin, 'y'), await put(app, admin, 'z')]
   for (const usage of repo.quotaUsage) usage.usedAt = new Date(Date.now() - 3601_000)
-  const later = await putOwned(app, owner, 'c')
+  const later = await put(app, alice, 'c')
 
-  expect(over.statusCode).toBe(429)
-  expect(over.json()).toEqual({ error: 'address_rate_quota' })
+  for (const refused of [over, random]) {
+    expect(refused.statusCode).toBe(429)
+    expect(refused.json()).toEqual({ error: 'address_rate_quota' })
+  }
+  expect(changed.statusCode).toBe(200)
+  expect(byAdmin.map((response) => response.statusCode)).toEqual([201, 201, 201])
   expect(later.statusCode).toBe(201)
 })
 
+test('the catch-all of a domain creates so many addresses an hour, even for an admin', async () => {
+  const { repo, admin } = await setup()
+  const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, addressesPerHour: 1 } })
+  const quotas = new QuotaKeeper(repo, settings, [admin.pubkey])
+  await repo.setShared('example.com', false)
+  await repo.setCatchAll('example.com', admin.pubkey)
+  await connectDomain(repo, 'other.example')
+  await repo.setCatchAll('other.example', admin.pubkey)
+  const target = async (name: string) => {
+    const domain = await repo.findDomain(name)
+    return domain && catchAllTarget(repo, quotas, domain, 'new')
+  }
+  const { pubkey } = admin
+
+  expect(await target('example.com')).toBe(pubkey)
+  expect(await catchAddress(repo, quotas, { domain: 'example.com', localPart: 'one', pubkey })).toBe(true)
+  expect(await catchAddress(repo, quotas, { domain: 'example.com', localPart: 'two', pubkey })).toBe(false)
+
+  expect(await target('example.com')).toBeNull()
+  expect(await target('other.example')).toBe(pubkey)
+  expect((await repo.listAddresses('example.com')).map(({ localPart }) => localPart)).toEqual(['one'])
+})
+
+test('a domain sends to so many recipients a day, whoever connected it, but for what the admins send', async () => {
+  const { repo, admin, alice } = await setup()
+  const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, recipientsPerDay: 3 } })
+  const quotas = new QuotaKeeper(repo, settings, [admin.pubkey])
+
+  await quotas.recordRecipients('example.com', 2)
+
+  expect(await quotas.exceededRecipients(alice.pubkey, 'example.com', 1)).toBeNull()
+  expect(await quotas.exceededRecipients(alice.pubkey, 'example.com', 2)).toBe(3)
+  expect(await quotas.exceededRecipients(signer().pubkey, 'example.com', 2)).toBe(3)
+  expect(await quotas.exceededRecipients(alice.pubkey, 'other.example', 3)).toBeNull()
+  expect(await quotas.exceededRecipients(admin.pubkey, 'example.com', 100)).toBeNull()
+})
+
 // Caddy, on the Docker network, names the client.
-function putFrom(app: App, user: Signer, path: string, client: string, payload?: object, peer = '172.18.0.2') {
+function putFrom(app: App, user: Signer, path: string, client: string, peer = '172.18.0.2') {
   return app.inject({
     method: 'PUT',
     url: path,
     remoteAddress: peer,
     headers: {
       host: API_HOST,
-      authorization: authorization(user.sk, { method: 'PUT', path, payload }),
+      authorization: authorization(user.sk, { method: 'PUT', path }),
       'x-forwarded-for': client,
     },
-    payload,
   })
 }
 
 test('every key but the admins creates so many addresses an hour from one IP address', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   try {
-    const { repo, app, admin, owner } = await setup({ addressesPerIpPerHour: 2 })
-    await repo.setShared('example.com', owner.pubkey, true)
-    const [alice, bob] = [signer(), signer()]
+    const { app, admin, alice } = await setup({ addressesPerIpPerHour: 2 })
+    const [bob, carol] = [signer(), signer()]
 
     await putFrom(app, alice, '/domains/example.com/addresses/alice', '203.0.113.7')
-    await putFrom(app, owner, '/domains/example.com/addresses/support', '203.0.113.7', { pubkeys: [owner.pubkey] })
-    const over = await putFrom(app, bob, '/domains/example.com/addresses/bob', '203.0.113.7')
-    const ownerOver = await putFrom(app, owner, '/domains/example.com/addresses/sales', '203.0.113.7', {
-      pubkeys: [owner.pubkey],
-    })
-    const elsewhere = await putFrom(app, bob, '/domains/example.com/addresses/bob', '198.51.100.4')
+    await putFrom(app, bob, '/domains/example.com/addresses/bob', '203.0.113.7')
+    const over = await putFrom(app, carol, '/domains/example.com/addresses/carol', '203.0.113.7')
+    const elsewhere = await putFrom(app, carol, '/domains/example.com/addresses/carol', '198.51.100.4')
     const unlimited = await putFrom(app, admin, '/domains/example.com/addresses/operator', '203.0.113.7')
     vi.setSystemTime(Date.now() + 3601_000)
-    const later = await putFrom(app, bob, '/domains/example.com/addresses/bob2', '203.0.113.7')
+    const later = await putFrom(app, carol, '/domains/example.com/addresses/carol2', '203.0.113.7')
 
     expect(over.statusCode).toBe(429)
     expect(over.json()).toEqual({ error: 'address_ip_quota' })
-    expect(ownerOver.json()).toEqual({ error: 'address_ip_quota' })
     expect([elsewhere.statusCode, unlimited.statusCode, later.statusCode]).toEqual([201, 201, 201])
   } finally {
     vi.useRealTimers()
@@ -132,19 +129,10 @@ test('every key but the admins creates so many addresses an hour from one IP add
 })
 
 test('a client reaching the server directly cannot name another IP address', async () => {
-  const { repo, app, owner } = await setup({ addressesPerIpPerHour: 1 })
-  await repo.setShared('example.com', owner.pubkey, true)
-  const alice = signer()
+  const { app, alice } = await setup({ addressesPerIpPerHour: 1 })
 
-  await putFrom(app, alice, '/domains/example.com/addresses/alice', '198.51.100.1', undefined, '203.0.113.9')
-  const spoofed = await putFrom(
-    app,
-    alice,
-    '/domains/example.com/addresses/alice2',
-    '198.51.100.2',
-    undefined,
-    '203.0.113.9',
-  )
+  await putFrom(app, alice, '/domains/example.com/addresses/alice', '198.51.100.1', '203.0.113.9')
+  const spoofed = await putFrom(app, alice, '/domains/example.com/addresses/alice2', '198.51.100.2', '203.0.113.9')
 
   expect(spoofed.json()).toEqual({ error: 'address_ip_quota' })
 })
@@ -162,70 +150,12 @@ test.each([
   expect(ipSubject(ip)).toBe(subject)
 })
 
-test('an address gets keys up to the quota, and keeps those it had past a quota lowered since', async () => {
-  const { app, admin, owner } = await setup({ keysPerAddress: 2 })
-  const [bob, carol] = [signer(), signer()]
-  const path = '/domains/example.com/addresses/team'
-
-  const two = await request(app, owner, 'PUT', path, { pubkeys: [owner.pubkey, bob.pubkey] })
-  const three = await request(app, owner, 'PUT', path, { pubkeys: [owner.pubkey, bob.pubkey, carol.pubkey] })
-  await request(app, admin, 'PATCH', '/admin/settings', { quotas: { keysPerAddress: 0 } })
-  const kept = await request(app, owner, 'PUT', path, { pubkeys: [owner.pubkey, bob.pubkey], private: true })
-  const fewer = await request(app, owner, 'PUT', path, { pubkeys: [bob.pubkey] })
-  const again = await request(app, owner, 'PUT', path, { pubkeys: [owner.pubkey, bob.pubkey] })
-
-  expect([two.statusCode, three.statusCode]).toEqual([201, 403])
-  expect(three.json()).toEqual({ error: 'keys_per_address_quota' })
-  expect([kept.statusCode, fewer.statusCode, again.statusCode]).toEqual([200, 200, 403])
-})
-
-test('a key claims no domain past its quota of domains waiting for verification', async () => {
-  const { app, owner } = await setup({ pendingDomains: 1 })
-  const alice = signer()
-
-  const first = await request(app, alice, 'PUT', '/domains/one.example')
-  const again = await request(app, alice, 'PUT', '/domains/one.example')
-  const over = await request(app, alice, 'PUT', '/domains/two.example')
-  await request(app, alice, 'DELETE', '/domains/one.example')
-  const freed = await request(app, alice, 'PUT', '/domains/two.example')
-  const verifiedOwner = await request(app, owner, 'PUT', '/domains/new.example')
-
-  expect(first.statusCode).toBe(201)
-  expect(again.statusCode).toBe(200)
-  expect(over.statusCode).toBe(403)
-  expect(over.json()).toEqual({ error: 'pending_domain_quota' })
-  expect(freed.statusCode).toBe(201)
-  expect(verifiedOwner.statusCode).toBe(201)
-})
-
-test('the admins have no quotas', async () => {
-  const { app, admin, owner } = await setup({ pendingDomains: 0 })
-
-  const pending = await request(app, owner, 'PUT', '/domains/new.example')
-  const byAdmin = await request(app, admin, 'PUT', '/domains/admin.example')
-
-  expect(pending.json()).toEqual({ error: 'pending_domain_quota' })
-  expect(byAdmin.statusCode).toBe(201)
-})
-
-test('GET /domains gives the quotas of the key and the addresses it holds', async () => {
-  const { app, admin, owner } = await setup({ addresses: 10, recipientsPerDay: 200 })
-  await putOwned(app, owner, 'a')
-
-  const own = await request(app, owner, 'GET', '/domains')
-  const ofAdmin = await request(app, admin, 'GET', '/domains')
-
-  expect(own.json().quotas).toEqual({ ...NO_QUOTAS, addresses: 10, recipientsPerDay: 200 })
-  expect(own.json().usage).toEqual({ addresses: 1 })
-  expect(ofAdmin.json().quotas).toEqual(NO_QUOTAS)
-})
-
 test('an admin changes some quotas of the server, and the others keep their value', async () => {
-  const { app, admin } = await setup({ addresses: 10 })
+  const { app, admin } = await setup({ addressesPerHour: 10 })
 
   const raised = await request(app, admin, 'PATCH', '/admin/settings', { quotas: { recipientsPerDay: 500 } })
-  const lifted = await request(app, admin, 'PATCH', '/admin/settings', { quotas: { addresses: null } })
+  const lifted = await request(app, admin, 'PATCH', '/admin/settings', { quotas: { addressesPerHour: null } })
 
-  expect(raised.json().settings.quotas).toEqual({ ...NO_QUOTAS, addresses: 10, recipientsPerDay: 500 })
+  expect(raised.json().settings.quotas).toEqual({ ...NO_QUOTAS, addressesPerHour: 10, recipientsPerDay: 500 })
   expect(lifted.json().settings.quotas).toEqual({ ...NO_QUOTAS, recipientsPerDay: 500 })
 })

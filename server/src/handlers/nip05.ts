@@ -8,7 +8,7 @@ type Nip05Request = FastifyRequest<{ Querystring: { name?: unknown } }>
 
 type RelayedRequest = FastifyRequest<{ Params: { domain: string }; Querystring: { name?: unknown } }>
 
-// NIP-05 for the connected domains: only a verified domain resolves names.
+// NIP-05 for the connected domains.
 export function registerNip05Routes(app: FastifyInstance, repo: DomainRepository): void {
   // A domain whose A record points here: the domain is the Host header.
   app.get('/.well-known/nostr.json', (request: Nip05Request, reply) =>
@@ -34,9 +34,9 @@ async function answer(repo: DomainRepository, host: string, request: Nip05Reques
 }
 
 async function resolve(repo: DomainRepository, domain: string, localPart: string): Promise<string | null> {
-  const verified = await repo.findVerifiedDomain(domain)
-  if (!verified) return null
-  if (localPart === SMTP_LOCAL_PART) return verified.bridgePubkey
+  const connected = await repo.findDomain(domain)
+  if (!connected) return null
+  if (localPart === SMTP_LOCAL_PART) return connected.bridgePubkey
 
   const npubPubkey = decodeNpub(localPart)
   if (npubPubkey) return npubPubkey

@@ -1,10 +1,9 @@
 import type { NostrEvent } from 'nostr-tools/pure'
 import pg from 'pg'
 import type {
-  AbuseReader,
   AbuseReport,
   Address,
-  AllowedKey,
+  BlockedKey,
   DeletedAddress,
   Domain,
   DomainChecks,
@@ -23,21 +22,18 @@ import type {
   RecipientOutcome,
   StoredBlob,
   StoredSettings,
-  Suspension,
 } from './types.js'
 
 const PIN_BLOB =
   'insert into blob_pins (sha256, pubkey) select $1, unnest($2::text[]) on conflict (sha256, pubkey) do nothing'
 
 const DOMAIN_COLUMNS = `
-  domain, pubkey, verification_token, dkim_selector, dkim_public_key, dkim_private_key,
-  bridge_pubkey, bridge_private_key, blossom_servers, nip05, shared, catch_all, checks, checked_at, verified_at,
-  created_at
+  domain, dkim_selector, dkim_public_key, dkim_private_key, bridge_pubkey, bridge_private_key, blossom_servers,
+  nip05, shared, catch_all_pubkey, checks, checked_at, created_at
 `
 
 const ADDRESS_COLUMNS = `
-  domain, local_part, pubkeys, owner_pubkey, created_by, private, enabled, received_count, blocked_count, sent_count,
-  created_at,
+  domain, local_part, pubkeys, created_by, private, enabled, received_count, blocked_count, sent_count, created_at,
   array(
     select sender from blocked_senders b
     where b.domain = addresses.domain and b.local_part = addresses.local_part
@@ -53,12 +49,8 @@ const COUNT_COLUMNS: Record<MailCount, string> = {
 
 const ABUSE_REPORT_COLUMNS = 'id, domain, mail_from, header_from, subject, octet_length(message) as size, received_at'
 
-const IN_SERVICE = 'verified_at is not null and domain not in (select domain from suspended_domains)'
-
 interface DomainRow {
   domain: string
-  pubkey: string
-  verification_token: string
   dkim_selector: string
   dkim_public_key: string
   dkim_private_key: string
@@ -67,10 +59,9 @@ interface DomainRow {
   blossom_servers: string[]
   nip05: Nip05Host
   shared: boolean
-  catch_all: boolean
+  catch_all_pubkey: string | null
   checks: DomainChecks | null
   checked_at: Date | null
-  verified_at: Date | null
   created_at: Date
 }
 
@@ -78,7 +69,6 @@ interface AddressRow {
   domain: string
   local_part: string
   pubkeys: string[]
-  owner_pubkey: string
   created_by: string
   private: boolean
   enabled: boolean
@@ -95,18 +85,12 @@ interface DeletedAddressRow {
   deleted_at: Date
 }
 
-interface SuspensionRow {
-  domain: string
-  suspended_at: Date
-}
-
-interface AllowedKeyRow {
+interface BlockedKeyRow {
   pubkey: string
-  allowed_at: Date
+  blocked_at: Date
 }
 
 interface SettingsRow {
-  open_registration: boolean
   max_message_bytes: number
   // A bigint, which pg returns as a string.
   max_blob_storage_bytes: string
@@ -149,35 +133,15 @@ export class PgDomainRepository implements DomainRepository {
     this.pool = new pg.Pool({ connectionString: databaseUrl })
   }
 
-  async findDomain(domain: string, pubkey: string): Promise<Domain | null> {
-    const result = await this.pool.query<DomainRow>(
-      `select ${DOMAIN_COLUMNS} from domains where domain = $1 and pubkey = $2`,
-      [domain, pubkey],
-    )
+  async findDomain(domain: string): Promise<Domain | null> {
+    const result = await this.pool.query<DomainRow>(`select ${DOMAIN_COLUMNS} from domains where domain = $1`, [domain])
     return result.rows[0] ? toDomain(result.rows[0]) : null
   }
 
-  async findVerifiedDomain(domain: string): Promise<Domain | null> {
-    const result = await this.pool.query<DomainRow>(
-      `select ${DOMAIN_COLUMNS} from domains where domain = $1 and ${IN_SERVICE}`,
-      [domain],
-    )
-    return result.rows[0] ? toDomain(result.rows[0]) : null
-  }
-
-  async findVerifiedDomainByBridgePubkey(bridgePubkey: string): Promise<Domain | null> {
-    const result = await this.pool.query<DomainRow>(
-      `select ${DOMAIN_COLUMNS} from domains where bridge_pubkey = $1 and ${IN_SERVICE}`,
-      [bridgePubkey],
-    )
-    return result.rows[0] ? toDomain(result.rows[0]) : null
-  }
-
-  async findOwnedDomain(domain: string): Promise<Domain | null> {
-    const result = await this.pool.query<DomainRow>(
-      `select ${DOMAIN_COLUMNS} from domains where domain = $1 and verified_at is not null`,
-      [domain],
-    )
+  async findDomainByBridgePubkey(bridgePubkey: string): Promise<Domain | null> {
+    const result = await this.pool.query<DomainRow>(`select ${DOMAIN_COLUMNS} from domains where bridge_pubkey = $1`, [
+      bridgePubkey,
+    ])
     return result.rows[0] ? toDomain(result.rows[0]) : null
   }
 
@@ -186,206 +150,118 @@ export class PgDomainRepository implements DomainRepository {
     return (result.rowCount ?? 0) > 0
   }
 
-  async listVerifiedDomains(): Promise<Domain[]> {
-    const result = await this.pool.query<DomainRow>(
-      `select ${DOMAIN_COLUMNS} from domains where ${IN_SERVICE} order by domain asc`,
-    )
-    return result.rows.map(toDomain)
-  }
-
-  async listDomains(pubkey: string): Promise<Domain[]> {
-    const result = await this.pool.query<DomainRow>(
-      `select ${DOMAIN_COLUMNS} from domains where pubkey = $1 order by domain asc`,
-      [pubkey],
-    )
-    return result.rows.map(toDomain)
-  }
-
-  async listAllDomains(): Promise<DomainSummary[]> {
+  async listDomains(): Promise<DomainSummary[]> {
     const result = await this.pool.query<DomainRow & { address_count: number }>(
       `
         select ${DOMAIN_COLUMNS},
-               (select count(*) from addresses a where a.domain = domains.domain and a.owner_pubkey = domains.pubkey)::int
-                 as address_count
+               (select count(*) from addresses a where a.domain = domains.domain)::int as address_count
         from domains
-        order by domain asc, created_at asc
+        order by domain asc
       `,
     )
     return result.rows.map((row) => ({ ...toDomain(row), addressCount: row.address_count }))
   }
 
   async createDomain(input: NewDomain): Promise<Domain> {
-    const result = await this.pool.query<DomainRow>(
-      `
-        insert into domains (
-          domain, pubkey, verification_token, dkim_selector, dkim_public_key, dkim_private_key,
-          bridge_pubkey, bridge_private_key, blossom_servers
-        )
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        on conflict (domain, pubkey) do nothing
-        returning ${DOMAIN_COLUMNS}
-      `,
-      [
+    const created = await this.transaction(async (client) => {
+      const result = await client.query<DomainRow>(
+        `
+          insert into domains (
+            domain, dkim_selector, dkim_public_key, dkim_private_key, bridge_pubkey, bridge_private_key, blossom_servers
+          )
+          values ($1, $2, $3, $4, $5, $6, $7)
+          on conflict (domain) do nothing
+          returning ${DOMAIN_COLUMNS}
+        `,
+        [
+          input.domain,
+          input.dkimSelector,
+          input.dkimPublicKey,
+          input.dkimPrivateKey,
+          input.bridgePubkey,
+          input.bridgePrivateKey,
+          input.blossomServers,
+        ],
+      )
+      await client.query('insert into served_domains (domain) values ($1) on conflict (domain) do nothing', [
         input.domain,
-        input.pubkey,
-        input.verificationToken,
-        input.dkimSelector,
-        input.dkimPublicKey,
-        input.dkimPrivateKey,
-        input.bridgePubkey,
-        input.bridgePrivateKey,
-        input.blossomServers,
-      ],
-    )
-    if (result.rows[0]) return toDomain(result.rows[0])
+      ])
+      return result.rows[0]
+    })
+    if (created) return toDomain(created)
 
-    const existing = await this.findDomain(input.domain, input.pubkey)
-    if (!existing) throw new Error(`Claim on ${input.domain} disappeared while being created`)
+    const existing = await this.findDomain(input.domain)
+    if (!existing) throw new Error(`${input.domain} disappeared while being connected`)
     return existing
   }
 
-  async recordChecks(domain: string, pubkey: string, checks: DomainChecks, verified: boolean): Promise<Domain | null> {
-    return this.transaction(async (client) => {
-      if (verified) {
-        await client.query('delete from domains where domain = $1 and pubkey <> $2', [domain, pubkey])
-      }
-      const result = await client.query<DomainRow>(
-        `
-          update domains
-          set checks = $3,
-              checked_at = now(),
-              verified_at = case when $4::boolean then coalesce(verified_at, now()) else verified_at end
-          where domain = $1 and pubkey = $2
-          returning ${DOMAIN_COLUMNS}
-        `,
-        [domain, pubkey, JSON.stringify(checks), verified],
-      )
-      if (verified && result.rows[0]) {
-        await client.query('insert into served_domains (domain) values ($1) on conflict (domain) do nothing', [domain])
-        await purgeAbuseReports(client, domain)
-      }
-      return result.rows[0] ? toDomain(result.rows[0]) : null
-    })
+  recordChecks(domain: string, checks: DomainChecks): Promise<Domain | null> {
+    return this.updateDomain(domain, 'checks = $2, checked_at = now()', [JSON.stringify(checks)])
   }
 
-  async setNip05Host(domain: string, pubkey: string, nip05: Nip05Host): Promise<Domain | null> {
-    const result = await this.pool.query<DomainRow>(
-      `update domains set nip05 = $3 where domain = $1 and pubkey = $2 returning ${DOMAIN_COLUMNS}`,
-      [domain, pubkey, nip05],
-    )
-    return result.rows[0] ? toDomain(result.rows[0]) : null
+  setNip05Host(domain: string, nip05: Nip05Host): Promise<Domain | null> {
+    return this.updateDomain(domain, 'nip05 = $2', [nip05])
   }
 
-  async setShared(domain: string, pubkey: string, shared: boolean): Promise<Domain | null> {
-    const result = await this.pool.query<DomainRow>(
-      `update domains set shared = $3 where domain = $1 and pubkey = $2 returning ${DOMAIN_COLUMNS}`,
-      [domain, pubkey, shared],
-    )
-    return result.rows[0] ? toDomain(result.rows[0]) : null
+  setShared(domain: string, shared: boolean): Promise<Domain | null> {
+    return this.updateDomain(domain, 'shared = $2', [shared])
   }
 
-  async setCatchAll(domain: string, pubkey: string, catchAll: boolean): Promise<Domain | null> {
-    const result = await this.pool.query<DomainRow>(
-      `update domains set catch_all = $3 where domain = $1 and pubkey = $2 returning ${DOMAIN_COLUMNS}`,
-      [domain, pubkey, catchAll],
-    )
-    return result.rows[0] ? toDomain(result.rows[0]) : null
+  setCatchAll(domain: string, pubkey: string | null): Promise<Domain | null> {
+    return this.updateDomain(domain, 'catch_all_pubkey = $2', [pubkey])
   }
 
   async listSharedDomains(): Promise<string[]> {
     const result = await this.pool.query<{ domain: string }>(
-      `select domain from domains where shared and ${IN_SERVICE} order by domain asc`,
+      'select domain from domains where shared order by domain asc',
     )
     return result.rows.map((row) => row.domain)
   }
 
-  async deleteDomain(domain: string, pubkey: string): Promise<boolean> {
-    return this.transaction(async (client) => {
-      const result = await client.query('delete from domains where domain = $1 and pubkey = $2', [domain, pubkey])
-      await purgeAbuseReports(client, domain)
-      return (result.rowCount ?? 0) > 0
-    })
-  }
-
-  async hasBridgeKey(bridgePubkey: string): Promise<boolean> {
-    const result = await this.pool.query('select 1 from domains where bridge_pubkey = $1', [bridgePubkey])
+  async deleteDomain(domain: string): Promise<boolean> {
+    const result = await this.pool.query('delete from domains where domain = $1', [domain])
     return (result.rowCount ?? 0) > 0
   }
 
-  async replaceBridgeKey(domain: string, pubkey: string, bridgeKey: KeyPair): Promise<Domain | null> {
+  async replaceBridgeKey(domain: string, bridgeKey: KeyPair): Promise<Domain | null> {
     return this.transaction(async (client) => {
       await client.query(
-        `
-          delete from outbound_messages
-          where bridge_pubkey = (select bridge_pubkey from domains where domain = $1 and pubkey = $2)
-        `,
-        [domain, pubkey],
+        'delete from outbound_messages where bridge_pubkey = (select bridge_pubkey from domains where domain = $1)',
+        [domain],
       )
-      const result = await client.query<DomainRow>(
-        `
-          update domains set bridge_pubkey = $3, bridge_private_key = $4
-          where domain = $1 and pubkey = $2
-          returning ${DOMAIN_COLUMNS}
-        `,
-        [domain, pubkey, bridgeKey.pubkey, bridgeKey.privateKey],
+      return this.updateDomain(
+        domain,
+        'bridge_pubkey = $2, bridge_private_key = $3',
+        [bridgeKey.pubkey, bridgeKey.privateKey],
+        client,
       )
-      return result.rows[0] ? toDomain(result.rows[0]) : null
     })
   }
 
-  async listSuspensions(): Promise<Suspension[]> {
-    const result = await this.pool.query<SuspensionRow>(
-      'select domain, suspended_at from suspended_domains order by domain asc',
+  async listBlockedKeys(): Promise<BlockedKey[]> {
+    const result = await this.pool.query<BlockedKeyRow>(
+      'select pubkey, blocked_at from blocked_keys order by blocked_at asc, pubkey asc',
     )
-    return result.rows.map(toSuspension)
+    return result.rows.map(toBlockedKey)
   }
 
-  async findSuspension(domain: string): Promise<Suspension | null> {
-    const result = await this.pool.query<SuspensionRow>(
-      'select domain, suspended_at from suspended_domains where domain = $1',
-      [domain],
-    )
-    return result.rows[0] ? toSuspension(result.rows[0]) : null
-  }
-
-  async suspendDomain(domain: string): Promise<Suspension> {
-    await this.pool.query('insert into suspended_domains (domain) values ($1) on conflict (domain) do nothing', [
-      domain,
-    ])
-    const suspension = await this.findSuspension(domain)
-    if (!suspension) throw new Error(`The suspension of ${domain} disappeared while being created`)
-    return suspension
-  }
-
-  async unsuspendDomain(domain: string): Promise<boolean> {
-    const result = await this.pool.query('delete from suspended_domains where domain = $1', [domain])
+  async isBlockedKey(pubkey: string): Promise<boolean> {
+    const result = await this.pool.query('select 1 from blocked_keys where pubkey = $1', [pubkey])
     return (result.rowCount ?? 0) > 0
   }
 
-  async listAllowedKeys(): Promise<AllowedKey[]> {
-    const result = await this.pool.query<AllowedKeyRow>(
-      'select pubkey, allowed_at from allowed_keys order by allowed_at asc, pubkey asc',
-    )
-    return result.rows.map(toAllowedKey)
-  }
-
-  async isAllowedKey(pubkey: string): Promise<boolean> {
-    const result = await this.pool.query('select 1 from allowed_keys where pubkey = $1', [pubkey])
-    return (result.rowCount ?? 0) > 0
-  }
-
-  async allowKey(pubkey: string): Promise<AllowedKey> {
-    await this.pool.query('insert into allowed_keys (pubkey) values ($1) on conflict (pubkey) do nothing', [pubkey])
-    const result = await this.pool.query<AllowedKeyRow>(
-      'select pubkey, allowed_at from allowed_keys where pubkey = $1',
+  async blockKey(pubkey: string): Promise<BlockedKey> {
+    await this.pool.query('insert into blocked_keys (pubkey) values ($1) on conflict (pubkey) do nothing', [pubkey])
+    const result = await this.pool.query<BlockedKeyRow>(
+      'select pubkey, blocked_at from blocked_keys where pubkey = $1',
       [pubkey],
     )
-    if (!result.rows[0]) throw new Error(`The allowed key ${pubkey} disappeared while being created`)
-    return toAllowedKey(result.rows[0])
+    if (!result.rows[0]) throw new Error(`The blocked key ${pubkey} disappeared while being created`)
+    return toBlockedKey(result.rows[0])
   }
 
-  async disallowKey(pubkey: string): Promise<boolean> {
-    const result = await this.pool.query('delete from allowed_keys where pubkey = $1', [pubkey])
+  async unblockKey(pubkey: string): Promise<boolean> {
+    const result = await this.pool.query('delete from blocked_keys where pubkey = $1', [pubkey])
     return (result.rowCount ?? 0) > 0
   }
 
@@ -415,12 +291,11 @@ export class PgDomainRepository implements DomainRepository {
 
   async findSettings(): Promise<StoredSettings> {
     const result = await this.pool.query<SettingsRow>(
-      `select open_registration, max_message_bytes, max_blob_storage_bytes, blossom_servers, domain_relay,
-        domain_blossom_server, indexer_relays, dnsbl_zones, quotas from server_settings`,
+      `select max_message_bytes, max_blob_storage_bytes, blossom_servers, domain_relay, domain_blossom_server,
+        indexer_relays, dnsbl_zones, quotas from server_settings`,
     )
     const row = result.rows[0]
     return {
-      openRegistration: row.open_registration,
       maxMessageBytes: row.max_message_bytes,
       maxBlobStorageBytes: Number(row.max_blob_storage_bytes),
       blossomServers: row.blossom_servers,
@@ -434,11 +309,9 @@ export class PgDomainRepository implements DomainRepository {
 
   async updateSettings(settings: StoredSettings): Promise<void> {
     await this.pool.query(
-      `update server_settings set open_registration = $1, max_message_bytes = $2, blossom_servers = $3,
-        domain_relay = $4, domain_blossom_server = $5, indexer_relays = $6, quotas = $7, max_blob_storage_bytes = $8,
-        dnsbl_zones = $9`,
+      `update server_settings set max_message_bytes = $1, blossom_servers = $2, domain_relay = $3,
+        domain_blossom_server = $4, indexer_relays = $5, quotas = $6, max_blob_storage_bytes = $7, dnsbl_zones = $8`,
       [
-        settings.openRegistration,
         settings.maxMessageBytes,
         settings.blossomServers,
         settings.domainRelay,
@@ -467,83 +340,54 @@ export class PgDomainRepository implements DomainRepository {
     return result.rows[0] ? toAddress(result.rows[0]) : null
   }
 
-  async listCreatedAddresses(createdBy: string): Promise<Address[]> {
+  async listKeyAddresses(pubkey: string): Promise<Address[]> {
     const result = await this.pool.query<AddressRow>(
-      `
-        select ${ADDRESS_COLUMNS} from addresses
-        where created_by = $1 and owner_pubkey <> $1
-        order by domain asc, local_part asc
-      `,
-      [createdBy],
+      `select ${ADDRESS_COLUMNS} from addresses where $1 = any(pubkeys) order by domain asc, local_part asc`,
+      [pubkey],
     )
     return result.rows.map(toAddress)
-  }
-
-  async countCreatedAddresses(createdBy: string): Promise<number> {
-    const result = await this.pool.query<{ count: number }>(
-      'select count(*)::int as count from addresses where created_by = $1',
-      [createdBy],
-    )
-    return result.rows[0].count
   }
 
   async putAddress(input: NewAddress): Promise<Address> {
     const result = await this.pool.query<AddressRow>(
       `
-        insert into addresses (domain, local_part, pubkeys, owner_pubkey, created_by, private, enabled)
-        values ($1, $2, $3, $4, $5, $6, $7)
+        insert into addresses (domain, local_part, pubkeys, created_by, private, enabled)
+        values ($1, $2, $3, $4, $5, $6)
         on conflict (domain, local_part) do update
-        set pubkeys = excluded.pubkeys, owner_pubkey = excluded.owner_pubkey, private = excluded.private,
-            enabled = excluded.enabled,
+        set pubkeys = excluded.pubkeys, private = excluded.private, enabled = excluded.enabled,
             created_by = case when addresses.pubkeys = excluded.pubkeys then addresses.created_by
                               else excluded.created_by end
         returning ${ADDRESS_COLUMNS}
       `,
-      [
-        input.domain,
-        input.localPart,
-        input.pubkeys,
-        input.ownerPubkey,
-        input.createdBy ?? input.ownerPubkey,
-        input.private ?? false,
-        input.enabled ?? true,
-      ],
+      [input.domain, input.localPart, input.pubkeys, input.createdBy, input.private ?? false, input.enabled ?? true],
     )
     return toAddress(result.rows[0])
   }
 
-  async putCreatedAddress(input: NewAddress & { createdBy: string }): Promise<Address | null> {
+  async putCreatedAddress(input: NewAddress): Promise<Address | null> {
     const result = await this.pool.query<AddressRow>(
       `
-        insert into addresses (domain, local_part, pubkeys, owner_pubkey, created_by, private, enabled)
-        values ($1, $2, $3, $4, $5, $6, $7)
+        insert into addresses (domain, local_part, pubkeys, created_by, private, enabled)
+        values ($1, $2, $3, $4, $5, $6)
         on conflict (domain, local_part) do update
         set private = excluded.private, enabled = excluded.enabled
         where addresses.created_by = excluded.created_by
         returning ${ADDRESS_COLUMNS}
       `,
-      [
-        input.domain,
-        input.localPart,
-        input.pubkeys,
-        input.ownerPubkey,
-        input.createdBy,
-        input.private ?? false,
-        input.enabled ?? true,
-      ],
+      [input.domain, input.localPart, input.pubkeys, input.createdBy, input.private ?? false, input.enabled ?? true],
     )
     return result.rows[0] ? toAddress(result.rows[0]) : null
   }
 
-  async createCatchAllAddress(domain: Domain, localPart: string): Promise<boolean> {
+  async createCatchAllAddress(domain: string, localPart: string, pubkey: string): Promise<boolean> {
     const result = await this.pool.query(
       `
-        insert into addresses (domain, local_part, pubkeys, owner_pubkey, created_by, private)
-        select $1, $2, array[$3::text], $3, $3, true
+        insert into addresses (domain, local_part, pubkeys, created_by, private)
+        select $1, $2, array[$3::text], $3, true
         where not exists (select 1 from deleted_addresses where domain = $1 and local_part = $2)
         on conflict (domain, local_part) do nothing
       `,
-      [domain.domain, localPart, domain.pubkey],
+      [domain, localPart, pubkey],
     )
     return (result.rowCount ?? 0) > 0
   }
@@ -553,11 +397,11 @@ export class PgDomainRepository implements DomainRepository {
       `
         with deleted as (
           delete from addresses where domain = $1 and local_part = $2 and created_by = coalesce($3, created_by)
-          returning domain, local_part, owner_pubkey
+          returning domain, local_part
         )
-        insert into deleted_addresses (domain, local_part, owner_pubkey)
-        select domain, local_part, owner_pubkey from deleted
-        on conflict (domain, local_part) do update set owner_pubkey = excluded.owner_pubkey, deleted_at = now()
+        insert into deleted_addresses (domain, local_part)
+        select domain, local_part from deleted
+        on conflict (domain, local_part) do update set deleted_at = now()
       `,
       [domain, localPart, createdBy ?? null],
     )
@@ -806,37 +650,21 @@ export class PgDomainRepository implements DomainRepository {
     )
   }
 
-  async listAbuseReports(reader: AbuseReader): Promise<AbuseReport[]> {
-    const { condition, values } = keptBy(reader, 1)
+  async listAbuseReports(): Promise<AbuseReport[]> {
     const result = await this.pool.query<AbuseReportRow>(
-      `select ${ABUSE_REPORT_COLUMNS} from abuse_reports where ${condition} order by received_at desc, id desc`,
-      values,
+      `select ${ABUSE_REPORT_COLUMNS} from abuse_reports order by received_at desc, id desc`,
     )
     return result.rows.map(toAbuseReport)
   }
 
-  async findAbuseMessage(id: number, reader: AbuseReader): Promise<Buffer | null> {
-    const { condition, values } = keptBy(reader, 2)
-    const result = await this.pool.query<{ message: Buffer }>(
-      `select message from abuse_reports where id = $1 and ${condition}`,
-      [id, ...values],
-    )
+  async findAbuseMessage(id: number): Promise<Buffer | null> {
+    const result = await this.pool.query<{ message: Buffer }>('select message from abuse_reports where id = $1', [id])
     return result.rows[0]?.message ?? null
   }
 
-  async deleteAbuseReport(id: number, reader: AbuseReader): Promise<boolean> {
-    const { condition, values } = keptBy(reader, 2)
-    const column = reader === 'admin' ? 'admin_deleted_at' : 'owner_deleted_at'
-    return this.transaction(async (client) => {
-      const result = await client.query<{ domain: string }>(
-        `update abuse_reports set ${column} = now() where id = $1 and ${condition} returning domain`,
-        [id, ...values],
-      )
-      if (!result.rows[0]) return false
-
-      await purgeAbuseReports(client, result.rows[0].domain)
-      return true
-    })
+  async deleteAbuseReport(id: number): Promise<boolean> {
+    const result = await this.pool.query('delete from abuse_reports where id = $1', [id])
+    return (result.rowCount ?? 0) > 0
   }
 
   async findOrCreateServerKey(generated: KeyPair): Promise<KeyPair> {
@@ -852,6 +680,20 @@ export class PgDomainRepository implements DomainRepository {
 
   async close(): Promise<void> {
     await this.pool.end()
+  }
+
+  // The values of the assignments are numbered from $2.
+  private async updateDomain(
+    domain: string,
+    assignments: string,
+    values: unknown[],
+    client: pg.Pool | pg.PoolClient = this.pool,
+  ): Promise<Domain | null> {
+    const result = await client.query<DomainRow>(
+      `update domains set ${assignments} where domain = $1 returning ${DOMAIN_COLUMNS}`,
+      [domain, ...values],
+    )
+    return result.rows[0] ? toDomain(result.rows[0]) : null
   }
 
   private async transaction<T>(run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
@@ -874,8 +716,6 @@ export class PgDomainRepository implements DomainRepository {
 function toDomain(row: DomainRow): Domain {
   return {
     domain: row.domain,
-    pubkey: row.pubkey,
-    verificationToken: row.verification_token,
     dkimSelector: row.dkim_selector,
     dkimPublicKey: row.dkim_public_key,
     dkimPrivateKey: row.dkim_private_key,
@@ -884,20 +724,15 @@ function toDomain(row: DomainRow): Domain {
     blossomServers: row.blossom_servers,
     nip05: row.nip05,
     shared: row.shared,
-    catchAll: row.catch_all,
+    catchAllPubkey: row.catch_all_pubkey,
     checks: row.checks,
     checkedAt: row.checked_at?.toISOString() ?? null,
-    verifiedAt: row.verified_at?.toISOString() ?? null,
     createdAt: row.created_at.toISOString(),
   }
 }
 
-function toSuspension(row: SuspensionRow): Suspension {
-  return { domain: row.domain, suspendedAt: row.suspended_at.toISOString() }
-}
-
-function toAllowedKey(row: AllowedKeyRow): AllowedKey {
-  return { pubkey: row.pubkey, allowedAt: row.allowed_at.toISOString() }
+function toBlockedKey(row: BlockedKeyRow): BlockedKey {
+  return { pubkey: row.pubkey, blockedAt: row.blocked_at.toISOString() }
 }
 
 function toAbuseReport(row: AbuseReportRow): AbuseReport {
@@ -912,37 +747,11 @@ function toAbuseReport(row: AbuseReportRow): AbuseReport {
   }
 }
 
-// The reports the reader has not deleted, with the values of the condition numbered from `from`.
-function keptBy(reader: AbuseReader, from: number): { condition: string; values: string[] } {
-  if (reader === 'admin') return { condition: 'admin_deleted_at is null', values: [] }
-  return {
-    condition: `owner_deleted_at is null and domain = $${from} and received_at >= $${from + 1}`,
-    values: [reader.domain, reader.since],
-  }
-}
-
-// Drops the reports of the domain the admins deleted and no owner reads any more: deleted by the owner too,
-// or received before the claim that owns the domain now, if any.
-async function purgeAbuseReports(client: pg.PoolClient, domain: string): Promise<void> {
-  await client.query(
-    `
-      delete from abuse_reports r
-      where r.domain = $1 and r.admin_deleted_at is not null
-        and (
-          r.owner_deleted_at is not null
-          or not exists (select 1 from domains d where d.domain = r.domain and d.verified_at <= r.received_at)
-        )
-    `,
-    [domain],
-  )
-}
-
 function toAddress(row: AddressRow): Address {
   return {
     domain: row.domain,
     localPart: row.local_part,
     pubkeys: row.pubkeys,
-    ownerPubkey: row.owner_pubkey,
     createdBy: row.created_by,
     private: row.private,
     enabled: row.enabled,

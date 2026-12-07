@@ -1,11 +1,10 @@
 import { type SubmitEvent, useMemo, useState } from 'react'
 import { localize, useLocale, useMessages } from '../i18n'
-import { ApiError, createApi } from '../lib/api'
+import { createApi } from '../lib/api'
 import { domainHref } from '../lib/domain'
 import { describeError } from '../lib/errors'
 import { npubOf, shortNpub } from '../lib/format'
 import type { Signer } from '../lib/signer'
-import PrivateServer from './PrivateServer'
 import { BackLink, Button, ErrorText } from './ui'
 
 // The address the domain will receive, written as the user types the domain.
@@ -17,8 +16,6 @@ export default function Connect({ signer }: { signer: Signer }) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [refused, setRefused] = useState(false)
-  const back = <BackLink href={localize('/dashboard', locale)}>{t.common.yourDomains}</BackLink>
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -31,27 +28,14 @@ export default function Connect({ signer }: { signer: Signer }) {
       const domain = await api.connectDomain(value)
       window.location.assign(domainHref(domain.domain, locale))
     } catch (failure) {
-      if (failure instanceof ApiError && failure.code === 'not_allowed') setRefused(true)
-      else setError(describeError(failure, t.errors))
+      setError(describeError(failure, t.errors))
       setBusy(false)
     }
   }
 
-  if (refused) {
-    return (
-      <div className="pt-10 sm:pt-16">
-        {back}
-        <h1 className="mt-3 font-semibold text-3xl tracking-tight">{t.connect.title}</h1>
-        <div className="mt-6">
-          <PrivateServer pubkey={signer.pubkey} />
-        </div>
-      </div>
-    )
-  }
-
   return (
     <div className="pt-10 sm:pt-16">
-      {back}
+      <BackLink href={localize('/admin', locale)}>{t.app.admin}</BackLink>
       <form onSubmit={submit}>
         <h1 className="mt-3 font-semibold text-3xl tracking-tight">{t.connect.title}</h1>
         <p className="mt-2 max-w-xl text-muted">{t.connect.intro}</p>

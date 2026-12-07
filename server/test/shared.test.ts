@@ -3,59 +3,57 @@ import { expect, test } from 'vitest'
 import { buildApp } from '../src/app.js'
 import {
   apiConfig,
-  claim,
+  connectDomain,
   FakeDns,
   FakeRelayNetwork,
   MemoryDomainRepository,
   request,
   settingsStore,
   signer,
-  verifyDomain,
 } from './helpers.js'
 
 async function setup({ shared = true } = {}) {
   const repo = new MemoryDomainRepository()
-  const app = buildApp(repo, apiConfig, new FakeDns(), new FakeRelayNetwork(), settingsStore(repo))
-  const owner = signer()
-  await verifyDomain(repo, 'example.com', owner.pubkey)
-  await repo.setShared('example.com', owner.pubkey, shared)
-  return { repo, app, owner, member: signer() }
+  const admin = signer()
+  const config = { ...apiConfig, adminPubkeys: [admin.pubkey] }
+  const app = buildApp(repo, config, new FakeDns(), new FakeRelayNetwork(), settingsStore(repo))
+  await connectDomain(repo, 'example.com')
+  await repo.setShared('example.com', shared)
+  return { repo, app, admin, member: signer() }
 }
 
-test('the owner shares the domain and stops sharing it', async () => {
-  const { repo, app, owner } = await setup({ shared: false })
+test('an admin shares the domain and stops sharing it', async () => {
+  const { repo, app, admin } = await setup({ shared: false })
 
-  const shared = await request(app, owner, 'PUT', '/domains/example.com/shared', { shared: true })
+  const shared = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: true })
   expect(shared.statusCode).toBe(200)
   expect(shared.json().domain.shared).toBe(true)
   expect(await repo.listSharedDomains()).toEqual(['example.com'])
 
-  const closed = await request(app, owner, 'PUT', '/domains/example.com/shared', { shared: false })
+  const closed = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: false })
   expect(closed.json().domain.shared).toBe(false)
   expect(await repo.listSharedDomains()).toEqual([])
 
   await app.close()
 })
 
-test('only the key of an unsuspended claim shares it, with a boolean', async () => {
-  const { repo, app, owner, member } = await setup({ shared: false })
+test('only an admin shares a domain, with a boolean', async () => {
+  const { repo, app, admin, member } = await setup({ shared: false })
 
-  const invalid = await request(app, owner, 'PUT', '/domains/example.com/shared', { shared: 'yes' })
+  const invalid = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: 'yes' })
   const other = await request(app, member, 'PUT', '/domains/example.com/shared', { shared: true })
-  await repo.suspendDomain('example.com')
-  const suspended = await request(app, owner, 'PUT', '/domains/example.com/shared', { shared: true })
 
   expect(invalid.statusCode).toBe(400)
   expect(invalid.json()).toEqual({ error: 'invalid_shared' })
-  expect(other.statusCode).toBe(404)
-  expect(suspended.statusCode).toBe(403)
-  expect((await repo.findDomain('example.com', owner.pubkey))?.shared).toBe(false)
+  expect(other.statusCode).toBe(403)
+  expect(other.json()).toEqual({ error: 'not_admin' })
+  expect((await repo.findDomain('example.com'))?.shared).toBe(false)
 
   await app.close()
 })
 
 test('a key creates an address for itself on a shared domain', async () => {
-  const { repo, app, owner, member } = await setup()
+  const { repo, app, member } = await setup()
 
   const response = await request(app, member, 'PUT', '/domains/example.com/addresses/Alice', { private: true })
 
@@ -78,61 +76,50 @@ test('a key creates an address for itself on a shared domain', async () => {
   })
   expect(await repo.findAddress('example.com', 'alice')).toMatchObject({
     pubkeys: [member.pubkey],
-    ownerPubkey: owner.pubkey,
     createdBy: member.pubkey,
   })
 
   await app.close()
 })
 
-test('GET /domains lists the shared domains of other keys and the addresses created there', async () => {
-  const { repo, app, owner, member } = await setup()
-  await verifyDomain(repo, 'own.example', member.pubkey)
-  await repo.setShared('own.example', member.pubkey, true)
-  await verifyDomain(repo, 'closed.example', owner.pubkey)
-  await request(app, member, 'PUT', '/domains/example.com/addresses/zoe')
-  await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
-  await request(app, member, 'PUT', '/domains/own.example/addresses/me', { pubkeys: [member.pubkey] })
-
-  const response = await request(app, member, 'GET', '/domains')
-
-  expect(response.json().sharedDomains).toEqual(['example.com'])
-  expect(response.json().addresses.map((address: { address: string }) => address.address)).toEqual([
-    'alice@example.com',
-    'zoe@example.com',
-  ])
-  expect((await request(app, owner, 'GET', '/domains')).json()).toMatchObject({
-    sharedDomains: ['own.example'],
-    addresses: [],
-  })
-
-  await app.close()
-})
-
-test('a key creates no address on a domain that is not shared or not in service', async () => {
-  const { repo, app, owner, member } = await setup({ shared: false })
-  await verifyDomain(repo, 'suspended.example', owner.pubkey)
-  await repo.setShared('suspended.example', owner.pubkey, true)
-  await repo.suspendDomain('suspended.example')
+test('a key creates no address on a domain that is not shared or not connected', async () => {
+  const { repo, app, member } = await setup({ shared: false })
 
   const closed = await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
+  const unknown = await request(app, member, 'PUT', '/domains/unknown.example/addresses/alice')
+
   expect(closed.statusCode).toBe(403)
   expect(closed.json()).toEqual({ error: 'domain_not_shared' })
-  for (const domain of ['suspended.example', 'unknown.example']) {
-    const response = await request(app, member, 'PUT', `/domains/${domain}/addresses/alice`)
-    expect(response.statusCode, domain).toBe(404)
-    expect(response.json()).toEqual({ error: 'domain_not_found' })
-  }
+  expect(unknown.statusCode).toBe(404)
+  expect(unknown.json()).toEqual({ error: 'domain_not_found' })
   expect(await repo.findAddress('example.com', 'alice')).toBeNull()
 
   await app.close()
 })
 
-test('a key names no other key on a domain it does not own', async () => {
-  const { repo, app, owner, member } = await setup()
+test('a blocked key creates no address, and keeps managing those it has', async () => {
+  const { repo, app, member } = await setup()
+  await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
+  await repo.blockKey(member.pubkey)
+
+  const named = await request(app, member, 'PUT', '/domains/example.com/addresses/alice2')
+  const random = await request(app, member, 'POST', '/domains/example.com/addresses', {})
+  const changed = await request(app, member, 'PUT', '/domains/example.com/addresses/alice', { private: true })
+
+  for (const refused of [named, random]) {
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toEqual({ error: 'key_blocked' })
+  }
+  expect(changed.statusCode).toBe(200)
+
+  await app.close()
+})
+
+test('a key that is no admin names no other key', async () => {
+  const { repo, app, admin, member } = await setup()
   const path = '/domains/example.com/addresses/alice'
 
-  const others = [[owner.pubkey], [member.pubkey, owner.pubkey], []]
+  const others = [[admin.pubkey], [member.pubkey, admin.pubkey], []]
   for (const pubkeys of others) {
     const response = await request(app, member, 'PUT', path, { pubkeys })
     expect(response.statusCode).toBe(400)
@@ -145,54 +132,53 @@ test('a key names no other key on a domain it does not own', async () => {
   await app.close()
 })
 
-test('a key waiting for its own claim on a shared domain still creates addresses there', async () => {
-  const { repo, app, member } = await setup()
-  await repo.createDomain(claim('example.com', member.pubkey))
-  await repo.createDomain(claim('pending.example', member.pubkey))
+test('a private address tells a key that is no admin nothing about who gets its mail', async () => {
+  const { app, admin, member } = await setup()
+  const path = '/domains/example.com/addresses/secret'
+  const bob = signer()
+  await request(app, admin, 'PUT', path, { pubkeys: [bob.pubkey], private: true })
 
-  const shared = await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
-  const pending = await request(app, member, 'PUT', '/domains/pending.example/addresses/alice')
+  const right = await request(app, member, 'PUT', path, { pubkeys: [bob.pubkey] })
+  const wrong = await request(app, member, 'PUT', path, { pubkeys: [signer().pubkey] })
+  const own = await request(app, member, 'PUT', path, { pubkeys: [member.pubkey] })
 
-  expect(shared.statusCode).toBe(201)
-  expect(pending.json()).toEqual({ error: 'domain_not_verified' })
+  expect([right.statusCode, wrong.statusCode, own.statusCode]).toEqual([400, 400, 409])
+  expect(right.json()).toEqual(wrong.json())
 
   await app.close()
 })
 
-test('only the owner learns that the catch-all created an address', async () => {
-  const { repo, app, owner, member } = await setup()
-  const domain = await repo.findVerifiedDomain('example.com')
-  if (domain) await repo.createCatchAllAddress(domain, 'you+news')
+test('a key that does not manage an address the catch-all created does not learn that it exists', async () => {
+  const { repo, app, admin, member } = await setup()
+  await repo.createCatchAllAddress('example.com', 'you+news', admin.pubkey)
   const path = '/domains/example.com/addresses/you%2Bnews'
 
   const byMember = await request(app, member, 'PUT', path)
-  const byOwner = await request(app, owner, 'PUT', path, { pubkeys: [owner.pubkey] })
+  const byAdmin = await request(app, admin, 'PUT', path)
 
   expect(byMember.json()).toEqual({ error: 'invalid_local_part' })
-  expect(byOwner.statusCode).toBe(200)
+  expect(byAdmin.statusCode).toBe(200)
 
   await app.close()
 })
 
-test('a key still deletes its address and blocks senders on it while the domain is suspended', async () => {
-  const { repo, app, owner, member } = await setup()
-  const path = '/domains/example.com/addresses/alice'
-  await request(app, member, 'PUT', path)
-  await repo.suspendDomain('example.com')
+test('the key of a catch-all manages the addresses it created', async () => {
+  const { repo, app, member } = await setup({ shared: false })
+  await repo.createCatchAllAddress('example.com', 'you+news', member.pubkey)
+  const path = '/domains/example.com/addresses/you%2Bnews'
 
-  const byOwner = await request(app, owner, 'DELETE', path)
-  const blocked = await request(app, member, 'PUT', `${path}/blocked-senders/spam.example`)
+  const changed = await request(app, member, 'PUT', path, { private: true, enabled: false })
   const deleted = await request(app, member, 'DELETE', path)
 
-  expect(byOwner.json()).toEqual({ error: 'domain_suspended' })
-  expect([blocked.statusCode, deleted.statusCode]).toEqual([200, 204])
+  expect(changed.json().address).toMatchObject({ address: 'you+news@example.com', enabled: false })
+  expect(deleted.statusCode).toBe(204)
 
   await app.close()
 })
 
-test('an address of the owner or of another key is taken', async () => {
-  const { app, owner, member } = await setup()
-  await request(app, owner, 'PUT', '/domains/example.com/addresses/bob', { pubkeys: [owner.pubkey] })
+test('an address of an admin or of another key is taken', async () => {
+  const { app, admin, member } = await setup()
+  await request(app, admin, 'PUT', '/domains/example.com/addresses/bob', { pubkeys: [admin.pubkey] })
   await request(app, signer(), 'PUT', '/domains/example.com/addresses/carol')
 
   for (const localPart of ['bob', 'carol']) {
@@ -205,7 +191,7 @@ test('an address of the owner or of another key is taken', async () => {
 })
 
 test.each(['abuse', 'postmaster', 'support', 'admin', 'no-reply', '_smtp', 'npub1typo'])(
-  'only the owner gives out %s',
+  'a key that is no admin does not get %s',
   async (localPart) => {
     const { app, member } = await setup()
 
@@ -219,9 +205,9 @@ test.each(['abuse', 'postmaster', 'support', 'admin', 'no-reply', '_smtp', 'npub
 )
 
 test('a key keeps managing its address once the domain is no longer shared, but creates no new one', async () => {
-  const { repo, app, owner, member } = await setup()
+  const { repo, app, member } = await setup()
   await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
-  await repo.setShared('example.com', owner.pubkey, false)
+  await repo.setShared('example.com', false)
 
   const hidden = await request(app, member, 'PUT', '/domains/example.com/addresses/alice', {
     private: true,
@@ -237,8 +223,8 @@ test('a key keeps managing its address once the domain is no longer shared, but 
 })
 
 test('a key deletes only the addresses it created', async () => {
-  const { repo, app, owner, member } = await setup()
-  await request(app, owner, 'PUT', '/domains/example.com/addresses/bob', { pubkeys: [member.pubkey] })
+  const { repo, app, admin, member } = await setup()
+  await request(app, admin, 'PUT', '/domains/example.com/addresses/bob', { pubkeys: [member.pubkey] })
   await request(app, signer(), 'PUT', '/domains/example.com/addresses/carol')
   await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
 
@@ -268,50 +254,50 @@ test('nobody creates again an address deleted from a shared domain', async () =>
   await app.close()
 })
 
-test('the owner manages the addresses others created, and takes over the one it points elsewhere', async () => {
-  const { repo, app, owner, member } = await setup()
+test('an admin manages the addresses others created, and takes over the one it points elsewhere', async () => {
+  const { repo, app, admin, member } = await setup()
   await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
   await request(app, member, 'PUT', '/domains/example.com/addresses/zoe')
 
-  const listed = await request(app, owner, 'GET', '/domains/example.com/addresses')
+  const listed = await request(app, admin, 'GET', '/domains/example.com/addresses')
   expect(listed.json().addresses.map((address: { createdBy: string }) => address.createdBy)).toEqual([
     member.pubkey,
     member.pubkey,
   ])
 
-  await request(app, owner, 'PUT', '/domains/example.com/addresses/alice', { pubkeys: [member.pubkey], private: true })
+  await request(app, admin, 'PUT', '/domains/example.com/addresses/alice', { pubkeys: [member.pubkey], private: true })
   expect(await repo.findAddress('example.com', 'alice')).toMatchObject({ private: true, createdBy: member.pubkey })
 
-  await request(app, owner, 'PUT', '/domains/example.com/addresses/alice', { pubkeys: [npubEncode(owner.pubkey)] })
+  await request(app, admin, 'PUT', '/domains/example.com/addresses/alice', { pubkeys: [npubEncode(admin.pubkey)] })
   expect(await repo.findAddress('example.com', 'alice')).toMatchObject({
-    pubkeys: [owner.pubkey],
-    createdBy: owner.pubkey,
+    pubkeys: [admin.pubkey],
+    createdBy: admin.pubkey,
   })
 
-  expect((await request(app, owner, 'DELETE', '/domains/example.com/addresses/zoe')).statusCode).toBe(204)
-  expect((await request(app, member, 'GET', '/domains')).json().addresses).toEqual([])
+  expect((await request(app, admin, 'DELETE', '/domains/example.com/addresses/zoe')).statusCode).toBe(204)
+  expect((await request(app, member, 'GET', '/account')).json().addresses).toEqual([])
 
   await app.close()
 })
 
-test('an address created on a shared domain resolves in NIP-05 and goes away with the claim', async () => {
-  const { repo, app, owner, member } = await setup()
+test('an address created on a shared domain resolves in NIP-05 and goes away with the domain', async () => {
+  const { repo, app, admin, member } = await setup()
   await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
 
   const nip05 = await app.inject({ method: 'GET', url: '/nip05/example.com?name=alice' })
   expect(nip05.json()).toEqual({ names: { alice: member.pubkey } })
 
-  await request(app, owner, 'DELETE', '/domains/example.com')
+  await request(app, admin, 'DELETE', '/domains/example.com')
   expect(await repo.findAddress('example.com', 'alice')).toBeNull()
 
   await app.close()
 })
 
 test('a key creates an address with a random name on a shared domain only', async () => {
-  const { repo, app, owner, member } = await setup()
+  const { repo, app, member } = await setup()
 
   const created = await request(app, member, 'POST', '/domains/example.com/addresses', { private: true })
-  await repo.setShared('example.com', owner.pubkey, false)
+  await repo.setShared('example.com', false)
   const closed = await request(app, member, 'POST', '/domains/example.com/addresses', {})
   const unknown = await request(app, member, 'POST', '/domains/other.example/addresses', {})
 
@@ -319,19 +305,18 @@ test('a key creates an address with a random name on a shared domain only', asyn
   const { address } = created.json()
   expect(address.localPart).toMatch(/^[a-z]+_[a-z]+\d{3}$/)
   expect(address).toMatchObject({ pubkeys: [member.pubkey], createdBy: member.pubkey, private: true })
-  expect((await repo.findAddress('example.com', address.localPart))?.ownerPubkey).toBe(owner.pubkey)
   expect(closed.statusCode).toBe(403)
   expect(unknown.json()).toEqual({ error: 'domain_not_found' })
 
   await app.close()
 })
 
-test('a key blocks senders on the addresses it created, and the owner of the domain does too', async () => {
-  const { repo, app, owner, member } = await setup()
+test('a key blocks senders on the addresses it created, and an admin does too', async () => {
+  const { repo, app, admin, member } = await setup()
   await request(app, member, 'PUT', '/domains/example.com/addresses/alice', {})
 
   const blocked = await request(app, member, 'PUT', '/domains/example.com/addresses/alice/blocked-senders/spam.example')
-  const byOwner = await request(app, owner, 'PUT', '/domains/example.com/addresses/alice/blocked-senders/x.example')
+  const byAdmin = await request(app, admin, 'PUT', '/domains/example.com/addresses/alice/blocked-senders/x.example')
   const byOther = await request(app, signer(), 'PUT', '/domains/example.com/addresses/alice/blocked-senders/y.example')
   const unblocked = await request(
     app,
@@ -341,7 +326,7 @@ test('a key blocks senders on the addresses it created, and the owner of the dom
   )
 
   expect(blocked.json().address.blockedSenders).toEqual(['spam.example'])
-  expect(byOwner.json().address.blockedSenders).toEqual(['spam.example', 'x.example'])
+  expect(byAdmin.json().address.blockedSenders).toEqual(['spam.example', 'x.example'])
   expect(byOther.statusCode).toBe(404)
   expect(unblocked.statusCode).toBe(204)
   expect((await repo.findAddress('example.com', 'alice'))?.blockedSenders).toEqual(['spam.example'])

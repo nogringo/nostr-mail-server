@@ -71,7 +71,7 @@ export default function DomainKey({ domain, api, onChange }: Props) {
         </li>
       </ul>
       <ErrorText>{error}</ErrorText>
-      {!domain.suspendedAt && <KeyForm domain={domain} api={api} onChange={onChange} />}
+      <KeyForm domain={domain} api={api} onChange={onChange} />
     </div>
   )
 }

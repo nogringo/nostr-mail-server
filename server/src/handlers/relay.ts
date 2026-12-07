@@ -71,7 +71,7 @@ async function take({ repo, outbox, log, ip }: Relay, value: unknown): Promise<R
   if (dateProblem) return refuse(`invalid: ${dateProblem}`)
 
   try {
-    if (!bridgePubkey || !(await repo.findVerifiedDomainByBridgePubkey(bridgePubkey))) {
+    if (!bridgePubkey || !(await repo.findDomainByBridgePubkey(bridgePubkey))) {
       return refuse('blocked: not addressed to a domain of this server')
     }
     const refusal = await outbox.receive(wrap, bridgePubkey, ip)

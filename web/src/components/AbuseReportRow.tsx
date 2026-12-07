@@ -11,13 +11,11 @@ const MAX_SHOWN_CHARS = 200_000
 interface Props {
   report: AbuseReport
   load: () => Promise<Blob>
-  // The admin lists the reports of every domain.
-  showDomain?: boolean
-  onDelete?: () => Promise<void>
+  onDelete: () => Promise<void>
 }
 
 // The message is fetched once opened: listing the reports reads none.
-export default function AbuseReportRow({ report, load, showDomain = false, onDelete }: Props) {
+export default function AbuseReportRow({ report, load, onDelete }: Props) {
   const t = useMessages()
   const locale = useLocale()
   const [message, setMessage] = useState<{ url: string; text: string } | null>(null)
@@ -48,7 +46,7 @@ export default function AbuseReportRow({ report, load, showDomain = false, onDel
     }
   }
 
-  async function remove(onDelete: () => Promise<void>) {
+  async function remove() {
     setDeleting(true)
     setError(null)
     try {
@@ -71,7 +69,7 @@ export default function AbuseReportRow({ report, load, showDomain = false, onDel
         <span className="break-words">
           {t.abuseReport.from(report.from || report.mailFrom || t.abuseReport.emptySender)}
         </span>
-        {showDomain && <span className="break-all">{t.abuseReport.to(report.domain)}</span>}
+        <span className="break-all">{t.abuseReport.to(report.domain)}</span>
         <span>{byteSize(report.size, locale)}</span>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -87,22 +85,21 @@ export default function AbuseReportRow({ report, load, showDomain = false, onDel
             {t.abuseReport.download}
           </a>
         )}
-        {onDelete &&
-          (confirming ? (
-            <>
-              <span>{t.abuseReport.confirm}</span>
-              <Button variant="quiet" className="text-bad" onClick={() => remove(onDelete)} disabled={deleting}>
-                {deleting ? t.abuseReport.deleting : t.abuseReport.delete}
-              </Button>
-              <Button variant="quiet" onClick={() => setConfirming(false)} disabled={deleting}>
-                {t.common.cancel}
-              </Button>
-            </>
-          ) : (
-            <Button variant="quiet" onClick={() => setConfirming(true)}>
-              {t.abuseReport.delete}
+        {confirming ? (
+          <>
+            <span>{t.abuseReport.confirm}</span>
+            <Button variant="quiet" className="text-bad" onClick={remove} disabled={deleting}>
+              {deleting ? t.abuseReport.deleting : t.abuseReport.delete}
             </Button>
-          ))}
+            <Button variant="quiet" onClick={() => setConfirming(false)} disabled={deleting}>
+              {t.common.cancel}
+            </Button>
+          </>
+        ) : (
+          <Button variant="quiet" onClick={() => setConfirming(true)}>
+            {t.abuseReport.delete}
+          </Button>
+        )}
         <ErrorText>{error}</ErrorText>
       </div>
       {open && message && (

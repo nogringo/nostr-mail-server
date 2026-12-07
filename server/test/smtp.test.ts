@@ -15,7 +15,7 @@ import { createSmtpServer } from '../src/smtp.js'
 import type { SpamCheck, SpamEnvelope, SpamVerdict } from '../src/spam.js'
 import type { TlsCredentials } from '../src/tls.js'
 import {
-  claim,
+  connectDomain,
   FakeAuthDns,
   FakeBlobStore,
   FakeRelayNetwork,
@@ -23,9 +23,9 @@ import {
   openWrap,
   readFixtureTls,
   replyReader,
+  type Signer,
   settingsStore,
   signer,
-  verifyDomain,
 } from './helpers.js'
 
 const MAX_MESSAGE_BYTES = 256 * 1024
@@ -50,14 +50,14 @@ afterEach(async () => {
 
 async function setup({
   tls,
-  adminPubkeys = [],
+  admins = [signer()],
   dnsbl,
   spamCheck,
   notify,
   network = new FakeRelayNetwork(),
 }: {
   tls?: TlsCredentials
-  adminPubkeys?: string[]
+  admins?: Signer[]
   dnsbl?: DnsblCheck
   spamCheck?: SpamCheck
   notify?: PushNotifier
@@ -74,7 +74,11 @@ async function setup({
     blobs,
     authDns.resolve,
     settings,
-    { mxHost: 'mx.example.org', adminPubkeys, serverPrivateKey: serverKey.privateKey },
+    {
+      mxHost: 'mx.example.org',
+      adminPubkeys: admins.map((admin) => admin.pubkey),
+      serverPrivateKey: serverKey.privateKey,
+    },
     { tls, dnsbl, spamCheck, notify },
   )
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -85,16 +89,15 @@ async function setup({
     await new Promise<void>((resolve) => server.close(resolve))
   })
 
-  const owner = signer()
-  const domain = await verifyDomain(repo, 'example.com', owner.pubkey)
+  const domain = await connectDomain(repo, 'example.com')
   const bob = signer()
-  await repo.putAddress({ domain: 'example.com', localPart: 'bob', pubkeys: [bob.pubkey], ownerPubkey: owner.pubkey })
+  await repo.putAddress({ domain: 'example.com', localPart: 'bob', pubkeys: [bob.pubkey], createdBy: bob.pubkey })
   network.inboxRelays.set(bob.pubkey, ['wss://inbox.bob.example/'])
 
   const send = (to: string[], raw = MESSAGE) =>
     transport.sendMail({ envelope: { from: 'alice@sender.example', to }, raw })
 
-  return { repo, network, blobs, authDns, port, serverKey, owner, domain, bob, send, settings, server }
+  return { repo, network, blobs, authDns, port, serverKey, admin: admins[0], domain, bob, send, settings, server }
 }
 
 test('a message to a declared address is gift wrapped to its pubkey and published', async () => {
@@ -125,12 +128,12 @@ test('a message to a declared address is gift wrapped to its pubkey and publishe
 })
 
 test('a private address is delivered like a public one', async () => {
-  const { repo, network, owner, bob, send } = await setup()
+  const { repo, network, admin, bob, send } = await setup()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'shop',
     pubkeys: [bob.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: admin.pubkey,
     private: true,
   })
 
@@ -141,14 +144,14 @@ test('a private address is delivered like a public one', async () => {
 })
 
 test('a disabled address takes the mail and drops it, answered like a delivery', async () => {
-  const { repo, network, owner, bob, send } = await setup()
+  const { repo, network, admin, bob, send } = await setup()
   // No inbox relays: a disabled address does not need any.
   const carol = signer()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'shop',
     pubkeys: [carol.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: admin.pubkey,
     enabled: false,
   })
 
@@ -162,14 +165,14 @@ test('a disabled address takes the mail and drops it, answered like a delivery',
 })
 
 test('an address counts the mail delivered to it, and the mail it drops while disabled', async () => {
-  const { repo, owner, bob, send } = await setup()
+  const { repo, admin, bob, send } = await setup()
 
   await send(['bob@example.com'])
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'bob',
     pubkeys: [bob.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: admin.pubkey,
     enabled: false,
   })
   await send(['bob@example.com'])
@@ -183,13 +186,13 @@ test('an address counts the mail delivered to it, and the mail it drops while di
 })
 
 test('mail from a sender an address blocks is taken and dropped, and still reaches the other recipients', async () => {
-  const { repo, network, owner, send } = await setup()
+  const { repo, network, admin, send } = await setup()
   const carol = signer()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'carol',
     pubkeys: [carol.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: admin.pubkey,
   })
   network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
   await repo.blockSender('example.com', 'bob', 'alice@sender.example')
@@ -221,8 +224,8 @@ test('a blocked domain covers its subdomains, and a sender is known by its From 
 })
 
 test('a key behind an address that blocks the sender still gets the mail through another address', async () => {
-  const { repo, network, owner, bob, send } = await setup()
-  await repo.putAddress({ domain: 'example.com', localPart: 'shop', pubkeys: [bob.pubkey], ownerPubkey: owner.pubkey })
+  const { repo, network, admin, bob, send } = await setup()
+  await repo.putAddress({ domain: 'example.com', localPart: 'shop', pubkeys: [bob.pubkey], createdBy: admin.pubkey })
   await repo.blockSender('example.com', 'bob', 'sender.example')
 
   await send(['bob@example.com', 'shop@example.com', 'shop@example.com'])
@@ -242,42 +245,39 @@ test('an npub address is delivered without being declared', async () => {
   expect(openWrap(network.published[0].event, carol.sk).rumor.kind).toBe(1301)
 })
 
-test('a catch-all domain creates the address it does not know for its owner, private', async () => {
-  const { repo, network, owner, send } = await setup()
-  await repo.setCatchAll('example.com', owner.pubkey, true)
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+test('a catch-all domain creates the address it does not know for the key of its catch-all, private', async () => {
+  const { repo, network, bob, send } = await setup()
+  await repo.setCatchAll('example.com', bob.pubkey)
 
   const info = await send(['Bob+News@example.com', 'shop@example.com'])
 
   expect(info.rejected).toEqual([])
   expect(await repo.findAddress('example.com', 'bob+news')).toMatchObject({
-    pubkeys: [owner.pubkey],
-    createdBy: owner.pubkey,
+    pubkeys: [bob.pubkey],
+    createdBy: bob.pubkey,
     private: true,
     receivedCount: 1,
   })
-  expect((await repo.findAddress('example.com', 'shop'))?.pubkeys).toEqual([owner.pubkey])
+  expect((await repo.findAddress('example.com', 'shop'))?.pubkeys).toEqual([bob.pubkey])
   expect(network.published).toHaveLength(1)
-  expect(openWrap(network.published[0].event, owner.sk).rumor.kind).toBe(1301)
+  expect(openWrap(network.published[0].event, bob.sk).rumor.kind).toBe(1301)
 })
 
-test('a catch-all creates no address past the quotas of its owner', async () => {
-  const { repo, network, owner, send, settings } = await setup()
-  await repo.setCatchAll('example.com', owner.pubkey, true)
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
-  await settings.update({ quotas: { addresses: 2 } })
+test('a catch-all creates no address past the quota of its domain', async () => {
+  const { repo, bob, send, settings } = await setup()
+  await repo.setCatchAll('example.com', bob.pubkey)
+  await settings.update({ quotas: { addressesPerHour: 1 } })
 
   await send(['shop@example.com'])
   await expect(send(['news@example.com'])).rejects.toMatchObject({ responseCode: 550 })
 
   expect(await repo.findAddress('example.com', 'news')).toBeNull()
-  expect(repo.quotaUsage.map(({ quota, subject }) => [quota, subject])).toEqual([['addressesPerHour', owner.pubkey]])
+  expect(repo.quotaUsage.map(({ quota, subject }) => [quota, subject])).toEqual([['addressesPerHour', 'example.com']])
 })
 
 test('a catch-all creates the address once a message to it is delivered, not when it is only named', async () => {
-  const { repo, network, authDns, port, owner, send } = await setup()
-  await repo.setCatchAll('example.com', owner.pubkey, true)
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  const { repo, network, authDns, port, bob, send } = await setup()
+  await repo.setCatchAll('example.com', bob.pubkey)
 
   const named = await converse(port, [
     'EHLO client.example',
@@ -285,7 +285,7 @@ test('a catch-all creates the address once a message to it is delivered, not whe
     'RCPT TO:<shop@example.com>',
     'QUIT',
   ])
-  network.down.add('wss://inbox.owner.example/')
+  network.down.add('wss://inbox.bob.example/')
   await expect(send(['news@example.com'])).rejects.toMatchObject({ responseCode: 451 })
   network.down.clear()
   forgedSender(authDns, 'v=DMARC1; p=reject')
@@ -297,14 +297,13 @@ test('a catch-all creates the address once a message to it is delivered, not whe
 })
 
 test('a catch-all does not take a disabled address back', async () => {
-  const { repo, network, owner, send } = await setup()
-  await repo.setCatchAll('example.com', owner.pubkey, true)
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  const { repo, network, bob, send } = await setup()
+  await repo.setCatchAll('example.com', bob.pubkey)
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'shop',
-    pubkeys: [owner.pubkey],
-    ownerPubkey: owner.pubkey,
+    pubkeys: [bob.pubkey],
+    createdBy: bob.pubkey,
     enabled: false,
   })
 
@@ -315,15 +314,15 @@ test('a catch-all does not take a disabled address back', async () => {
 })
 
 test('a catch-all creates no deleted, reserved or shared address', async () => {
-  const { repo, owner, bob, send } = await setup()
-  await repo.setCatchAll('example.com', owner.pubkey, true)
-  await repo.putAddress({ domain: 'example.com', localPart: 'shop', pubkeys: [bob.pubkey], ownerPubkey: owner.pubkey })
+  const { repo, bob, send } = await setup()
+  await repo.setCatchAll('example.com', bob.pubkey)
+  await repo.putAddress({ domain: 'example.com', localPart: 'shop', pubkeys: [bob.pubkey], createdBy: bob.pubkey })
   await repo.deleteAddress('example.com', 'shop')
 
   for (const address of ['shop@example.com', '_smtp@example.com', 'npub1typo@example.com']) {
     await expect(send([address]), address).rejects.toMatchObject({ responseCode: 550 })
   }
-  await repo.setShared('example.com', owner.pubkey, true)
+  await repo.setShared('example.com', true)
   await expect(send(['zoe@example.com'])).rejects.toMatchObject({ responseCode: 550 })
   expect((await repo.listAddresses('example.com')).map((address) => address.localPart)).toEqual(['bob'])
 })
@@ -333,15 +332,14 @@ test.each([
   'bob+news@example.com',
   '_smtp@example.com',
   'bob@unknown.example',
-  'bob@pending.example',
+  'bob@removed.example',
   'abuse@unknown.example',
-  'abuse@pending.example',
   'postmaster@unknown.example',
-  'postmaster@pending.example',
-  'postmaster@mx.example.org',
+  'postmaster@removed.example',
 ])('%s is refused with 550', async (address) => {
   const { repo, send } = await setup()
-  await repo.createDomain(claim('pending.example', signer().pubkey))
+  await connectDomain(repo, 'removed.example')
+  await repo.deleteDomain('removed.example')
 
   await expect(send([address])).rejects.toMatchObject({ code: 'EENVELOPE', responseCode: 550 })
 })
@@ -356,61 +354,24 @@ test('the known recipients still get the message when others are refused', async
   expect(network.published).toHaveLength(1)
 })
 
-test('a suspended domain refuses its recipients with 550', async () => {
-  const { repo, network, send } = await setup()
-  await repo.suspendDomain('example.com')
-
-  await expect(send(['bob@example.com'])).rejects.toMatchObject({ code: 'EENVELOPE', responseCode: 550 })
-  expect(network.published).toEqual([])
-})
-
-test('abuse@ of a suspended domain still reaches its owner and the admins, and is kept', async () => {
-  const admin = signer()
-  const { repo, network, owner, domain, send } = await setup({ adminPubkeys: [admin.pubkey] })
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+test('abuse@ of a domain removed since reaches the admins under the server key', async () => {
+  const { repo, network, blobs, admin, serverKey, send } = await setup()
   network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
-  await repo.suspendDomain('example.com')
+  await repo.deleteDomain('example.com')
 
-  await send(['abuse@example.com'])
+  await send(['abuse@example.com'], largeMessage(MAX_INLINE_MIME_BYTES))
 
-  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([owner.pubkey, admin.pubkey])
-  expect(openWrap(network.published[0].event, owner.sk).seal.pubkey).toBe(domain.bridgePubkey)
-  expect(repo.abuseReports.map(({ report }) => report.domain)).toEqual(['example.com'])
-})
-
-test('abuse@ of a suspended domain nobody owns reaches the admins under the server key', async () => {
-  const admin = signer()
-  const { repo, network, blobs, serverKey, send } = await setup({ adminPubkeys: [admin.pubkey] })
-  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
-  await repo.suspendDomain('spam.example')
-
-  await send(['abuse@spam.example'], largeMessage(MAX_INLINE_MIME_BYTES))
-
-  expect(network.published).toHaveLength(1)
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([admin.pubkey])
   expect(openWrap(network.published[0].event, admin.sk).seal.pubkey).toBe(serverKey.pubkey)
   expect(network.published[0].authPubkey).toBe(serverKey.pubkey)
   expect([...blobs.uploads[0].servers.keys()]).toContain(SERVER_BLOSSOM)
   expect(blobs.uploads[0].authPubkey).toBe(serverKey.pubkey)
-  expect(repo.abuseReports.map(({ report }) => report.domain)).toEqual(['spam.example'])
-})
-
-test('abuse@ of a domain released after the server served it reaches the admins under the server key', async () => {
-  const admin = signer()
-  const { repo, network, owner, serverKey, send } = await setup({ adminPubkeys: [admin.pubkey] })
-  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
-  await repo.deleteDomain('example.com', owner.pubkey)
-
-  await send(['abuse@example.com'])
-
-  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([admin.pubkey])
-  expect(openWrap(network.published[0].event, admin.sk).seal.pubkey).toBe(serverKey.pubkey)
   expect(repo.abuseReports.map(({ report }) => report.domain)).toEqual(['example.com'])
   await expect(send(['bob@example.com'])).rejects.toMatchObject({ code: 'EENVELOPE', responseCode: 550 })
 })
 
 test('abuse@ of the server itself reaches the admins under the server key', async () => {
-  const admin = signer()
-  const { repo, network, serverKey, send } = await setup({ adminPubkeys: [admin.pubkey] })
+  const { repo, network, admin, serverKey, send } = await setup()
   network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
 
   await send(['abuse@MX.example.org'])
@@ -418,17 +379,6 @@ test('abuse@ of the server itself reaches the admins under the server key', asyn
   expect(openWrap(network.published[0].event, admin.sk).seal.pubkey).toBe(serverKey.pubkey)
   expect(repo.abuseReports.map(({ report }) => report.domain)).toEqual(['mx.example.org'])
   await expect(send(['bob@mx.example.org'])).rejects.toMatchObject({ code: 'EENVELOPE', responseCode: 550 })
-})
-
-test('a complaint nobody can get over Nostr is still kept on the server', async () => {
-  const { repo, network, send } = await setup()
-  await repo.suspendDomain('spam.example')
-
-  const info = await send(['abuse@spam.example'])
-
-  expect(info.response).toMatch(/Kept on this server/)
-  expect(network.published).toEqual([])
-  expect(repo.abuseReports.map(({ report }) => report.domain)).toEqual(['spam.example'])
 })
 
 test('a recipient without inbox relays is deferred with 450', async () => {
@@ -439,13 +389,13 @@ test('a recipient without inbox relays is deferred with 450', async () => {
 })
 
 test('a message to an address with several pubkeys is wrapped to each of them', async () => {
-  const { repo, network, owner, bob, send } = await setup()
+  const { repo, network, admin, bob, send } = await setup()
   const carol = signer()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'team',
     pubkeys: [bob.pubkey, carol.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: admin.pubkey,
   })
   network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
 
@@ -461,8 +411,8 @@ test('a message to an address with several pubkeys is wrapped to each of them', 
 })
 
 test('an address with several pubkeys reaches those with inbox relays, and is deferred while none has any', async () => {
-  const { repo, network, owner, bob, send } = await setup()
-  const team = { domain: 'example.com', ownerPubkey: owner.pubkey }
+  const { repo, network, admin, bob, send } = await setup()
+  const team = { domain: 'example.com', createdBy: admin.pubkey }
   await repo.putAddress({ ...team, localPart: 'team', pubkeys: [signer().pubkey, bob.pubkey] })
   await repo.putAddress({ ...team, localPart: 'new', pubkeys: [signer().pubkey, signer().pubkey] })
 
@@ -481,14 +431,13 @@ test('the message is deferred with 451 when no relay takes it', async () => {
 
 test('each recipient gets a wrap sealed by the key of its own domain', async () => {
   const { repo, network, domain, bob, send } = await setup()
-  const owner = signer()
-  const other = await verifyDomain(repo, 'other.example', owner.pubkey)
+  const other = await connectDomain(repo, 'other.example')
   const dave = signer()
   await repo.putAddress({
     domain: 'other.example',
     localPart: 'dave',
     pubkeys: [dave.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: dave.pubkey,
   })
   network.inboxRelays.set(dave.pubkey, ['wss://inbox.dave.example/'])
 
@@ -515,61 +464,64 @@ test('two addresses of the same pubkey get a single wrap', async () => {
   expect(network.published).toHaveLength(1)
 })
 
-test('abuse@ reaches the domain owner and the server admins', async () => {
-  const admin = signer()
-  const { network, owner, send } = await setup({ adminPubkeys: [admin.pubkey] })
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
-  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
+test('abuse@ reaches every admin under the domain key', async () => {
+  const [first, second] = [signer(), signer()]
+  const { network, domain, send } = await setup({ admins: [first, second] })
+  network.inboxRelays.set(first.pubkey, ['wss://inbox.first.example/'])
+  network.inboxRelays.set(second.pubkey, ['wss://inbox.second.example/'])
 
   await send(['abuse@example.com'])
 
   expect(network.published.map((entry) => entry.relays)).toEqual([
-    ['wss://inbox.owner.example/'],
-    ['wss://inbox.admin.example/'],
+    ['wss://inbox.first.example/'],
+    ['wss://inbox.second.example/'],
   ])
-  expect(openWrap(network.published[0].event, owner.sk).rumor.kind).toBe(1301)
-  expect(openWrap(network.published[1].event, admin.sk).rumor.kind).toBe(1301)
+  expect(openWrap(network.published[0].event, first.sk).seal.pubkey).toBe(domain.bridgePubkey)
+  expect(openWrap(network.published[1].event, second.sk).rumor.kind).toBe(1301)
 })
 
 test('a declared abuse@ reaches its pubkey too, and each pubkey once', async () => {
-  const { repo, network, owner, bob, send } = await setup()
-  await repo.putAddress({ domain: 'example.com', localPart: 'abuse', pubkeys: [bob.pubkey], ownerPubkey: owner.pubkey })
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  const { repo, network, admin, bob, send } = await setup()
+  await repo.putAddress({ domain: 'example.com', localPart: 'abuse', pubkeys: [bob.pubkey], createdBy: admin.pubkey })
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
 
   await send(['abuse@example.com', 'bob@example.com'])
 
-  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([bob.pubkey, owner.pubkey])
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([bob.pubkey, admin.pubkey])
 })
 
-test('a disabled abuse@ still reaches the owner, but not its own pubkey', async () => {
-  const { repo, network, owner, bob, send } = await setup()
+test('a disabled abuse@ still reaches the admins, but not its own pubkey', async () => {
+  const { repo, network, admin, bob, send } = await setup()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'abuse',
     pubkeys: [bob.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: admin.pubkey,
     enabled: false,
   })
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
 
   await send(['abuse@example.com'])
 
-  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([owner.pubkey])
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([admin.pubkey])
 })
 
 test('abuse@ goes on to the pubkeys with inbox relays and is kept anyway', async () => {
-  const admin = signer()
-  const { repo, network, owner, send } = await setup({ adminPubkeys: [admin.pubkey] })
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  const [first, second] = [signer(), signer()]
+  const { repo, network, send } = await setup({ admins: [first, second] })
+  network.inboxRelays.set(second.pubkey, ['wss://inbox.second.example/'])
 
   await send(['abuse@example.com'])
 
-  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([owner.pubkey])
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([second.pubkey])
   expect(repo.abuseReports).toHaveLength(1)
 })
 
-test('abuse@ is taken even when nobody it reaches has inbox relays', async () => {
-  const { repo, network, send } = await setup({ adminPubkeys: [signer().pubkey] })
+test.each([
+  ['nobody it reaches has inbox relays', [signer()]],
+  ['the server has no admin', []],
+])('abuse@ is taken even when %s', async (_, admins) => {
+  const { repo, network, send } = await setup({ admins })
 
   const info = await send(['abuse@example.com'])
 
@@ -578,10 +530,8 @@ test('abuse@ is taken even when nobody it reaches has inbox relays', async () =>
   expect(repo.abuseReports).toHaveLength(1)
 })
 
-test('postmaster@ reaches the domain owner and the keys it is declared to, not the admins', async () => {
-  const admin = signer()
-  const { repo, network, owner, domain, bob, send } = await setup({ adminPubkeys: [admin.pubkey] })
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+test('postmaster@ reaches the admins and the keys it is declared to', async () => {
+  const { repo, network, admin, domain, bob, send } = await setup()
   network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
 
   await send(['Postmaster@Example.com'])
@@ -589,29 +539,29 @@ test('postmaster@ reaches the domain owner and the keys it is declared to, not t
     domain: 'example.com',
     localPart: 'postmaster',
     pubkeys: [bob.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: admin.pubkey,
   })
   await send(['postmaster@example.com'])
 
-  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([owner.pubkey, bob.pubkey, owner.pubkey])
-  expect(openWrap(network.published[0].event, owner.sk).seal.pubkey).toBe(domain.bridgePubkey)
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([admin.pubkey, bob.pubkey, admin.pubkey])
+  expect(openWrap(network.published[0].event, admin.sk).seal.pubkey).toBe(domain.bridgePubkey)
   expect(repo.abuseReports).toEqual([])
 })
 
-test('a disabled postmaster@ still reaches the owner, but not its own pubkey', async () => {
-  const { repo, network, owner, bob, send } = await setup()
+test('a disabled postmaster@ still reaches the admins, but not its own pubkey', async () => {
+  const { repo, network, admin, bob, send } = await setup()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'postmaster',
     pubkeys: [bob.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: admin.pubkey,
     enabled: false,
   })
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
 
   await send(['postmaster@example.com'])
 
-  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([owner.pubkey])
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([admin.pubkey])
 })
 
 test('postmaster@ waits for inbox relays like other mail', async () => {
@@ -620,9 +570,17 @@ test('postmaster@ waits for inbox relays like other mail', async () => {
   await expect(send(['postmaster@example.com'])).rejects.toMatchObject({ code: 'EENVELOPE', responseCode: 450 })
 })
 
+test.each(['postmaster@example.com', 'postmaster@mx.example.org'])(
+  '%s is refused with 550 while the server has no admin',
+  async (address) => {
+    const { send } = await setup({ admins: [] })
+
+    await expect(send([address])).rejects.toMatchObject({ code: 'EENVELOPE', responseCode: 550 })
+  },
+)
+
 test('postmaster@ of the server reaches the admins under the server key', async () => {
-  const admin = signer()
-  const { network, serverKey, send } = await setup({ adminPubkeys: [admin.pubkey] })
+  const { network, admin, serverKey, send } = await setup()
   network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
 
   await send(['postmaster@MX.example.org'])
@@ -631,31 +589,20 @@ test('postmaster@ of the server reaches the admins under the server key', async 
   expect(openWrap(network.published[0].event, admin.sk).seal.pubkey).toBe(serverKey.pubkey)
 })
 
-test('postmaster@ of a suspended or released domain is refused like its other addresses', async () => {
-  const { repo, network, owner, send } = await setup()
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
-  await repo.suspendDomain('example.com')
-
-  await expect(send(['postmaster@example.com'])).rejects.toMatchObject({ responseCode: 550 })
-  await repo.unsuspendDomain('example.com')
-  await repo.deleteDomain('example.com', owner.pubkey)
-  await expect(send(['postmaster@example.com'])).rejects.toMatchObject({ responseCode: 550 })
-})
-
 test('a catch-all does not create postmaster@, which exists anyway', async () => {
-  const { repo, network, owner, send } = await setup()
-  await repo.setCatchAll('example.com', owner.pubkey, true)
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  const { repo, network, admin, send } = await setup()
+  await repo.setCatchAll('example.com', admin.pubkey)
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
 
   await send(['postmaster@example.com'])
 
-  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([owner.pubkey])
+  expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([admin.pubkey])
   expect((await repo.listAddresses('example.com')).map((address) => address.localPart)).toEqual(['bob'])
 })
 
 test('a message to abuse@ is kept on the server with its From and Subject decoded', async () => {
-  const { repo, network, owner, send } = await setup()
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  const { repo, network, admin, send } = await setup()
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
   const raw = MESSAGE.replace('Subject: Hello', 'Subject: =?UTF-8?Q?Spam_re=C3=A7u?=')
 
   await send(['abuse@example.com'], raw)
@@ -675,9 +622,9 @@ test('a message to abuse@ is kept on the server with its From and Subject decode
 })
 
 test('an abuse report is kept while the relays refuse it, and once when the sender retries', async () => {
-  const { repo, network, owner, send } = await setup()
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
-  network.down.add('wss://inbox.owner.example/')
+  const { repo, network, admin, send } = await setup()
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
+  network.down.add('wss://inbox.admin.example/')
 
   await expect(send(['abuse@example.com'])).rejects.toMatchObject({ responseCode: 451 })
   expect(repo.abuseReports).toHaveLength(1)
@@ -728,13 +675,13 @@ test('a message above the inline limit is stored on Blossom and referenced from 
 })
 
 test('every recipient references the same blob', async () => {
-  const { repo, network, blobs, domain, bob, send } = await setup()
+  const { repo, network, blobs, bob, send } = await setup()
   const carol = signer()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'carol',
     pubkeys: [carol.pubkey],
-    ownerPubkey: domain.pubkey,
+    createdBy: carol.pubkey,
   })
   network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
 
@@ -748,13 +695,13 @@ test('every recipient references the same blob', async () => {
 })
 
 test('a blob goes to the inbox servers of each recipient, pinned for those that list them', async () => {
-  const { repo, network, blobs, domain, bob, send } = await setup()
+  const { repo, network, blobs, bob, send } = await setup()
   const carol = signer()
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'carol',
     pubkeys: [carol.pubkey],
-    ownerPubkey: domain.pubkey,
+    createdBy: carol.pubkey,
   })
   network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
   network.blossomServers.set(bob.pubkey, ['https://blossom.bob.example'])
@@ -945,8 +892,8 @@ function decryptBlob(bytes: Buffer, rumor: NostrEvent): string {
 // Sends each command once the previous reply is complete and returns every reply, greeting first.
 test('a client a blocklist lists is refused with 554, unless it writes to abuse@ or postmaster@', async () => {
   const listed: DnsblCheck = async (_, zones) => (zones.includes('bl.example') ? 'bl.example' : null)
-  const { network, owner, send, settings } = await setup({ dnsbl: listed })
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  const { network, admin, send, settings } = await setup({ dnsbl: listed })
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
 
   await send(['bob@example.com'])
   await settings.update({ dnsblZones: ['bl.example'] })
@@ -1015,8 +962,8 @@ test('an X-Spam field that came with the message is dropped once the filter chec
 
 test('a complaint to abuse@ gets through the spam filter, marked as spam, with the other recipients', async () => {
   const filter = spamFilter({ Rejected: 'reject' })
-  const { repo, network, owner, bob, send } = await setup({ spamCheck: filter.check })
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  const { repo, network, admin, bob, send } = await setup({ spamCheck: filter.check })
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
 
   await send(['abuse@example.com', 'bob@example.com'], withSubject('Rejected'))
 
@@ -1037,14 +984,14 @@ function pushes(network: FakeRelayNetwork) {
 test('each recipient is notified of its wrap before the wrap is published', async () => {
   const network = new FakeRelayNetwork()
   const push = pushes(network)
-  const { repo, owner, bob, send } = await setup({ network, notify: push.notify })
+  const { repo, admin, bob, send } = await setup({ network, notify: push.notify })
   const carol = signer()
   network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
   await repo.putAddress({
     domain: 'example.com',
     localPart: 'team',
     pubkeys: [bob.pubkey, carol.pubkey],
-    ownerPubkey: owner.pubkey,
+    createdBy: admin.pubkey,
   })
 
   await send(['team@example.com'])
@@ -1077,13 +1024,13 @@ test('mail marked as spam, or dropped, notifies nobody', async () => {
 
 test('mail to postmaster@ gets through the spam filter, marked as spam', async () => {
   const filter = spamFilter({ Rejected: 'reject', Later: 'defer' })
-  const { network, owner, send } = await setup({ spamCheck: filter.check })
-  network.inboxRelays.set(owner.pubkey, ['wss://inbox.owner.example/'])
+  const { network, admin, send } = await setup({ spamCheck: filter.check })
+  network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
 
   await send(['postmaster@example.com'], withSubject('Rejected'))
   await send(['postmaster@example.com'], withSubject('Later'))
 
-  const delivered = network.published.map((entry) => openWrap(entry.event, owner.sk).rumor.content)
+  const delivered = network.published.map((entry) => openWrap(entry.event, admin.sk).rumor.content)
   expect(delivered).toHaveLength(2)
   for (const content of delivered) expect(content).toMatch(/\r\nX-Spam: Yes\r\n/)
 })

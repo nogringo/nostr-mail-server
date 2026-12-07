@@ -1,25 +1,15 @@
 import { useState } from 'react'
 import { useMessages } from '../i18n'
-import type { Address, AddressSettings, Api } from '../lib/api'
+import { type Account, type Address, type AddressSettings, type Api, ApiError } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { AddressForm, AddressRow, type NewAddress, type RandomAddress, type Senders, withoutSender } from './Addresses'
 import { ErrorText } from './ui'
 
-// The addresses this key creates for itself on the domains other keys share. Each one it adds or removes
-// changes the count of its addresses.
-export default function SharedAddresses({
-  api,
-  domains,
-  initial,
-  onCountChange,
-}: {
-  api: Api
-  domains: string[]
-  initial: Address[]
-  onCountChange: (change: number) => void
-}) {
+// The addresses that deliver to this key, and the form to create more on the shared domains.
+export default function YourAddresses({ api, account, npub }: { api: Api; account: Account; npub: string }) {
   const t = useMessages()
-  const [addresses, setAddresses] = useState(initial)
+  const { sharedDomains, givenAddresses } = account
+  const [addresses, setAddresses] = useState(account.addresses)
   const [error, setError] = useState<string | null>(null)
 
   function keep(address: Address) {
@@ -31,14 +21,17 @@ export default function SharedAddresses({
   }
 
   async function add({ domain, localPart, isPrivate }: NewAddress) {
-    const address = await api.putAddress(domain, localPart, { private: isPrivate })
-    if (!addresses.some((other) => other.address === address.address)) onCountChange(1)
-    keep(address)
+    // The server lets an admin change any address, so a name in use would change someone else's settings.
+    if (account.admin) {
+      const { addresses: existing } = await api.listAddresses(domain)
+      if (existing.some((other) => other.localPart === localPart.toLowerCase()))
+        throw new ApiError('address_taken', 409)
+    }
+    keep(await api.putAddress(domain, localPart, { private: isPrivate }))
   }
 
   async function addRandom({ domain, isPrivate }: RandomAddress) {
     keep(await api.addRandomAddress(domain, { private: isPrivate }))
-    onCountChange(1)
   }
 
   function senders(address: Address): Senders {
@@ -75,38 +68,40 @@ export default function SharedAddresses({
     try {
       await api.removeAddress(address.domain, address.localPart)
       setAddresses((list) => list.filter((other) => other.address !== address.address))
-      onCountChange(-1)
     } catch (failure) {
       setError(describeError(failure, t.errors))
     }
   }
 
   return (
-    <section aria-labelledby="shared-addresses" className="mt-14">
-      <h2 id="shared-addresses" className="font-semibold text-xl tracking-tight">
-        {t.sharedAddresses.title}
-      </h2>
-      <p className="mt-1 max-w-xl text-muted text-sm">{t.sharedAddresses.intro}</p>
-      {addresses.length > 0 && (
-        <ul className="mt-3 divide-y divide-rule rounded-lg border border-rule bg-surface">
-          {addresses.map((address) => (
+    <>
+      <ul className="mt-8 divide-y divide-rule rounded-lg border border-rule bg-surface empty:hidden">
+        {addresses.map((address) => {
+          const others = address.pubkeys.length - 1
+          return (
             <AddressRow
               key={address.address}
               address={address.address}
-              deliveredTo={t.common.yourKey}
-              isPrivate={address.private}
+              deliveredTo={others ? t.yourAddresses.withOthers(others) : t.common.yourKey}
+              isPrivate={address.private || others > 0}
               enabled={address.enabled}
-              onTogglePrivacy={() => change(address, { private: !address.private })}
+              onTogglePrivacy={others ? undefined : () => change(address, { private: !address.private })}
               onToggleEnabled={() => change(address, { enabled: !address.enabled })}
               onRemove={() => remove(address)}
               counts={address}
               senders={senders(address)}
             />
-          ))}
-        </ul>
-      )}
+          )
+        })}
+        {givenAddresses.map((address) => (
+          <AddressRow key={address} address={address} deliveredTo={t.yourAddresses.given} />
+        ))}
+        {sharedDomains.map((domain) => (
+          <AddressRow key={domain} address={`${npub}@${domain}`} deliveredTo={t.common.yourKeyReceiveOnly} />
+        ))}
+      </ul>
       <ErrorText>{error}</ErrorText>
-      {domains.length > 0 && <AddressForm domains={domains} onAdd={add} onAddRandom={addRandom} />}
-    </section>
+      {sharedDomains.length > 0 && <AddressForm domains={sharedDomains} onAdd={add} onAddRandom={addRandom} />}
+    </>
   )
 }

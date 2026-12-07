@@ -1,14 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { normalizeDomain } from '../domain.js'
 import { listsTargets, publishEveryDomainLists } from '../lists.js'
 import { parsePubkey } from '../nostr.js'
 import { checkServerRecords } from '../records.js'
 import type { RelayNetwork } from '../relays.js'
 import { parseSettingsChanges, type SettingsStore } from '../settings.js'
-import type { ApiConfig, DnsLookup, DomainRepository, DomainSummary } from '../types.js'
+import type { ApiConfig, DnsLookup, DomainRepository } from '../types.js'
 import { authenticateAdmin } from './auth.js'
-
-type DomainRequest = FastifyRequest<{ Params: { domain: string } }>
+import { presentDomain } from './domains.js'
 
 type KeyRequest = FastifyRequest<{ Params: { pubkey: string } }>
 
@@ -31,17 +29,15 @@ export function registerAdminRoutes(
   app.get('/admin/domains', async (request, reply) => {
     if (authenticateAdmin(request, reply, admins) === null) return reply
 
-    const [domains, suspensions, allowedKeys, abuseReports, serverRecords] = await Promise.all([
-      repo.listAllDomains(),
-      repo.listSuspensions(),
-      repo.listAllowedKeys(),
-      repo.listAbuseReports('admin'),
+    const [domains, blockedKeys, abuseReports, serverRecords] = await Promise.all([
+      repo.listDomains(),
+      repo.listBlockedKeys(),
+      repo.listAbuseReports(),
       checkServerRecords(config, dns),
     ])
     return reply.send({
-      domains: domains.map(present),
-      suspensions,
-      allowedKeys,
+      domains: domains.map((domain) => ({ ...presentDomain(domain, config), addressCount: domain.addressCount })),
+      blockedKeys,
       settings: settings.current,
       abuseReports,
       serverRecords,
@@ -69,68 +65,31 @@ export function registerAdminRoutes(
     return reply.send({ settings: after })
   })
 
-  app.put('/admin/domains/:domain/suspension', async (request: DomainRequest, reply) => {
-    const admin = authenticateAdmin(request, reply, admins)
-    if (admin === null) return reply
-
-    const name = normalizeDomain(request.params.domain)
-    if (!name) return reply.code(400).send({ error: 'invalid_domain' })
-
-    const existing = await repo.findSuspension(name)
-    const suspension = await repo.suspendDomain(name)
-    if (!existing) request.log.info({ domain: name, admin }, 'Suspended a domain')
-    return reply.code(existing ? 200 : 201).send({ suspension })
-  })
-
-  app.delete('/admin/domains/:domain/suspension', async (request: DomainRequest, reply) => {
-    const admin = authenticateAdmin(request, reply, admins)
-    if (admin === null) return reply
-
-    const name = normalizeDomain(request.params.domain)
-    if (!name || !(await repo.unsuspendDomain(name))) return reply.code(404).send({ error: 'suspension_not_found' })
-
-    request.log.info({ domain: name, admin }, 'Lifted the suspension of a domain')
-    return reply.code(204).send()
-  })
-
   // The path takes an npub or a hex key.
-  app.put('/admin/allowed-keys/:pubkey', async (request: KeyRequest, reply) => {
+  app.put('/admin/blocked-keys/:pubkey', async (request: KeyRequest, reply) => {
     const admin = authenticateAdmin(request, reply, admins)
     if (admin === null) return reply
 
     const pubkey = parsePubkey(request.params.pubkey)
     if (!pubkey) return reply.code(400).send({ error: 'invalid_pubkey' })
+    if (admins.includes(pubkey)) return reply.code(400).send({ error: 'admin_key' })
 
-    const existing = await repo.isAllowedKey(pubkey)
-    const allowedKey = await repo.allowKey(pubkey)
-    if (!existing) request.log.info({ pubkey, admin }, 'Allowed a key to connect domains')
-    return reply.code(existing ? 200 : 201).send({ allowedKey })
+    const existing = await repo.isBlockedKey(pubkey)
+    const blockedKey = await repo.blockKey(pubkey)
+    if (!existing) request.log.info({ pubkey, admin }, 'Blocked a key')
+    return reply.code(existing ? 200 : 201).send({ blockedKey })
   })
 
-  app.delete('/admin/allowed-keys/:pubkey', async (request: KeyRequest, reply) => {
+  app.delete('/admin/blocked-keys/:pubkey', async (request: KeyRequest, reply) => {
     const admin = authenticateAdmin(request, reply, admins)
     if (admin === null) return reply
 
     const pubkey = parsePubkey(request.params.pubkey)
-    if (!pubkey || !(await repo.disallowKey(pubkey))) return reply.code(404).send({ error: 'allowed_key_not_found' })
+    if (!pubkey || !(await repo.unblockKey(pubkey))) return reply.code(404).send({ error: 'blocked_key_not_found' })
 
-    request.log.info({ pubkey, admin }, 'Took back the right of a key to connect domains')
+    request.log.info({ pubkey, admin }, 'Unblocked a key')
     return reply.code(204).send()
   })
-}
-
-// The private keys never leave the server.
-function present(domain: DomainSummary) {
-  return {
-    domain: domain.domain,
-    pubkey: domain.pubkey,
-    verifiedAt: domain.verifiedAt,
-    checkedAt: domain.checkedAt,
-    createdAt: domain.createdAt,
-    shared: domain.shared,
-    addressCount: domain.addressCount,
-    checks: domain.checks,
-  }
 }
 
 function sameUrls(left: string[], right: string[]): boolean {

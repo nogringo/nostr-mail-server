@@ -146,10 +146,8 @@ test('reads the nsec of the domain key and replaces it', async () => {
 test('loads the overview of the server for an admin', async () => {
   const overview = {
     domains: [],
-    suspensions: [],
-    allowedKeys: [],
+    blockedKeys: [],
     settings: {
-      openRegistration: false,
       maxMessageBytes: 26214400,
       blossomServers: [],
       indexerRelays: [],
@@ -165,49 +163,33 @@ test('loads the overview of the server for an admin', async () => {
   expect(requests[0].init.method).toBe('GET')
 })
 
-test('suspends a domain and lifts its suspension', async () => {
-  const suspension = { domain: 'example.com', suspendedAt: '' }
+test('blocks a key by its npub and unblocks it by its hex', async () => {
+  const blockedKey = { pubkey: 'a'.repeat(64), blockedAt: '' }
   const { api, requests } = recordingApi(() =>
-    requests.length === 1 ? Response.json({ suspension }, { status: 201 }) : new Response(null, { status: 204 }),
+    requests.length === 1 ? Response.json({ blockedKey }, { status: 201 }) : new Response(null, { status: 204 }),
   )
 
-  expect(await api.suspendDomain('example.com')).toEqual(suspension)
-  await api.liftSuspension('example.com')
+  expect(await api.blockKey('npub1abc')).toEqual(blockedKey)
+  await api.unblockKey(blockedKey.pubkey)
 
   expect(requests.map(({ url, init }) => [init.method, url])).toEqual([
-    ['PUT', `${ORIGIN}/admin/domains/example.com/suspension`],
-    ['DELETE', `${ORIGIN}/admin/domains/example.com/suspension`],
-  ])
-})
-
-test('allows a key by its npub and takes it back by its hex', async () => {
-  const allowedKey = { pubkey: 'a'.repeat(64), allowedAt: '' }
-  const { api, requests } = recordingApi(() =>
-    requests.length === 1 ? Response.json({ allowedKey }, { status: 201 }) : new Response(null, { status: 204 }),
-  )
-
-  expect(await api.allowKey('npub1abc')).toEqual(allowedKey)
-  await api.disallowKey(allowedKey.pubkey)
-
-  expect(requests.map(({ url, init }) => [init.method, url])).toEqual([
-    ['PUT', `${ORIGIN}/admin/allowed-keys/npub1abc`],
-    ['DELETE', `${ORIGIN}/admin/allowed-keys/${'a'.repeat(64)}`],
+    ['PUT', `${ORIGIN}/admin/blocked-keys/npub1abc`],
+    ['DELETE', `${ORIGIN}/admin/blocked-keys/${'a'.repeat(64)}`],
   ])
 })
 
 test('sends only the settings that change', async () => {
   const settings = {
-    openRegistration: true,
     maxMessageBytes: 1,
     blossomServers: [],
     indexerRelays: [],
   }
   const { api, requests } = recordingApi(() => Response.json({ settings }))
 
-  expect(await api.updateSettings({ openRegistration: true })).toEqual(settings)
+  expect(await api.updateSettings({ maxMessageBytes: 1 })).toEqual(settings)
 
   expect(requests.map(({ url, init }) => [init.method, url, init.body])).toEqual([
-    ['PATCH', `${ORIGIN}/admin/settings`, '{"openRegistration":true}'],
+    ['PATCH', `${ORIGIN}/admin/settings`, '{"maxMessageBytes":1}'],
   ])
 })
 
@@ -215,45 +197,44 @@ test('reads the message of an abuse report as it was received', async () => {
   const message = 'Subject: Spam\r\n\r\nHello\r\n'
   const { api, requests } = recordingApi(() => new Response(message, { headers: { 'content-type': 'message/rfc822' } }))
 
-  expect(await (await api.abuseMessage('example.com', 3)).text()).toBe(message)
-  expect(await (await api.adminAbuseMessage(4)).text()).toBe(message)
-  expect(requests.map((request) => request.url)).toEqual([
-    `${ORIGIN}/domains/example.com/abuse-reports/3`,
-    `${ORIGIN}/admin/abuse-reports/4`,
-  ])
+  expect(await (await api.abuseMessage(4)).text()).toBe(message)
+  expect(requests.map((request) => request.url)).toEqual([`${ORIGIN}/admin/abuse-reports/4`])
 })
 
 test('turns an error answer to a message read into an ApiError', async () => {
   const { api } = recordingApi(() => Response.json({ error: 'abuse_report_not_found' }, { status: 404 }))
 
-  await expect(api.adminAbuseMessage(9)).rejects.toMatchObject({ code: 'abuse_report_not_found', status: 404 })
+  await expect(api.abuseMessage(9)).rejects.toMatchObject({ code: 'abuse_report_not_found', status: 404 })
 })
 
-test('deletes an abuse report as the owner or as an admin', async () => {
+test('deletes an abuse report', async () => {
   const { api, requests } = recordingApi(() => new Response(null, { status: 204 }))
 
-  await api.deleteAbuseReport('example.com', 3)
-  await api.adminDeleteAbuseReport(4)
+  await api.deleteAbuseReport(4)
 
-  expect(requests.map(({ url, init }) => [init.method, url])).toEqual([
-    ['DELETE', `${ORIGIN}/domains/example.com/abuse-reports/3`],
-    ['DELETE', `${ORIGIN}/admin/abuse-reports/4`],
+  expect(requests.map(({ url, init }) => [init.method, url])).toEqual([['DELETE', `${ORIGIN}/admin/abuse-reports/4`]])
+})
+
+test('gives the catch-all to a key and turns it off', async () => {
+  const { api, requests } = recordingApi(() => Response.json({ domain: { domain: 'example.com' } }))
+
+  await api.setCatchAll('example.com', 'npub1abc')
+  await api.setCatchAll('example.com', null)
+
+  expect(requests.map(({ url, init }) => [init.method, url, init.body])).toEqual([
+    ['PUT', `${ORIGIN}/domains/example.com/catch-all`, '{"pubkey":"npub1abc"}'],
+    ['PUT', `${ORIGIN}/domains/example.com/catch-all`, '{"pubkey":null}'],
   ])
 })
 
-test('turns the catch-all on and lets deleted addresses be created again', async () => {
-  const { api, requests } = recordingApi(() =>
-    requests.length === 1 ? Response.json({ domain: { domain: 'example.com' } }) : new Response(null, { status: 204 }),
-  )
+test('lets deleted addresses be created again', async () => {
+  const { api, requests } = recordingApi(() => new Response(null, { status: 204 }))
 
-  await api.setCatchAll('example.com', true)
   await api.allowDeletedAddresses('example.com', 'you+news')
   await api.allowDeletedAddresses('example.com')
 
   expect(requests.map(({ url, init }) => [init.method, url])).toEqual([
-    ['PUT', `${ORIGIN}/domains/example.com/catch-all`],
     ['DELETE', `${ORIGIN}/domains/example.com/deleted-addresses/you%2Bnews`],
     ['DELETE', `${ORIGIN}/domains/example.com/deleted-addresses`],
   ])
-  expect(requests[0].init.body).toBe('{"catchAll":true}')
 })

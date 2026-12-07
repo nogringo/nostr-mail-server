@@ -11,7 +11,7 @@ export interface AppConfig {
   dkimSelector: string
   dnsServers: string[]
   tls: TlsFiles | null
-  // Hex pubkeys allowed to see every domain of the server.
+  // Hex pubkeys that connect and manage the domains of the server.
   adminPubkeys: string[]
   // The Rspamd worker that checks the mail received, or null to check none.
   rspamdUrl: string | null
@@ -39,7 +39,7 @@ export type DomainConfig = Pick<AppConfig, 'mxHost' | 'spfInclude' | 'publicIpv4
 
 export type ApiConfig = DomainConfig & Pick<AppConfig, 'adminPubkeys' | 'nostrHost' | 'relayUrl' | 'blossomUrl'>
 
-export type RecordId = 'ownership' | 'mx' | 'nip05' | 'spf' | 'dkim' | 'dmarc'
+export type RecordId = 'mx' | 'nip05' | 'spf' | 'dkim' | 'dmarc'
 
 export type CheckStatus = 'ok' | 'missing' | 'mismatch' | 'error'
 
@@ -50,7 +50,7 @@ export interface RecordCheck {
 
 export type DomainChecks = Record<RecordId, RecordCheck>
 
-// A DNS record to publish, or the NIP-05 entry the owner's website lists.
+// A DNS record to publish, or the NIP-05 entry the domain's own website lists.
 export interface DnsRecord {
   id: RecordId
   type: 'MX' | 'TXT' | 'A' | 'NIP-05'
@@ -71,8 +71,6 @@ export interface ServerRecord {
 
 export interface Domain {
   domain: string
-  pubkey: string
-  verificationToken: string
   dkimSelector: string
   dkimPublicKey: string
   dkimPrivateKey: string
@@ -84,42 +82,34 @@ export interface Domain {
   nip05: Nip05Host
   // Any key may create addresses on it for itself.
   shared: boolean
-  // Mail to an address it does not know creates that address for the owner.
-  catchAll: boolean
+  // Mail to an address it does not know creates that address for this key, or is refused when null.
+  catchAllPubkey: string | null
   checks: DomainChecks | null
   checkedAt: string | null
-  verifiedAt: string | null
   createdAt: string
 }
 
 // Who serves https://<domain>/.well-known/nostr.json: this server, which the
-// domain's A record points to, or the owner's own website.
+// domain's A record points to, or the domain's own website.
 export type Nip05Host = 'server' | 'owner'
 
 export type DomainSummary = Domain & {
-  // The addresses its claim declared.
   addressCount: number
 }
 
-export interface Suspension {
-  domain: string
-  suspendedAt: string
-}
-
-export interface AllowedKey {
+// A key that sends no mail and creates no address. It still receives.
+export interface BlockedKey {
   pubkey: string
-  allowedAt: string
+  blockedAt: string
 }
 
 // What the admins change from the /admin page.
 export interface ServerSettings {
-  // Any key may claim a domain, not only the admins and the allowed keys.
-  openRegistration: boolean
   // Largest message received over SMTP, and largest blob read to send one.
   maxMessageBytes: number
   // Largest size of the blobs the server holds together, past which uploads are refused.
   maxBlobStorageBytes: number
-  // Given to new claims for their large mail, and used by the server key.
+  // Given to new domains for their large mail, and used by the server key.
   blossomServers: string[]
   // Where the lists of other keys are looked up, and those of the domain keys published.
   indexerRelays: string[]
@@ -128,18 +118,12 @@ export interface ServerSettings {
   quotas: Quotas
 }
 
-// What a key may do, null for no limit.
+// What the keys of the users may do, null for no limit. The admins have none.
 export interface Quotas {
-  // Addresses it holds on every domain: those it created by hand, and those the catch-all of its domains created.
-  addresses: number | null
-  // Addresses it creates in an hour, deleted since or not.
+  // Addresses a key creates in an hour, or the catch-all of a domain does, deleted since or not.
   addressesPerHour: number | null
-  // Domains it claimed whose ownership record is not found yet.
-  pendingDomains: number | null
-  // Recipients each of its domains sends mail to in a day.
+  // Recipients a domain sends mail to in a day, whoever sends from it.
   recipientsPerDay: number | null
-  // Keys one of its addresses delivers to.
-  keysPerAddress: number | null
   // Addresses created in an hour from one IP address, by every key together, deleted since or not.
   addressesPerIpPerHour: number | null
   // Recipients of the mail sent in an hour from one IP address, by every key together.
@@ -161,8 +145,6 @@ export type StoredSettings = ServerSettings & {
 export type NewDomain = Pick<
   Domain,
   | 'domain'
-  | 'pubkey'
-  | 'verificationToken'
   | 'dkimSelector'
   | 'dkimPublicKey'
   | 'dkimPrivateKey'
@@ -176,9 +158,7 @@ export interface Address {
   localPart: string
   // Each one gets the mail and sends from the address. NIP-05 serves the key of an address with only one.
   pubkeys: string[]
-  // The verified owner of the domain, whose claim the address goes away with.
-  ownerPubkey: string
-  // Who manages it besides the owner: the owner, or the key that created it on a shared domain.
+  // Who manages it besides the admins.
   createdBy: string
   // NIP-05 does not serve it: mail still reaches the pubkeys, which nobody can look up.
   private: boolean
@@ -195,11 +175,11 @@ export interface Address {
 
 export type MailCount = 'received' | 'blocked' | 'sent'
 
-// Public, enabled and created by the owner unless said otherwise.
-export type NewAddress = Pick<Address, 'domain' | 'localPart' | 'pubkeys' | 'ownerPubkey'> &
-  Partial<Pick<Address, 'createdBy' | 'private' | 'enabled'>>
+// Public and enabled unless said otherwise.
+export type NewAddress = Pick<Address, 'domain' | 'localPart' | 'pubkeys' | 'createdBy'> &
+  Partial<Pick<Address, 'private' | 'enabled'>>
 
-// Nothing creates it again until the owner of the domain allows it.
+// Nothing creates it again until an admin allows it.
 export interface DeletedAddress {
   domain: string
   localPart: string
@@ -245,10 +225,6 @@ export type NewAbuseReport = Pick<AbuseReport, 'domain' | 'mailFrom' | 'from' | 
   message: Buffer
 }
 
-// The admins read the reports of every domain, the owner of a domain those received since its claim was
-// verified. Each deletes a report for itself only.
-export type AbuseReader = 'admin' | { domain: string; since: string }
-
 export interface KeyPair {
   pubkey: string
   privateKey: string
@@ -259,44 +235,27 @@ export type RecipientOutcome =
   | { status: 'pending'; response: string; nextAttemptAt: Date }
 
 export interface DomainRepository {
-  findDomain(domain: string, pubkey: string): Promise<Domain | null>
-  // The verified lookups leave the suspended domains out: nothing is served for them.
-  findVerifiedDomain(domain: string): Promise<Domain | null>
-  findVerifiedDomainByBridgePubkey(bridgePubkey: string): Promise<Domain | null>
-  // The verified claim, also while the domain is suspended: only its abuse@ is served then.
-  findOwnedDomain(domain: string): Promise<Domain | null>
-  // Whether a claim on the domain was ever verified, released since or not.
+  findDomain(domain: string): Promise<Domain | null>
+  findDomainByBridgePubkey(bridgePubkey: string): Promise<Domain | null>
+  // Whether the domain was ever connected, removed since or not.
   hasServedDomain(domain: string): Promise<boolean>
-  listVerifiedDomains(): Promise<Domain[]>
-  listDomains(pubkey: string): Promise<Domain[]>
-  // Every claim of every key, verified or not.
-  listAllDomains(): Promise<DomainSummary[]>
-  // Returns the existing claim when this pubkey already claimed the domain.
+  listDomains(): Promise<DomainSummary[]>
+  // Returns the existing domain when it is already connected.
   createDomain(input: NewDomain): Promise<Domain>
-  // A verified claim becomes the domain's owner: the other claims on it, and their addresses, are dropped.
-  // The domain is then served for good.
-  recordChecks(domain: string, pubkey: string, checks: DomainChecks, verified: boolean): Promise<Domain | null>
-  setNip05Host(domain: string, pubkey: string, nip05: Nip05Host): Promise<Domain | null>
-  setShared(domain: string, pubkey: string, shared: boolean): Promise<Domain | null>
-  setCatchAll(domain: string, pubkey: string, catchAll: boolean): Promise<Domain | null>
-  // The shared domains in service.
+  recordChecks(domain: string, checks: DomainChecks): Promise<Domain | null>
+  setNip05Host(domain: string, nip05: Nip05Host): Promise<Domain | null>
+  setShared(domain: string, shared: boolean): Promise<Domain | null>
+  setCatchAll(domain: string, pubkey: string | null): Promise<Domain | null>
   listSharedDomains(): Promise<string[]>
-  // Also drops the addresses the claim declared.
-  deleteDomain(domain: string, pubkey: string): Promise<boolean>
-  // Whether a claim on any domain has this key.
-  hasBridgeKey(bridgePubkey: string): Promise<boolean>
+  // Also drops its addresses and the mail it has to send.
+  deleteDomain(domain: string): Promise<boolean>
   // Also drops the outbound mail wrapped to the old key, since nothing opens it any more.
-  replaceBridgeKey(domain: string, pubkey: string, bridgeKey: KeyPair): Promise<Domain | null>
-  listSuspensions(): Promise<Suspension[]>
-  findSuspension(domain: string): Promise<Suspension | null>
-  // Returns the existing suspension when the domain is already suspended.
-  suspendDomain(domain: string): Promise<Suspension>
-  unsuspendDomain(domain: string): Promise<boolean>
-  listAllowedKeys(): Promise<AllowedKey[]>
-  isAllowedKey(pubkey: string): Promise<boolean>
-  // Returns the existing entry when the key is already allowed.
-  allowKey(pubkey: string): Promise<AllowedKey>
-  disallowKey(pubkey: string): Promise<boolean>
+  replaceBridgeKey(domain: string, bridgeKey: KeyPair): Promise<Domain | null>
+  listBlockedKeys(): Promise<BlockedKey[]>
+  isBlockedKey(pubkey: string): Promise<boolean>
+  // Returns the existing entry when the key is already blocked.
+  blockKey(pubkey: string): Promise<BlockedKey>
+  unblockKey(pubkey: string): Promise<boolean>
   addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void>
   // What the subject used of the quota since then.
   countQuotaUsage(quota: PeriodQuota, subject: string, since: Date): Promise<number>
@@ -305,18 +264,16 @@ export interface DomainRepository {
   updateSettings(settings: StoredSettings): Promise<void>
   listAddresses(domain: string): Promise<Address[]>
   findAddress(domain: string, localPart: string): Promise<Address | null>
-  // The addresses a key created on the domains of other keys.
-  listCreatedAddresses(createdBy: string): Promise<Address[]>
-  // The addresses a key created, on its domains and on those of other keys.
-  countCreatedAddresses(createdBy: string): Promise<number>
+  // The addresses that deliver to a key, on every domain.
+  listKeyAddresses(pubkey: string): Promise<Address[]>
   // Creates the address, or gives an existing one the new pubkeys, privacy and state. An address given other
   // pubkeys is managed by `createdBy` from then on, one that keeps its pubkeys by the same key.
   putAddress(input: NewAddress): Promise<Address>
   // Creates the address, or changes the privacy and state of one the same key created. Returns null when it is
   // another key's.
-  putCreatedAddress(input: NewAddress & { createdBy: string }): Promise<Address | null>
-  // Creates the address for the owner of the domain, private. Returns false when it exists or was deleted.
-  createCatchAllAddress(domain: Domain, localPart: string): Promise<boolean>
+  putCreatedAddress(input: NewAddress): Promise<Address | null>
+  // Creates the address for this key, private. Returns false when it exists or was deleted.
+  createCatchAllAddress(domain: string, localPart: string, pubkey: string): Promise<boolean>
   // With `createdBy`, only an address that key created. The address is kept among the deleted ones.
   deleteAddress(domain: string, localPart: string, createdBy?: string): Promise<boolean>
   listDeletedAddresses(domain: string): Promise<DeletedAddress[]>
@@ -355,10 +312,10 @@ export interface DomainRepository {
   pruneBlobs(before: Date): Promise<number>
   // Does nothing when the domain already has this message.
   addAbuseReport(input: NewAbuseReport): Promise<void>
-  // Newest first, without those the reader deleted.
-  listAbuseReports(reader: AbuseReader): Promise<AbuseReport[]>
-  findAbuseMessage(id: number, reader: AbuseReader): Promise<Buffer | null>
-  deleteAbuseReport(id: number, reader: AbuseReader): Promise<boolean>
+  // Newest first.
+  listAbuseReports(): Promise<AbuseReport[]>
+  findAbuseMessage(id: number): Promise<Buffer | null>
+  deleteAbuseReport(id: number): Promise<boolean>
   // Stores `generated` as the server's key unless it already has one, and returns the stored key.
   findOrCreateServerKey(generated: KeyPair): Promise<KeyPair>
 }

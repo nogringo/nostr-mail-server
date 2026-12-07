@@ -1,5 +1,6 @@
 import Fastify, { type FastifyError, type FastifyRequest } from 'fastify'
 import { registerAbuseRoutes } from './handlers/abuse.js'
+import { registerAccountRoutes } from './handlers/account.js'
 import { registerAddressRoutes } from './handlers/addresses.js'
 import { registerAdminRoutes } from './handlers/admin.js'
 import { hashJsonBodies } from './handlers/auth.js'
@@ -43,8 +44,9 @@ export function buildApp(
 
   hashJsonBodies(app)
   app.get('/healthz', async () => 'ok')
-  registerDomainRoutes(app, repo, { config, dns, nip05Lookup, relays, settings, quotas })
-  registerAddressRoutes(app, repo, quotas)
+  registerDomainRoutes(app, repo, { config, dns, nip05Lookup, relays, settings })
+  registerAccountRoutes(app, repo, { admins: config.adminPubkeys, quotas })
+  registerAddressRoutes(app, repo, { admins: config.adminPubkeys, quotas })
   registerNip05Routes(app, repo)
   registerCertificateRoutes(app, repo)
   registerAdminRoutes(app, repo, { config, dns, relays, settings })

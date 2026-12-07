@@ -14,28 +14,18 @@ import type {
   ServerRecord,
 } from './types.js'
 
-export const OWNERSHIP_LABEL = '_nostr-mail'
-export const OWNERSHIP_PREFIX = 'nostr-mail-verification='
-
 type RecordsConfig = Pick<DomainConfig, 'mxHost' | 'spfInclude' | 'publicIpv4'>
 type ServerRecordsConfig = RecordsConfig & Pick<ApiConfig, 'nostrHost'>
 
 // Reserved by RFC 6761, so it never names a real domain.
 const CONNECTED_DOMAIN = 'connected-domain.invalid'
 
-// The records a domain needs: ownership proves the claim, MX receives mail,
-// NIP-05 lets clients find its addresses and _smtp key, SPF and DKIM let it
-// send. DMARC is recommended rather than required.
+// The records a domain needs: MX receives mail, NIP-05 lets clients find its
+// addresses and _smtp key, SPF and DKIM let it send. DMARC is recommended
+// rather than required.
 export function expectedRecords(domain: Domain, config: RecordsConfig): DnsRecord[] {
   const name = domain.domain
   return [
-    {
-      id: 'ownership',
-      type: 'TXT',
-      name: `${OWNERSHIP_LABEL}.${name}`,
-      value: OWNERSHIP_PREFIX + domain.verificationToken,
-      required: true,
-    },
     { id: 'mx', type: 'MX', name, value: config.mxHost, priority: 10, required: true },
     domain.nip05 === 'server'
       ? { id: 'nip05', type: 'A', name, value: config.publicIpv4, required: true }
@@ -60,15 +50,7 @@ export async function checkRecords(
 ): Promise<DomainChecks> {
   const name = domain.domain
 
-  const [ownership, mx, nip05, spf, dkim, dmarc] = await Promise.all([
-    settle(async () => {
-      const found = await dns.txt(`${OWNERSHIP_LABEL}.${name}`)
-      const expected = OWNERSHIP_PREFIX + domain.verificationToken
-      return verdict(
-        found,
-        found.some((value) => value.trim() === expected),
-      )
-    }),
+  const [mx, nip05, spf, dkim, dmarc] = await Promise.all([
     settle(async () => {
       const records = await dns.mx(name)
       const found = records.map((record) => `${record.priority} ${normalizeHostname(record.exchange)}`)
@@ -98,7 +80,7 @@ export async function checkRecords(
     }),
   ])
 
-  return { ownership, mx, nip05, spf, dkim, dmarc }
+  return { mx, nip05, spf, dkim, dmarc }
 }
 
 // What the server needs to receive and send for the connected domains: their MX

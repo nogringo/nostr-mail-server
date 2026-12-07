@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { npubEncode } from 'nostr-tools/nip19'
 import { finalizeEvent } from 'nostr-tools/pure'
 import { hexToBytes } from 'nostr-tools/utils'
 import { expect, test, vi } from 'vitest'
@@ -166,7 +165,7 @@ test('an upload takes a fresh kind 24242 event for an upload, to this server, of
 
 test('an upload with p tags pins the blob for domain keys of this server instead of its signer', async () => {
   const { repo, app } = await setup()
-  const domain = await sendingDomain(repo, 'example.com', signer().pubkey)
+  const domain = await sendingDomain(repo, 'example.com')
   const sender = signer()
   const data = randomBytes(256)
   const sha256 = sha256Of(data)
@@ -196,7 +195,7 @@ test('an upload with p tags pins the blob for domain keys of this server instead
 
 test('HEAD /upload answers as the upload would, before the blob is sent', async () => {
   const { repo, app } = await setup()
-  const domain = await sendingDomain(repo, 'example.com', signer().pubkey)
+  const domain = await sendingDomain(repo, 'example.com')
   const sha256 = 'a'.repeat(64)
   const ask = (headers: Record<string, string>, tags = verbTags('upload', sha256)) =>
     app.inject({ method: 'HEAD', url: '/upload', headers: { authorization: auth(tags), ...headers } })
@@ -218,8 +217,8 @@ test('HEAD /upload answers as the upload would, before the blob is sent', async 
 
 test('a key that pins a blob pins it for domain keys, and reads its own pin', async () => {
   const { repo, app } = await setup()
-  const first = await sendingDomain(repo, 'example.com', signer().pubkey)
-  const second = await sendingDomain(repo, 'example.org', signer().pubkey)
+  const first = await sendingDomain(repo, 'example.com')
+  const second = await sendingDomain(repo, 'example.org')
   const sender = signer()
   const data = randomBytes(128)
   const sha256 = sha256Of(data)
@@ -257,7 +256,7 @@ test('a key that pins a blob pins it for domain keys, and reads its own pin', as
 
 test('a delete removes the pin of its signer alone, and the blob goes with its last pin', async () => {
   const { repo, app } = await setup()
-  const domain = await sendingDomain(repo, 'example.com', signer().pubkey)
+  const domain = await sendingDomain(repo, 'example.com')
   const sender = signer()
   const data = randomBytes(128)
   const sha256 = sha256Of(data)
@@ -283,7 +282,7 @@ test('a delete removes the pin of its signer alone, and the blob goes with its l
 
 test('a blob an email waits for stays once its last pin is removed', async () => {
   const { repo, app } = await setup()
-  const domain = await sendingDomain(repo, 'example.com', signer().pubkey)
+  const domain = await sendingDomain(repo, 'example.com')
   const alice = signer()
   const data = randomBytes(128)
   const sha256 = sha256Of(data)
@@ -367,10 +366,9 @@ test('a browser may ask before a request, and learns the methods of each endpoin
 
 test('an email waiting for its blob goes out as soon as the blob is uploaded', async () => {
   const { repo, app, outbox, transport } = await setup()
-  const domain = await sendingDomain(repo, 'example.com', signer().pubkey)
   const alice = signer()
-  const mailFrom = `${npubEncode(alice.pubkey)}@example.com`
-  const blob = encryptBlob(Buffer.from(`From: ${mailFrom}\nSubject: Big\n\nA large email\n`))
+  const domain = await sendingDomain(repo, 'example.com', alice.pubkey)
+  const blob = encryptBlob(Buffer.from('From: alice@example.com\nSubject: Big\n\nA large email\n'))
   const wrap = outboundWrap(alice, domain.bridgePubkey, {
     content: '',
     tags: [

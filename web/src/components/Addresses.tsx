@@ -114,7 +114,7 @@ export default function Addresses({ domain, api, ownPubkey }: Props) {
     <div>
       <p className="text-muted text-sm">{t.addresses.intro}</p>
       <ul className="mt-3 divide-y divide-rule rounded-lg border border-rule bg-surface">
-        <AddressRow address={`${ownNpub}@${domain}`} deliveredTo={t.common.yourKeyAlwaysAvailable} />
+        <AddressRow address={`${ownNpub}@${domain}`} deliveredTo={t.common.yourKeyReceiveOnly} />
         {addresses.map((address) => {
           const several = address.pubkeys.length > 1
           return (

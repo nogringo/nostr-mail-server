@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
-import { npubEncode } from 'nostr-tools/nip19'
 import type { NostrEvent } from 'nostr-tools/pure'
 import { expect, test, vi } from 'vitest'
 import { encryptBlob } from '../src/blossom.js'
 import type { DeliveryResult, MailTransport } from '../src/delivery.js'
 import { checkWrapDate, Outbox, RateLimited } from '../src/outbox.js'
 import {
+  connectDomain,
   domainConfig,
   FakeBlobStore,
   FakeRelayNetwork,
@@ -15,7 +15,6 @@ import {
   sendingDomain,
   settingsStore,
   signer,
-  verifyDomain,
 } from './helpers.js'
 
 const DOMAIN_SERVER = 'https://blossom.example.org'
@@ -51,8 +50,8 @@ async function setup() {
   const logger = { info: (_: object, message: string) => logs.push(message), error: () => {} }
   const settings = settingsStore(repo, { blossomServers: [DOMAIN_SERVER] })
   const outbox = new Outbox(repo, network, blobs, transport, settings, domainConfig.mxHost, logger)
-  const domain = await sendingDomain(repo, 'example.com', signer().pubkey)
   const alice = signer()
+  const domain = await sendingDomain(repo, 'example.com', alice.pubkey)
 
   // Receives the wrap as the relay does, then delivers what is due.
   const receive = async (wrap: NostrEvent) => {
@@ -88,24 +87,23 @@ test('a wrap that fails to be checked is taken when it comes again', async () =>
   expect(transport.sent).toHaveLength(1)
 })
 
-test('the queued mail of a domain suspended since fails', async () => {
+test('the queued mail of a key blocked since fails', async () => {
   const { repo, transport, outbox, alice, domain, receive } = await setup()
   transport.answers.set('bob@remote.example', { status: 'deferred', response: '451 4.7.1 Greylisted' })
   const wrap = outboundWrap(alice, domain.bridgePubkey)
   await receive(wrap)
 
-  await repo.suspendDomain('example.com')
+  await repo.blockKey(alice.pubkey)
   const bob = repo.outbound.get(wrap.id)?.recipients.get('bob@remote.example')
   if (bob) bob.nextAttemptAt = new Date(Date.now() - 1000)
   await outbox.deliverDue()
 
   expect(transport.sent).toHaveLength(1)
-  expect(bob).toMatchObject({ status: 'failed', attempts: 2 })
+  expect(bob).toMatchObject({ status: 'failed', attempts: 2, response: 'This key is blocked on this server' })
 })
 
 test('a wrap from an address of the sender goes out DKIM signed, one transaction per recipient domain', async () => {
   const { repo, transport, alice, domain, receive } = await setup()
-  const mailFrom = `${npubEncode(alice.pubkey)}@example.com`
   const wrap = outboundWrap(alice, domain.bridgePubkey, {
     rcptTo: ['bob@remote.example', 'carol@remote.example', 'dave@other.example'],
   })
@@ -117,10 +115,10 @@ test('a wrap from an address of the sender goes out DKIM signed, one transaction
     ['other.example', ['dave@other.example']],
   ])
   const [{ mailFrom: envelopeFrom, message }] = transport.sent
-  expect(envelopeFrom).toBe(mailFrom)
+  expect(envelopeFrom).toBe('alice@example.com')
   expect(message).toMatch(/^DKIM-Signature: [\s\S]*\bd=example\.com;[\s\S]*\bs=nostrmail;/)
   expect(message).toContain(
-    `\r\nFrom: Alice <${mailFrom}>\r\nTo: bob@remote.example\r\nSubject: Hi\r\n\r\nHello Bob\r\n`,
+    '\r\nFrom: Alice <alice@example.com>\r\nTo: bob@remote.example\r\nSubject: Hi\r\n\r\nHello Bob\r\n',
   )
 
   const stored = repo.outbound.get(wrap.id)
@@ -155,6 +153,12 @@ test('one IP address sends mail to so many recipients an hour, every key togethe
     const { repo, transport, outbox, alice, domain, settings } = await setup()
     await settings.update({ quotas: { recipientsPerIpPerHour: 3 } })
     const bob = signer()
+    await repo.putAddress({
+      domain: 'example.com',
+      localPart: 'alice',
+      pubkeys: [alice.pubkey, bob.pubkey],
+      createdBy: alice.pubkey,
+    })
     const to = (count: number) => Array.from({ length: count }, (_, index) => `r${index}@remote.example`)
     const over = outboundWrap(bob, domain.bridgePubkey, { rcptTo: to(2) })
     const tooMany = outboundWrap(bob, domain.bridgePubkey, { rcptTo: to(4) })
@@ -184,18 +188,9 @@ test('one IP address sends mail to so many recipients an hour, every key togethe
   }
 })
 
-test('a named address declared for the sender can send, and counts the mail it sends', async () => {
+test('an address counts the mail it sends, once each', async () => {
   const { repo, transport, alice, domain, receive } = await setup()
-  await repo.putAddress({
-    domain: 'example.com',
-    localPart: 'alice',
-    pubkeys: [alice.pubkey],
-    ownerPubkey: domain.pubkey,
-  })
-  const wrap = outboundWrap(alice, domain.bridgePubkey, {
-    mailFrom: 'alice@example.com',
-    content: 'From: alice@example.com\r\nSubject: Hi\r\n\r\nHello\r\n',
-  })
+  const wrap = outboundWrap(alice, domain.bridgePubkey)
 
   await receive(wrap)
   await receive(wrap)
@@ -204,9 +199,9 @@ test('a named address declared for the sender can send, and counts the mail it s
   expect((await repo.findAddress('example.com', 'alice'))?.sentCount).toBe(1)
 })
 
-test('a wrap from someone else than the owner of mail-from is refused once and for all', async () => {
-  const { repo, transport, logs, alice, domain, receive } = await setup()
-  const wrap = outboundWrap(alice, domain.bridgePubkey, { mailFrom: `${npubEncode(domain.pubkey)}@example.com` })
+test('a wrap from a key mail-from does not deliver to is refused once and for all', async () => {
+  const { repo, transport, logs, domain, receive } = await setup()
+  const wrap = outboundWrap(signer(), domain.bridgePubkey)
 
   await receive(wrap)
   await receive(wrap)
@@ -218,12 +213,12 @@ test('a wrap from someone else than the owner of mail-from is refused once and f
 
 test('a domain without SPF and DKIM refuses to send', async () => {
   const { repo, network, blobs, transport, alice } = await setup()
-  const domain = await verifyDomain(repo, 'quiet.example', signer().pubkey)
+  const domain = await connectDomain(repo, 'quiet.example')
   const outbox = new Outbox(repo, network, blobs, transport, settingsStore(repo), domainConfig.mxHost, {
     info() {},
     error() {},
   })
-  const wrap = outboundWrap(alice, domain.bridgePubkey, { mailFrom: `${npubEncode(alice.pubkey)}@quiet.example` })
+  const wrap = outboundWrap(alice, domain.bridgePubkey, { mailFrom: 'alice@quiet.example' })
 
   await outbox.receive(wrap, domain.bridgePubkey)
   await outbox.deliverDue()
@@ -242,7 +237,7 @@ test('an email whose From is not the sender fails without being sent', async () 
   const [recipient] = repo.outbound.get(wrap.id)?.recipients.values() ?? []
   expect(recipient).toMatchObject({
     status: 'failed',
-    response: 'From ceo@example.com is not an address of the sender',
+    response: 'ceo@example.com is not an address of the sender',
   })
 })
 
@@ -254,8 +249,8 @@ test('the sender gets a delivery report from the domain key for the recipients r
     response: '550 5.1.1 <bob@remote.example>: Recipient address rejected',
   })
   transport.answers.set('busy@remote.example', { status: 'deferred', response: '451 4.7.1 Greylisted' })
-  const mailFrom = `${npubEncode(alice.pubkey)}@example.com`
-  const content = `From: Alice <${mailFrom}>\nTo: bob@remote.example\nSubject: Hi\nMessage-ID: <1@alice>\n\nHello\n`
+  const content =
+    'From: Alice <alice@example.com>\nTo: bob@remote.example\nSubject: Hi\nMessage-ID: <1@alice>\n\nHello\n'
   const rcptTo = ['bob@remote.example', 'carol@remote.example', 'busy@remote.example']
 
   await receive(outboundWrap(alice, domain.bridgePubkey, { rcptTo, content }))
@@ -272,7 +267,7 @@ test('the sender gets a delivery report from the domain key for the recipients r
   ])
   const report = rumor.content
   expect(report).toMatch(/^From: Mail Delivery System <MAILER-DAEMON@example\.com>\r\n/)
-  expect(report).toContain(`\r\nTo: <${mailFrom}>\r\n`)
+  expect(report).toContain('\r\nTo: <alice@example.com>\r\n')
   expect(report).toContain('\r\nIn-Reply-To: <1@alice>\r\n')
   expect(report).toContain('Content-Type: multipart/report; report-type=delivery-status;')
   expect(report).toContain('<bob@remote.example>: 550 5.1.1 <bob@remote.example>: Recipient address rejected\r\n')
@@ -293,7 +288,7 @@ test('a refusal of the server is reported to the sender too, without an SMTP dia
   await receive(outboundWrap(alice, domain.bridgePubkey, { content: 'From: ceo@example.com\r\n\r\nPay this\r\n' }))
 
   const report = openWrap(network.published[0].event, alice.sk).rumor.content
-  expect(report).toContain('<bob@remote.example>: From ceo@example.com is not an address of the sender\r\n')
+  expect(report).toContain('<bob@remote.example>: ceo@example.com is not an address of the sender\r\n')
   expect(report).toContain('\r\nAction: failed\r\nStatus: 5.0.0\r\n\r\n--')
 })
 
@@ -369,7 +364,6 @@ test('a recipient still deferred after four days fails', async () => {
 
 test('a large email is read on the server, or on the domain servers or the sender ones, and its blob then goes', async () => {
   const { repo, network, blobs, transport, outbox, alice, domain, receive } = await setup()
-  const mailFrom = `${npubEncode(alice.pubkey)}@example.com`
   const blobWrap = (mime: string) => {
     const blob = encryptBlob(Buffer.from(mime))
     const wrap = outboundWrap(alice, domain.bridgePubkey, {
@@ -384,16 +378,16 @@ test('a large email is read on the server, or on the domain servers or the sende
     return { blob, wrap }
   }
 
-  const onServer = blobWrap(`From: ${mailFrom}\nSubject: Big\n\nOn the server\n`)
+  const onServer = blobWrap('From: alice@example.com\nSubject: Big\n\nOn the server\n')
   await repo.addBlob(onServer.blob.sha256, onServer.blob.bytes, [alice.pubkey])
   await receive(onServer.wrap)
   expect(blobs.downloads).toEqual([])
 
-  const onDomain = blobWrap(`From: ${mailFrom}\nSubject: Big\n\nOn the domain server\n`)
+  const onDomain = blobWrap('From: alice@example.com\nSubject: Big\n\nOn the domain server\n')
   blobs.store(DOMAIN_SERVER, onDomain.blob)
   await receive(onDomain.wrap)
 
-  const onSender = blobWrap(`From: ${mailFrom}\nSubject: Big\n\nOn the sender server\n`)
+  const onSender = blobWrap('From: alice@example.com\nSubject: Big\n\nOn the sender server\n')
   blobs.store('https://cdn.alice.example', onSender.blob)
   network.blossomServers.set(alice.pubkey, ['https://cdn.alice.example', DOMAIN_SERVER])
   await receive(onSender.wrap)
@@ -411,7 +405,7 @@ test('a large email is read on the server, or on the domain servers or the sende
 
 test('a public email in a blob in the clear goes out as it is', async () => {
   const { repo, transport, alice, domain, receive } = await setup()
-  const mime = Buffer.from(`From: ${npubEncode(alice.pubkey)}@example.com\nSubject: Public\n\nFor everyone\n`)
+  const mime = Buffer.from('From: alice@example.com\nSubject: Public\n\nFor everyone\n')
   const sha256 = createHash('sha256').update(mime).digest('hex')
   await repo.addBlob(sha256, mime, [alice.pubkey])
 

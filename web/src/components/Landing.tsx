@@ -5,16 +5,16 @@ import { ButtonLink, LanguageLink } from './ui'
 export default function Landing({ locale }: { locale: Locale }) {
   const t = MESSAGES[locale]
   const addresses = [
-    { address: `npub1sg6p...0x9k@${t.exampleDomain}`, deliveredTo: t.common.yourKeyAlwaysAvailable },
-    { address: `alice@${t.exampleDomain}`, deliveredTo: 'npub1x7dk...m3qa' },
-    { address: `team@${t.exampleDomain}`, deliveredTo: 'npub1q8ve...4k2v' },
+    { address: 'alice@example.com', deliveredTo: t.common.yourKey },
+    { address: 'ribbon_forest042@example.com', deliveredTo: t.common.yourKey },
+    { address: 'npub1sg6p...0x9k@example.com', deliveredTo: t.common.yourKeyReceiveOnly },
   ]
 
   return (
     <div className="mx-auto max-w-4xl px-4 pb-24 sm:px-8">
       <header className="flex items-center justify-between gap-4 py-6">
         <p className="font-semibold text-lg tracking-tight">
-          Nostr Mail <span className="font-normal text-muted">{t.app.subtitle.domains}</span>
+          Nostr Mail <span className="font-normal text-muted">{t.app.subtitle.addresses}</span>
         </p>
         <div className="flex items-center gap-5 text-sm">
           {LOCALES.filter((other) => other !== locale).map((other) => (
@@ -31,7 +31,7 @@ export default function Landing({ locale }: { locale: Locale }) {
           <h1 className="text-balance font-semibold text-4xl tracking-tight sm:text-5xl">{t.landing.title}</h1>
           <p className="mt-6 max-w-xl text-lg text-muted leading-relaxed">{t.landing.intro}</p>
           <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-4">
-            <ButtonLink href={localize('/connect', locale)}>{t.landing.connect}</ButtonLink>
+            <ButtonLink href={localize('/dashboard', locale)}>{t.landing.getAddress}</ButtonLink>
             <ButtonLink variant="quiet" href="https://github.com/nogringo/nostr-mail">
               {t.landing.getApp}
             </ButtonLink>
@@ -70,7 +70,8 @@ export default function Landing({ locale }: { locale: Locale }) {
         </section>
       </main>
 
-      <footer className="mt-24 border-rule border-t pt-6 text-sm">
+      <footer className="mt-24 flex flex-wrap gap-x-4 gap-y-2 border-rule border-t pt-6 text-sm">
+        <p>{t.landing.selfHost}</p>
         <ButtonLink variant="quiet" href="https://github.com/nogringo/nostr-mail-server">
           {t.landing.source}
         </ButtonLink>

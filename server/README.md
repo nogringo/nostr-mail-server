@@ -1,24 +1,46 @@
 # nostr-mail-server API
 
-Lets a Nostr key claim a domain, tells it which DNS records to publish, checks them, then lets the owner declare addresses that the domain serves over NIP-05. Mail sent to those addresses over SMTP is delivered to their pubkeys over Nostr, and mail their pubkeys send from them over Nostr goes out over SMTP.
+Lets the admins connect domains, tells them which DNS records to publish and checks them. The admins declare addresses on these domains, any key creates its own on those they share, and NIP-05 serves them. Mail sent to those addresses over SMTP is delivered to their pubkeys over Nostr, and mail their pubkeys send from them over Nostr goes out over SMTP.
 
-## Domains
+## Authentication
 
-Every route is authenticated with [NIP-98](https://github.com/nostr-protocol/nips/blob/master/98.md) (`Authorization: Nostr <base64 kind-27235 event>`), bound to the method and to the host and path of the request. The signing pubkey owns the claims it makes.
+Every route below, up to [NIP-05](#nip-05), is authenticated with [NIP-98](https://github.com/nostr-protocol/nips/blob/master/98.md) (`Authorization: Nostr <base64 kind-27235 event>`), bound to the method and to the host and path of the request. The signing pubkey decides what the request may do: the keys of `ADMIN_PUBKEYS` are the admins, who manage every domain and every address, and any other key is a user, who manages the addresses it created.
 
 A request with a body needs the SHA-256 of that exact body, hex, in a `payload` tag, and a `payload` tag on a request without one names the hash of an empty body: otherwise `401 payload_mismatch`. A token is taken once: sent again while it is fresh, it answers `401 replayed_event`, so one that leaked from a log or a proxy is no use. The other refusals are `401 missing_auth`, `invalid_token`, `invalid_event`, `invalid_signature`, `stale_event` (more than 60 seconds off), `method_mismatch` and `url_mismatch`.
 
+## Account
+
+`GET /account` tells any key what it has on the server:
+
+```json
+{
+  "admin": false,
+  "sharedDomains": ["example.com"],
+  "addresses": [],
+  "givenAddresses": ["team@example.org"],
+  "quotas": { "addressesPerHour": 12, "recipientsPerDay": null, "addressesPerIpPerHour": null, "recipientsPerIpPerHour": null }
+}
+```
+
+`sharedDomains` are the domains where [any key creates addresses](#shared-domains). `addresses` are the [addresses](#addresses) that deliver to the key and that it manages, and `givenAddresses` those an admin gave it, by name only since their other pubkeys are not its business. `quotas` are the [quotas](#quotas) of the key, every one `null` for an admin.
+
+## Domains
+
+A domain belongs to the server: every admin manages every one of them. Any other key gets `403 not_admin`.
+
 | Method | Path | Action |
 |--------|------|--------|
-| `GET` | `/domains` | `{"domains": [...], "canClaim": true, "sharedDomains": [...], "addresses": [...], "quotas": {...}, "usage": {"addresses": 3}}`: the caller's claims, whether it may [claim a new domain](#who-can-claim), the [shared domains](#shared-domains) of other keys and the addresses it created there, its [quotas](#quotas), and the addresses it holds on every domain |
-| `PUT` | `/domains/{domain}` | Claim a domain: `201` when created, `200` when the caller already claimed it, `400 invalid_domain`, `403 not_allowed` when the caller [may not claim](#who-can-claim), `403 domain_suspended` for a new claim on a suspended domain, `403 pending_domain_quota` when the caller has as many claims waiting for verification as its [quotas](#quotas) allow |
-| `GET` | `/domains/{domain}` | One claim, `404 domain_not_found` if the caller has none |
-| `POST` | `/domains/{domain}/check` | Look the records up now and store the result, `403 domain_suspended` on a suspended domain |
+| `PUT` | `/domains/{domain}` | Connect a domain: `201` when created, `200` when it already was, `400 invalid_domain` |
+| `GET` | `/domains/{domain}` | One domain |
+| `POST` | `/domains/{domain}/check` | Look the records up now and store the result |
+| `PUT` | `/domains/{domain}/nip05` | Body `{"nip05": "server"}` or `{"nip05": "owner"}`: who serves the [NIP-05](#nip-05) of the domain, this server or the domain's own website, then check the records, `400 invalid_nip05` |
 | `GET` | `/domains/{domain}/key` | `{"nsec": "nsec1..."}`, the secret of the [domain key](#domain-key) |
 | `PUT` | `/domains/{domain}/key` | Body `{"nsec": "nsec1..."}`: the domain key becomes this one, see [Domain key](#domain-key) |
-| `PUT` | `/domains/{domain}/shared` | Body `{"shared": true}`: let any key [create addresses](#shared-domains) on the domain, or stop, `400 invalid_shared`, `409 domain_catch_all` while the catch-all is on, `403 domain_suspended` |
-| `PUT` | `/domains/{domain}/catch-all` | Body `{"catchAll": true}`: turn the [catch-all](#catch-all) on or off, `400 invalid_catch_all`, `409 domain_shared` while anyone can create addresses on the domain, `403 domain_suspended` |
-| `DELETE` | `/domains/{domain}` | Release the claim: `204`, or `404 domain_not_found` |
+| `PUT` | `/domains/{domain}/shared` | Body `{"shared": true}`: let any key [create addresses](#shared-domains) on the domain, or stop, `400 invalid_shared`, `409 domain_catch_all` while the catch-all is on |
+| `PUT` | `/domains/{domain}/catch-all` | Body `{"pubkey": "<hex or npub>"}`: turn the [catch-all](#catch-all) on for this key, or off with `null`, `400 invalid_pubkey`, `409 domain_shared` while anyone can create addresses on the domain |
+| `DELETE` | `/domains/{domain}` | Remove the domain with its addresses: `204` |
+
+Every route but the first answers `404 domain_not_found` for a domain that is not connected.
 
 A domain is returned as:
 
@@ -26,55 +48,52 @@ A domain is returned as:
 {
   "domain": "example.com",
   "bridgePubkey": "<hex of the domain key>",
-  "verifiedAt": null,
-  "suspendedAt": null,
   "checkedAt": "2026-10-20T12:00:00.000Z",
   "blossomServers": ["https://blossom.nmail.li"],
+  "nip05": "server",
+  "shared": false,
+  "catchAllPubkey": null,
   "createdAt": "2026-10-20T11:58:00.000Z",
   "records": [
     {
-      "id": "ownership",
-      "type": "TXT",
-      "name": "_nostr-mail.example.com",
-      "value": "nostr-mail-verification=0f3c...",
+      "id": "mx",
+      "type": "MX",
+      "name": "example.com",
+      "value": "mx.example.org",
+      "priority": 10,
       "required": true,
       "check": { "status": "missing", "found": [] }
     }
-  ],
-  "abuseReports": []
+  ]
 }
 ```
 
 `check` is `null` until the first check. Its `status` is `ok`, `missing`, `mismatch` or `error` (the lookup failed), and `found` holds what DNS returned, so a client can show what is wrong.
 
-`abuseReports` lists the [abuse reports](#abuse-reports) of the domain received since the claim was verified, newest first. A key that takes a domain over does not see those of the previous owner.
-
-### Who can claim
-
-Unless an admin [opens registration](#settings), only the keys of `ADMIN_PUBKEYS` and the [allowed keys](#allowed-keys) make new claims. Any other key gets `403 not_allowed`. The gate is on new claims only: a key taken off the list keeps its claims, which a [suspension](#suspension) stops.
+A domain is in service as soon as it is connected, whatever its records say: mail reaches it once its MX record leads here, and NIP-05 once its A record does. Only [sending](#receiving-the-wraps) waits for a check that found SPF and DKIM. The server remembers for good the domains it served: their [`abuse@`](#abuse-reports) still takes mail once they are removed.
 
 ### Records
 
 | id | Type | Name | Value | Passes when |
 |----|------|------|-------|-------------|
-| `ownership` | TXT | `_nostr-mail.<domain>` | `nostr-mail-verification=<token>` | The claim's token is among the values |
 | `mx` | MX | `<domain>` | `MX_HOST`, priority 10 | Every MX is `MX_HOST` |
-| `https` | A | `<domain>` | `PUBLIC_IPV4` | Every A record is `PUBLIC_IPV4`, and there is no AAAA record |
+| `nip05`, served here | A | `<domain>` | `PUBLIC_IPV4` | Every A record is `PUBLIC_IPV4`, and there is no AAAA record |
+| `nip05`, served by the domain's website | NIP-05 | `_smtp@<domain>` | The domain key, hex | The `nostr.json` of the domain gives this key for `_smtp` |
 | `spf` | TXT | `<domain>` | `v=spf1 include:<SPF_INCLUDE> ~all` | One SPF record, which includes `SPF_INCLUDE` |
-| `dkim` | TXT | `<selector>._domainkey.<domain>` | `v=DKIM1; k=rsa; p=<key>` | Its `p=` is the claim's public key |
+| `dkim` | TXT | `<selector>._domainkey.<domain>` | `v=DKIM1; k=rsa; p=<key>` | Its `p=` is the domain's public key |
 | `dmarc` | TXT | `_dmarc.<domain>` | `v=DMARC1; p=none` | One DMARC record, any policy (recommended, not required) |
 
-Each claim gets its own token, its own 2048-bit DKIM key and its own Nostr key pair, served as `_smtp@<domain>` (see [NIP-05](#nip-05)), all generated when it is created. The DKIM private key stays on the server. It also gets the [Blossom servers](#settings) of the server at that time, which store the large mail it receives.
+Each domain gets its own 2048-bit DKIM key and its own Nostr key pair, served as `_smtp@<domain>` (see [NIP-05](#nip-05)), both generated when it is connected. The DKIM private key stays on the server. It also gets the [Blossom servers](#settings) of the server at that time, which store the large mail it receives.
 
 ### Domain key
 
-The owner of a claim, verified or not, reads the nsec of its domain key with `GET /domains/{domain}/key`, answered with `Cache-Control: no-store`, also while the domain is suspended.
+An admin reads the nsec of the domain key with `GET /domains/{domain}/key`, answered with `Cache-Control: no-store`.
 
-`PUT /domains/{domain}/key` replaces it with the key of the given nsec, and answers the domain. A replaced key is gone for good, and so is the mail clients wrapped to it that waits to be sent, since only that key opens it. When the claim is verified, the [lists](#lists-of-the-domain-key) of the new key are published at once, and the [server's relay](#receiving-the-wraps) takes the mail wrapped to it right away. Giving the nsec the server already holds changes nothing. It answers `400 invalid_nsec`, `400 owner_key` for the key that owns the claim (the server opens every gift wrap sent to the domain key and replaces its lists), `409 key_in_use` for the key of another claim, `403 domain_suspended` and `404 domain_not_found`.
+`PUT /domains/{domain}/key` replaces it with the key of the given nsec, and answers the domain. A replaced key is gone for good, and so is the mail clients wrapped to it that waits to be sent, since only that key opens it. The [lists](#lists-of-the-domain-key) of the new key are published at once, and the [server's relay](#receiving-the-wraps) takes the mail wrapped to it right away. Giving the nsec the server already holds changes nothing. It answers `400 invalid_nsec`, `400 admin_key` for the key of an admin (the server opens every gift wrap sent to the domain key and replaces its lists), `409 key_in_use` for the key of another domain and `404 domain_not_found`.
 
 ### Lists of the domain key
 
-The domain key writes the mail the domain receives, so clients read its lists to find what it refers to. Every check that finds the domain verified publishes, signed by that key, on the indexer relays of the [settings](#settings):
+The domain key writes the mail the domain receives, so clients read its lists to find what it refers to. Every check publishes, signed by that key, on the indexer relays of the [settings](#settings):
 
 | Kind | Content |
 |------|---------|
@@ -83,38 +102,34 @@ The domain key writes the mail the domain receives, so clients read its lists to
 | 10063 (BUD-03) | The server's [Blossom endpoint](#receiving-the-blobs), for the clients that know no inbox server |
 | 11708 ([inbox servers](https://openspecs.uid.ovh/spec/npub1kg4sdvz3l4fr99n2jdz2vdxe2mpacva87hkdetv76ywacsfq5leqquw5te/bud-inbox-servers)) | The server's Blossom endpoint, where clients upload the large mail the domain sends |
 
-A failed publication is logged and does not fail the check: checking again publishes the lists again. Every verified domain key publishes its lists again when an admin changes the indexer relays, and when the server starts with a relay or Blossom server its lists do not name yet (a new `MX_HOST`, or a release that adds a list).
-
-### Ownership
-
-Several keys may claim the same domain. The first one whose ownership record is found becomes its owner and the other claims are dropped. Verification is not lost when a later check misses the record, but a new key that publishes its own token takes the domain over: DNS is the source of truth.
-
-Once a claim on a domain is verified, the server remembers that it served the domain, for good: its [`abuse@`](#abuse-reports) still takes mail after the claim is released.
+A failed publication is logged and does not fail the check: checking again publishes the lists again. Every domain key publishes its lists again when an admin changes the indexer relays, and when the server starts with a relay or Blossom server its lists do not name yet (a new `MX_HOST`, or a release that adds a list).
 
 ## Addresses
 
-The verified owner of a domain declares its addresses, each pointing a local part at one pubkey or more. On a [shared domain](#shared-domains), any key creates addresses for itself with the same routes. Same NIP-98 authentication as the domain routes.
+An address points a local part of a domain at one pubkey or more. The admins declare them on every domain. On a [shared domain](#shared-domains), any key creates addresses for itself with the same routes. An address is managed by the key that created it and by the admins.
 
 | Method | Path | Action |
 |--------|------|--------|
-| `GET` | `/domains/{domain}/addresses` | `{"addresses": [...], "deletedAddresses": [...]}`: the addresses of the domain and the [deleted](#deleted-addresses) ones |
-| `PUT` | `/domains/{domain}/addresses/{localPart}` | Body `{"pubkeys": ["<hex or npub>"], "private": false, "enabled": true}`: `201` when created, `200` when an existing address now points at these pubkeys with this privacy and state, `409 address_deleted` for a deleted one, `403 address_quota`, `429 address_rate_quota` or `429 address_ip_quota` for a new one past the caller's [quotas](#quotas), `403 keys_per_address_quota` for more pubkeys than they allow |
+| `GET` | `/domains/{domain}/addresses` | `{"addresses": [...], "deletedAddresses": [...]}`: the addresses of the domain and the [deleted](#deleted-addresses) ones, for an admin |
+| `PUT` | `/domains/{domain}/addresses/{localPart}` | Body `{"pubkeys": ["<hex or npub>"], "private": false, "enabled": true}`: `201` when created, `200` when an existing address now points at these pubkeys with this privacy and state, `409 address_deleted` for a deleted one, `403 key_blocked` for a new one from a [blocked key](#blocked-keys), `429 address_rate_quota` or `429 address_ip_quota` for a new one past the caller's [quotas](#quotas). Without `pubkeys`, an address keeps its own and a new one gets the caller's |
 | `POST` | `/domains/{domain}/addresses` | The same body: `201` with a new address under a [random name](#random-names), or the errors of `PUT` for a new one |
 | `DELETE` | `/domains/{domain}/addresses/{localPart}` | `204`, or `404 address_not_found`. The address joins the deleted ones |
 | `PUT` | `/domains/{domain}/addresses/{localPart}/blocked-senders/{sender}` | [Block a sender](#blocked-senders): `200` with the address, `404 address_not_found`, `400 invalid_sender`, `403 blocked_senders_limit` |
 | `DELETE` | `/domains/{domain}/addresses/{localPart}/blocked-senders/{sender}` | Unblock it: `204`, or `404 blocked_sender_not_found` |
-| `DELETE` | `/domains/{domain}/deleted-addresses/{localPart}` | Let a deleted address be created again: `204`, or `404 deleted_address_not_found` |
-| `DELETE` | `/domains/{domain}/deleted-addresses` | Let every deleted address be created again: `204` |
+| `DELETE` | `/domains/{domain}/deleted-addresses/{localPart}` | Let a deleted address be created again, for an admin: `204`, or `404 deleted_address_not_found` |
+| `DELETE` | `/domains/{domain}/deleted-addresses` | Let every deleted address be created again, for an admin: `204` |
 
-Every route answers the owner's errors: `404 domain_not_found` when the caller has no claim on the domain, `409 domain_not_verified` while its claim is not verified and `403 domain_suspended` while the domain is [suspended](#suspension). A key that uses a domain of another key gets those of [shared domains](#shared-domains). `PUT` also answers `400` with `invalid_local_part`, `reserved_local_part`, `invalid_pubkeys`, `invalid_private` or `invalid_enabled`.
+The routes for an admin answer `403 not_admin` to any other key. Every route answers `404` for a domain that is not connected. `PUT` also answers `400` with `invalid_local_part`, `reserved_local_part`, `invalid_pubkeys`, `too_many_pubkeys` (more than 50), `invalid_private` or `invalid_enabled`.
 
 An address is returned as:
 
 ```json
 {
+  "domain": "example.com",
   "localPart": "alice",
   "address": "alice@example.com",
   "pubkeys": ["<hex>"],
+  "createdBy": "<hex>",
   "private": false,
   "enabled": true,
   "receivedCount": 12,
@@ -127,18 +142,18 @@ An address is returned as:
 
 The counts are those SimpleLogin shows for an alias: the messages delivered to its pubkeys, those it dropped because it is disabled or blocks the sender, and those sent from it. They are counts only: no message is kept. An npub address is not stored, so it counts nothing and blocks no sender.
 
-An address delivers its mail to every pubkey it lists, each in its own wrap, and each of them sends from it, as a SimpleLogin alias does with its mailboxes. A repeated pubkey is kept once, and a pubkey without inbox relays is skipped while another one has some. [NIP-05](#nip-05) shows one pubkey per name, and a Nostr client that finds it writes to it directly, so it shows none for an address with several: mail from Nostr clients then comes through SMTP and reaches them all. Once the address is back to one pubkey, NIP-05 shows it again unless the address is private. Only the owner gives an address several pubkeys: one on a [shared domain](#shared-domains) delivers to the key that created it.
+An address delivers its mail to every pubkey it lists, each in its own wrap, and each of them sends from it, as a SimpleLogin alias does with its mailboxes. A repeated pubkey is kept once, and a pubkey without inbox relays is skipped while another one has some. [NIP-05](#nip-05) shows one pubkey per name, and a Nostr client that finds it writes to it directly, so it shows none for an address with several: mail from Nostr clients then comes through SMTP and reaches them all. Once the address is back to one pubkey, NIP-05 shows it again unless the address is private. Only an admin gives an address other pubkeys than the caller's.
 
 An address is public unless `private` is `true`. A private address receives and sends like a public one, but [NIP-05](#nip-05) does not show its pubkey: nobody can link the address to the key it reaches. `PUT` without `private` makes the address public.
 
-An address is enabled unless `enabled` is `false`. A disabled address takes its mail and drops it, answering `250` like a delivery so the sender cannot tell, as SimpleLogin does. NIP-05 hides it too, or Nostr clients would write to its key around it. It still sends, and the catch-all does not create it again, since it exists. A disabled `abuse` still brings complaints to the owner and the admins, just not to its own pubkeys. `PUT` without `enabled` enables the address.
+An address is enabled unless `enabled` is `false`. A disabled address takes its mail and drops it, answering `250` like a delivery so the sender cannot tell, as SimpleLogin does. NIP-05 hides it too, or Nostr clients would write to its key around it. It still sends, and the catch-all does not create it again, since it exists. A disabled `abuse` or `postmaster` still reaches the admins, just not its own pubkeys. `PUT` without `enabled` enables the address.
 
-A local part is lowercased and keeps to the NIP-05 characters: dot-separated runs of `a-z`, `0-9`, `-` and `_`, 64 characters at most. The [catch-all](#catch-all) creates other ones too, like `you+news`, which the owner then manages like the rest, URL-encoded in the path. Reserved names cannot be declared:
+A local part is lowercased and keeps to the NIP-05 characters: dot-separated runs of `a-z`, `0-9`, `-` and `_`, 64 characters at most. The [catch-all](#catch-all) creates other ones too, like `you+news`, which are then managed like the rest, URL-encoded in the path. Reserved names cannot be declared:
 
 - `_smtp`, the domain's own key.
-- Anything starting with `npub1`: an npub local part already resolves to its pubkey on every verified domain without being declared.
+- Anything starting with `npub1`: an npub local part already resolves to its pubkey on every domain without being declared. Such an address only receives: [sending](#receiving-the-wraps) needs a declared one, as a new npub costs nothing and no limit would hold against it.
 
-The addresses belong to the owner's claim: they are deleted with it, when the owner releases the domain or when another key takes it over.
+The addresses are deleted with their domain.
 
 ### Random names
 
@@ -152,72 +167,52 @@ A key behind an address that blocks the sender still gets the message when anoth
 
 ### Shared domains
 
-On a domain its owner shares, any key creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. The owner can still change or remove them, and takes over the one it points at other pubkeys.
+On a domain an admin shares, any key creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. The admins can still change or remove them, and take over those they point at other pubkeys.
 
-The routes are those of the [addresses](#addresses), and the key that signs the request decides what it may do. On a domain of another key:
+The routes are those of the [addresses](#addresses). For a key that is not an admin:
 
-- `PUT` and `POST` leave `pubkeys` out, or name the caller's own key alone: anything else answers `400 invalid_pubkeys`. A new address answers `403 domain_not_shared` when the domain is not shared, and any address `404 domain_not_found` when no domain in service has this name.
-- `PUT` answers `409 address_taken` when another key has the address, and `400 reserved_local_part` for the names only the owner gives too: `abuse`, `postmaster`, `support`, `admin`, `noreply` and the like.
-- `DELETE` and the blocked senders work on the addresses the caller created, also while the domain is suspended. The others answer `404`.
-- The list of addresses and the deleted ones are the owner's alone. `GET /domains` lists the addresses the caller created.
+- `PUT` and `POST` leave `pubkeys` out, or name the pubkeys the address already has, the caller's own for a new one: anything else answers `400 invalid_pubkeys`. A new address answers `403 domain_not_shared` when the domain is not shared.
+- `PUT` answers `409 address_taken` when another key has the address, and `400 reserved_local_part` for the names only the admins give: `abuse`, `postmaster`, `support`, `admin`, `noreply` and the like.
+- `DELETE` and the blocked senders work on the addresses the caller created. The others answer `404 address_not_found`.
+- [`GET /account`](#account) lists the addresses of the caller.
 
 ### Deleted addresses
 
-A deleted address is kept aside, and nothing creates it again, neither the owner, nor a key on a shared domain, nor the catch-all, until the owner lets it go. Mail to it is refused meanwhile: an address that leaked is dropped for good, and nobody gets the mail meant for whoever used it before. A deleted address is returned as:
+A deleted address is kept aside, and nothing creates it again, neither an admin, nor a key on a shared domain, nor the catch-all, until an admin lets it go. Mail to it is refused meanwhile: an address that leaked is dropped for good, and nobody gets the mail meant for whoever used it before. A deleted address is returned as:
 
 ```json
 {
+  "domain": "example.com",
   "localPart": "shop",
   "address": "shop@example.com",
   "deletedAt": "2026-10-23T12:00:00.000Z"
 }
 ```
 
-The deleted addresses go with the claim, like the addresses.
+The deleted addresses go with the domain, like the addresses.
 
 ### Catch-all
 
-With the catch-all on, mail to an address the domain does not know creates it for the owner's key, private, once the first message to it is delivered: `shop@` or `you+news@` need no declaring. A sender that only names the address in `RCPT TO`, or whose message is refused, creates nothing, so nobody can use up the owner's [quotas](#quotas) by trying names. A `+` is no separator: `you+news` is an address of its own, which the owner can delete without touching `you`. Reserved names and deleted addresses are never created, nor any address past the [quotas](#quotas) of the owner: the mail is then refused like for an unknown address, as SimpleLogin does.
+With the catch-all on, mail to an address the domain does not know creates it for the key the admin picked, private, once the first message to it is delivered: `shop@` or `you+news@` need no declaring. A sender that only names the address in `RCPT TO`, or whose message is refused, creates nothing, so nobody can use up the [quota](#quotas) of the domain by trying names. A `+` is no separator: `you+news` is an address of its own, which can be deleted without touching `you`. Reserved names and deleted addresses are never created, nor any address past the hourly [quota](#quotas) of the domain: the mail is then refused like for an unknown address, as SimpleLogin does.
 
-A domain is shared or catch-all, not both, since the catch-all would take the names a shared domain leaves to the keys that create them: sharing a catch-all domain answers `409 domain_catch_all`.
+A domain is shared or catch-all, not both, since the catch-all would take the names a shared domain leaves to the keys that create them: sharing a catch-all domain answers `409 domain_catch_all`. The key of the catch-all sends from the addresses created for it, and manages them.
 
 ## Admin
 
-The keys of `ADMIN_PUBKEYS` see every domain connected to the server, with the same NIP-98 authentication. Any other key gets `403 not_admin`.
+The routes of the server itself, for the admins. Any other key gets `403 not_admin`.
 
 | Method | Path | Action |
 |--------|------|--------|
-| `GET` | `/admin/domains` | `{"domains": [...], "suspensions": [...], "allowedKeys": [...], "settings": {...}, "abuseReports": [...], "serverRecords": [...]}`: every claim of every key, verified or not, sorted by domain then by age, every suspended domain, the [allowed keys](#allowed-keys), the [settings](#settings), every [abuse report](#abuse-reports), newest first, and the [server's own records](#server-records) |
-| `GET` | `/admin/abuse-reports/{id}` | The message of any abuse report, or `404 abuse_report_not_found` |
-| `DELETE` | `/admin/abuse-reports/{id}` | [Delete the abuse report](#abuse-reports) for the admins: `204`, or `404 abuse_report_not_found` |
-| `PUT` | `/admin/domains/{domain}/suspension` | Suspend the domain, claimed or not: `201` when suspended, `200` when it already was, `400 invalid_domain` |
-| `DELETE` | `/admin/domains/{domain}/suspension` | Lift the suspension: `204`, or `404 suspension_not_found` |
-| `PUT` | `/admin/allowed-keys/{npub or hex}` | Let the key [claim domains](#who-can-claim): `201` when added, `200` when it already was, `400 invalid_pubkey` |
-| `DELETE` | `/admin/allowed-keys/{npub or hex}` | Take the key off the list: `204`, or `404 allowed_key_not_found` |
-| `PATCH` | `/admin/settings` | Body with any of the [settings](#settings), the others keep their value, and so do the quotas left out of `quotas`: returns them all as `{"settings": {...}}`, or `400` with `invalid_open_registration`, `invalid_max_message_bytes`, `invalid_max_blob_storage_bytes`, `invalid_blossom_servers`, `invalid_indexer_relays` or `invalid_quotas` |
+| `GET` | `/admin/domains` | `{"domains": [...], "blockedKeys": [...], "settings": {...}, "abuseReports": [...], "serverRecords": [...]}`: every [domain](#domains), with the count of its named addresses in `addressCount`, the [blocked keys](#blocked-keys), the [settings](#settings), every [abuse report](#abuse-reports), newest first, and the [server's own records](#server-records) |
+| `GET` | `/admin/abuse-reports/{id}` | The message of an [abuse report](#abuse-reports), or `404 abuse_report_not_found` |
+| `DELETE` | `/admin/abuse-reports/{id}` | Delete the abuse report: `204`, or `404 abuse_report_not_found` |
+| `PUT` | `/admin/blocked-keys/{npub or hex}` | [Block the key](#blocked-keys): `201` when blocked, `200` when it already was, `400 invalid_pubkey`, `400 admin_key` for an admin |
+| `DELETE` | `/admin/blocked-keys/{npub or hex}` | Unblock it: `204`, or `404 blocked_key_not_found` |
+| `PATCH` | `/admin/settings` | Body with any of the [settings](#settings), the others keep their value, and so do the quotas left out of `quotas`: returns them all as `{"settings": {...}}`, or `400` with `invalid_max_message_bytes`, `invalid_max_blob_storage_bytes`, `invalid_blossom_servers`, `invalid_indexer_relays`, `invalid_dnsbl_zones` or `invalid_quotas` |
 
-A claim is returned as:
+### Blocked keys
 
-```json
-{
-  "domain": "example.com",
-  "pubkey": "<hex of the claiming key>",
-  "verifiedAt": "2026-10-20T12:00:00.000Z",
-  "checkedAt": "2026-10-20T12:00:00.000Z",
-  "createdAt": "2026-10-20T11:58:00.000Z",
-  "addressCount": 2,
-  "checks": {
-    "ownership": { "status": "ok", "found": ["nostr-mail-verification=0f3c..."] },
-    "mx": { "status": "ok", "found": ["10 mx.example.org"] }
-  }
-}
-```
-
-`checks` holds the six records of the last check, `null` before the first one. `addressCount` counts the named addresses the claim declared. A suspension is returned as `{"domain": "example.com", "suspendedAt": "<date>"}`.
-
-### Allowed keys
-
-The keys an admin lets [claim domains](#who-can-claim), besides the admins, oldest first. Each one is returned as `{"pubkey": "<hex>", "allowedAt": "<date>"}`. The list is not used while registration is open.
+A blocked key sends no mail, whatever the address, and creates no address. The addresses it has still receive, and it still manages them: an admin removes those that should stop too. Each one is returned as `{"pubkey": "<hex>", "blockedAt": "<date>"}`.
 
 ### Settings
 
@@ -225,27 +220,23 @@ What the admins change from the site, stored in Postgres and applied without a r
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `openRegistration` | `false` | When `true`, any key [claims domains](#who-can-claim) |
 | `maxMessageBytes` | `26214400` (25 MiB) | Largest message accepted over SMTP, advertised with `SIZE` from the next connection, and largest blob read to send. Between 64 KiB and 1 GiB |
 | `maxBlobStorageBytes` | `1073741824` (1 GiB) | Largest size of the [blobs](#receiving-the-blobs) the server holds together, past which uploads are refused. Between 64 KiB and 1 TiB |
-| `blossomServers` | `https://blossom.nmail.li`, `https://blossom.yakihonne.com`, `https://blossom.ditto.pub` | `https://` Blossom servers given to new claims for the large mail they receive, and used by the server's own key; existing claims keep theirs |
+| `blossomServers` | `https://blossom.nmail.li`, `https://blossom.yakihonne.com`, `https://blossom.ditto.pub` | `https://` Blossom servers given to new domains for the large mail they receive, and used by the server's own key; connected domains keep theirs |
 | `indexerRelays` | `wss://purplepag.es/`, `wss://user.kindpag.es/`, `wss://indexer.coracle.social/` | `wss://` relays where the lists of other pubkeys (kinds 10002, 10050 and 10063) are looked up, and where the domain keys publish their [lists](#lists-of-the-domain-key) |
 | `dnsblZones` | none | Five DNS [blocklists](#blocklists) at most, like `zen.spamhaus.org`, that refuse mail from the servers they list. Empty checks none |
-| `quotas` | every one `null` | The [quotas](#quotas) of every key |
+| `quotas` | every one `null` | The [quotas](#quotas) |
 
 URLs must point at public hosts, and each list of URLs needs one at least.
 
 ### Quotas
 
-What a key may do. The quotas apply to every key but the admins', who have none. A quota is a whole number, or `null` for no limit.
+What the users may do. The quotas apply to every key but the admins', and the one on new addresses to the catch-all of every domain, as anyone who writes to a domain makes it create some. A quota is a whole number, or `null` for no limit.
 
 | Quota | Counts | Once reached |
 |-------|--------|--------------|
-| `addresses` | The addresses the key created, on its own domains, those their catch-all created included, and on shared ones. Deleting one frees its place | A new address answers `403 address_quota`, and the catch-all of the key's domains creates none |
-| `addressesPerHour` | The addresses the key created over the last hour, deleted since or not | A new address answers `429 address_rate_quota`, and the catch-all creates none |
-| `pendingDomains` | The key's claims whose ownership record is not found yet | A new claim answers `403 pending_domain_quota` |
-| `recipientsPerDay` | The recipients each domain of the key sent to over the last 24 hours, whoever sent from it | A mail that would go over is [refused](#receiving-the-wraps) |
-| `keysPerAddress` | The pubkeys one address the key declares delivers to. One is always allowed, and an address keeps the pubkeys it has when the quota goes down | Giving an address more answers `403 keys_per_address_quota` |
+| `addressesPerHour` | The addresses one key created over the last hour, and those the catch-all of one domain did, deleted since or not | A new address answers `429 address_rate_quota`, and the catch-all creates none |
+| `recipientsPerDay` | The recipients one domain sent to over the last 24 hours, whoever sent from it | A mail that would go over is [refused](#receiving-the-wraps), unless an admin sends it |
 | `addressesPerIpPerHour` | The addresses every key created over the last hour from the [client](#client-address) of this request, deleted since or not. IPv6 addresses count by /64. The count stays in memory: no IP address is stored, and a restart starts it over | A new address answers `429 address_ip_quota`. The catch-all has no client and counts nothing |
 | `recipientsPerIpPerHour` | The recipients of the mail every key sent over the last hour from the client that gave the wraps to the [server relay](#receiving-the-wraps), counted like `addressesPerIpPerHour`. The mail of the admins is not limited | A mail that would go over is answered `rate-limited`, and the client sends it again later. One with more recipients than the quota is refused |
 
@@ -274,22 +265,11 @@ Each is returned as:
 
 `value` is the suggested record. `status` is `ok`, `missing`, `mismatch` or `error` when a lookup failed, as for the records of a domain.
 
-### Suspension
-
-A suspension takes the domain name out of service, whichever key claims it:
-
-- `RCPT TO` on the domain is refused with `550 5.1.1`, except [`abuse@`](#abuse-reports).
-- NIP-05 resolves no name on it and Caddy gets it no new certificate.
-- Its key stops listening for wraps within 30 seconds, and the mail it still had queued fails at its next attempt.
-- No new claim is made on it, and its owner can no longer check it or manage its addresses. The owner still sees it, marked as suspended, and can release it; the suspension stays.
-
-Lifting the suspension puts back the verified claim with its addresses as they were. Its key listens again from two days back, so wraps sent meanwhile are sent then.
-
 ## NIP-05
 
 `GET /.well-known/nostr.json?name=<local part>` answers on the connected domains themselves: the domain is taken from the `Host` header, so their HTTPS has to reach this server. It needs no authentication and sends `Access-Control-Allow-Origin: *`.
 
-On a verified domain, `name` resolves to:
+On a connected domain, `name` resolves to:
 
 | `name` | Pubkey |
 |--------|--------|
@@ -301,9 +281,9 @@ On a verified domain, `name` resolves to:
 { "names": { "alice": "<hex>" } }
 ```
 
-An unknown, private or disabled name, one with several pubkeys, or any name on a domain that is not verified or is suspended, returns `{"names": {}}`. A missing `name` is `400 name_required`. There is no `relays` field: Nostr Mail finds relays through kind 10050.
+An unknown, private or disabled name, one with several pubkeys, or any name on a domain that is not connected, returns `{"names": {}}`. A missing `name` is `400 name_required`. There is no `relays` field: Nostr Mail finds relays through kind 10050.
 
-The domain's `https` record points it at `PUBLIC_IPV4`, where the reverse proxy gets its certificate on demand. Before that, it asks `GET /certificates/allowed?domain=<domain>`, which answers `200` for a verified domain that is not suspended and `404` otherwise, so pointing any name at the server does not make it request certificates. The proxy should not expose this route.
+The domain's A record points it at `PUBLIC_IPV4`, where the reverse proxy gets its certificate on demand. Before that, it asks `GET /certificates/allowed?domain=<domain>`, which answers `200` for a connected domain and `404` otherwise, so pointing any name at the server does not make it request certificates. The proxy should not expose this route.
 
 ## Receiving mail
 
@@ -313,7 +293,7 @@ The server also speaks SMTP on `SMTP_PORT`, where the `MX_HOST` of the connected
 |------|--------|
 | A connection from a public address that has 20 open already | `421 4.7.0`, closed |
 | `RCPT TO` from a client a [blocklist](#blocklists) lists, except to `abuse` | `554 5.7.1` |
-| `RCPT TO` on a domain that is not verified or is suspended, or a local part that is neither a declared address, an npub, `abuse`, nor one the [catch-all](#catch-all) creates (`abuse` is taken on a suspended domain, on one the server served once, and on `MX_HOST`) | `550 5.1.1` |
+| `RCPT TO` on a domain that is not connected, or a local part that is neither a declared address, an npub, `abuse`, `postmaster`, nor one the [catch-all](#catch-all) creates (`abuse` is also taken on a domain the server served once, and `abuse` and `postmaster` on `MX_HOST`) | `550 5.1.1` |
 | `RCPT TO` on an address none of whose pubkeys has inbox relays (neither DM relays in a kind 10050 nor read relays in a kind 10002), except to `abuse` | `450 4.2.0` |
 | `RCPT TO` on a [disabled](#addresses) address | `250`, and the message is dropped for it |
 | A message from a sender an address [blocks](#blocked-senders) | `250`, and the message is dropped for that address |
@@ -370,9 +350,9 @@ With `INBOUND_NOTIFICATION_URL` and `INBOUND_NOTIFICATION_TOKEN` set, the server
 
 ### Abuse reports
 
-`abuse@<domain>` (RFC 2142) always exists on a verified domain. It reaches the domain owner and every key of `ADMIN_PUBKEYS`, plus the pubkeys it is declared to, if any: the server sends the domain's mail, so its admins hear about complaints too. Each of them gets one wrap. A pubkey without inbox relays is skipped rather than deferring the complaint, which the server keeps anyway.
+`abuse@<domain>` (RFC 2142) always exists. It reaches every key of `ADMIN_PUBKEYS`, plus the pubkeys it is declared to, if any. Each of them gets one wrap. A pubkey without inbox relays is skipped rather than deferring the complaint, which the server keeps anyway.
 
-`abuse@` keeps taking mail when the domain is out of service: while it is [suspended](#suspension), and after its claim is released if the server served it once, as complaints about the mail it sent can come later. A suspended domain's verified owner and the admins get it as usual. When nobody owns the domain any more, or it was suspended before anyone claimed it, no domain key is left to write it, so the admins get it written by the server's own key. `abuse@MX_HOST`, where complaints about the server's address go, also reaches the admins under that key. A domain the server never served nor suspended takes no mail at all.
+`abuse@` keeps taking mail after its domain is removed, as complaints about the mail it sent can come later. No domain key is left to write it then, so the admins get it written by the server's own key. `abuse@MX_HOST`, where complaints about the server's address go, also reaches the admins under that key. A domain the server never served takes no mail at all.
 
 The server's key is created on its first start and stored in the database; its hex pubkey is logged as `serverPubkey` when SMTP starts listening. When nobody can get a complaint over Nostr (no admin, or no inbox relays), the server answers `250` with `Kept on this server`.
 
@@ -390,15 +370,13 @@ The server also keeps every message sent to `abuse@`, once per domain, before pu
 }
 ```
 
-`from` and `subject` are the decoded fields, cut at 300 characters. The message itself, as delivered over Nostr with the trace fields on top, is read as `message/rfc822` from `GET /admin/abuse-reports/{id}` by an admin, or from `GET /domains/{domain}/abuse-reports/{id}` by the owner of the domain, with the same NIP-98 authentication. The owner gets `404 domain_not_found` without a claim on the domain and `404 abuse_report_not_found` for a report that is not in its list.
-
-The admins and the owner each delete a report for themselves, with `DELETE` on the same paths: `204`, or the same `404` errors. The admins keep the reports the owner deletes, so a domain cannot hide the complaints about it, and the owner keeps the reports the admins delete. The message is dropped from the server once nobody reads it any more: both deleted it, or the admins did and no owner gets it (a report received before the current claim, or none). The wraps already delivered over Nostr stay with their recipients.
+`from` and `subject` are the decoded fields, cut at 300 characters. The message itself, as delivered over Nostr with the trace fields on top, is read as `message/rfc822` from `GET /admin/abuse-reports/{id}`. `DELETE` on the same path deletes the report for every admin. The wraps already delivered over Nostr stay with their recipients.
 
 ### Postmaster
 
-`postmaster@<domain>` (RFC 5321 4.5.1) always exists on a verified domain in service. It reaches the domain owner, plus the pubkeys it is declared to while that address is enabled: the owner can point it to other keys too, never away from itself. A catch-all does not create it. The admins do not get it, as it is about the domain's own mail: `postmaster@MX_HOST`, where other servers write about the mail this one sends, reaches them instead, written by the server's key, and is refused when `ADMIN_PUBKEYS` is empty.
+`postmaster@<domain>` (RFC 5321 4.5.1) always exists on a connected domain. Like `abuse@`, it reaches the admins, plus the pubkeys it is declared to while that address is enabled. A catch-all does not create it. `postmaster@MX_HOST`, where other servers write about the mail this one sends, reaches the admins too, written by the server's key. Both are refused when there is nobody to get them.
 
-Unlike `abuse@`, no copy is kept on the server, the message waits for inbox relays like any other, and a suspended or released domain refuses it. `RCPT TO:<Postmaster>` without a domain, which RFC 5321 also asks servers to take, is refused with `501` by the SMTP library before the server sees it.
+Unlike `abuse@`, no copy is kept on the server, the message waits for inbox relays like any other, and a removed domain refuses it. `RCPT TO:<Postmaster>` without a domain, which RFC 5321 also asks servers to take, is refused with `501` by the SMTP library before the server sees it.
 
 ### Large messages
 
@@ -408,7 +386,7 @@ NIP-44 caps what a gift wrap can carry, so a MIME of 32 KB or more goes to Bloss
 2. The blob is uploaded (BUD-02) to the inbox servers of each recipient (kind 11708, else its kind 10063) and to the Blossom servers of the recipient's domain, with a BUD-11 token signed by a domain key and scoped to each server and to the blob. On an inbox server, the token's `p` tags name the recipients that list it, so that the server keeps the blob for them ([blob pinning](https://openspecs.uid.ovh/spec/npub1kg4sdvz3l4fr99n2jdz2vdxe2mpacva87hkdetv76ywacsfq5leqquw5te/bud-blob-pinning)) and not for the domain key. One server storing it is enough.
 3. The rumor's `content` is empty and it carries `x` (SHA-256 of the blob), `encryption-algorithm` (`aes-gcm`), `decryption-key` and `decryption-nonce` (both base64). Every recipient gets the same blob.
 
-A client that knows inbox servers looks for the blob on the recipient's. Other clients look on the servers of the kind 10063 of the author (the domain key) and of the recipient, then on their own defaults. The domain key's list names the server's [Blossom endpoint](#receiving-the-blobs), which only holds the mail the domains send, so the blob is found on the recipient's servers or on the claim's: the default [Blossom servers](#settings) are the ones Nostr Mail clients always check as a last resort.
+A client that knows inbox servers looks for the blob on the recipient's. Other clients look on the servers of the kind 10063 of the author (the domain key) and of the recipient, then on their own defaults. The domain key's list names the server's [Blossom endpoint](#receiving-the-blobs), which only holds the mail the domains send, so the blob is found on the recipient's servers or on the domain's: the default [Blossom servers](#settings) are the ones Nostr Mail clients always check as a last resort.
 
 A recipient's wrap goes to its inbox relays: its DM relays (kind 10050) when it lists any, else the read relays of its NIP-65 list (kind 10002). The NIP-65 list is looked up on the [indexer relays](#settings). The DM relays, the Blossom servers (kind 10063) and the inbox servers (kind 11708) are looked up there too and on the pubkey's NIP-65 write relays, and the most recent list wins. A list is written by whoever holds the key, so only public `wss://` and `https://` hosts are contacted, at most 8 of each per recipient. The server answers NIP-42 AUTH with the domain's key.
 
@@ -442,7 +420,7 @@ A Nostr Mail client sends mail for a legacy recipient through the domain of its 
 
 ### Receiving the wraps
 
-The domain keys announce one relay, the server's own: `wss://nostr.MX_HOST`. It is a NIP-01 relay that takes the gift wraps (kind 1059) tagged with a verified domain key, checks each one as it arrives, and answers `OK`:
+The domain keys announce one relay, the server's own: `wss://nostr.MX_HOST`. It is a NIP-01 relay that takes the gift wraps (kind 1059) tagged with a domain key, checks each one as it arrives, and answers `OK`:
 
 | Answer | When |
 |--------|------|
@@ -462,9 +440,10 @@ A wrap is refused, and never sent, when:
 | The domain's last check found SPF and DKIM | `<domain> does not send mail until its SPF and DKIM records are found` |
 | The wrap opens with the domain key, its seal is signed by the rumor's author, and the rumor is a kind 1301 | The wrap does not hold an email |
 | A blob, if the rumor points to one, is in the clear or named with `aes-gcm`, its key and its nonce | The email points to a blob it gives no way to decrypt |
-| `mail-from` is an address of the domain that delivers to the author: a declared name among whose pubkeys the author is, private or not, or the author's own `npub1...` | `<address> is not an address of the sender` |
+| The author is not a [blocked key](#blocked-keys) | `This key is blocked on this server` |
+| `mail-from` is a declared address of the domain that delivers to the author, private or not | `<address> is not an address of the sender`, or `<address> only receives mail: send from an address created on <domain>` for the author's own `npub1...` |
 | 1 to 50 `rcpt-to` tags, each `local@domain` with a dot-atom local part | Not an address mail can be relayed to |
-| The domain stays within the [quota](#quotas) of its owner: its recipients over the last 24 hours, this mail's included | `<domain> sends mail to <n> recipients a day at most` |
+| The domain stays within its daily [quota](#quotas), this mail's recipients included, or the author is an admin | `<domain> sends mail to <n> recipients a day at most` |
 | The mail has no more recipients than the hourly quota of its client | `One IP address sends mail to <n> recipients an hour at most` |
 
 The refusal is recorded with the wrap id and logged.
@@ -521,8 +500,8 @@ cp .env.example .env
 | `MX_HOST` | yes | | SMTP host that connected domains point their MX at, and the name the server greets with when it sends. The server's relay and Blossom server answer at `nostr.MX_HOST` |
 | `SPF_INCLUDE` | yes | | Domain whose SPF record lists the address the server sends from |
 | `PUBLIC_IPV4` | yes | | IPv4 address that connected domains point their A record at, so that their HTTPS reaches this server |
-| `ADMIN_PUBKEYS` | no | nobody | Comma-separated npubs or hex public keys allowed to call the [admin routes](#admin), which also receive [abuse reports](#abuse-reports) |
-| `DKIM_SELECTOR` | no | `nostrmail` | Selector given to new claims; existing claims keep theirs |
+| `ADMIN_PUBKEYS` | no | nobody | Comma-separated npubs or hex public keys of the admins, the only ones to connect [domains](#domains) and call the [admin routes](#admin). They also receive the mail to [`abuse@`](#abuse-reports) and [`postmaster@`](#postmaster) |
+| `DKIM_SELECTOR` | no | `nostrmail` | Selector given to new domains; connected domains keep theirs |
 | `DNS_SERVERS` | no | system resolver | Comma-separated IP addresses used for the record checks, SPF, DKIM, DMARC and the [blocklists](#blocklists) |
 | `RSPAMD_URL` | no | no filter | `http://` URL of the Rspamd worker that [filters spam](#spam-filter), like `http://rspamd:11333` |
 | `INBOUND_NOTIFICATION_URL` | no | no push | `http://` or `https://` URL of nmail-api's `/inbound/notifications`, which [pushes the mail received](#push-notifications) to phones, set together with `INBOUND_NOTIFICATION_TOKEN` |

@@ -10,7 +10,7 @@
 {$SITE_HOST} {
 	encode
 
-	@api path /domains /domains/* /admin/* /.well-known/nostr.json /nip05/* /healthz
+	@api path /account /domains/* /admin/* /.well-known/nostr.json /nip05/* /healthz
 	handle @api {
 		reverse_proxy server:3000
 	}
@@ -52,7 +52,7 @@ https:// {
 		reverse_proxy server:3000
 	}
 
-	# Temporary, so browsers drop it once the owner serves NIP-05 from their own website.
+	# Temporary, so browsers drop it once the domain serves NIP-05 from its own website.
 	handle {
 		redir https://{$SITE_HOST}/ 302
 	}
