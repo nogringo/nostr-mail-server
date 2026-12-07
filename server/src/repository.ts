@@ -348,6 +348,14 @@ export class PgDomainRepository implements DomainRepository {
     return result.rows.map(toAddress)
   }
 
+  async hasPublicAddress(domain: string, pubkey: string): Promise<boolean> {
+    const result = await this.pool.query(
+      'select 1 from addresses where domain = $1 and pubkeys = array[$2::text] and enabled and not private limit 1',
+      [domain, pubkey],
+    )
+    return result.rows.length > 0
+  }
+
   async putAddress(input: NewAddress): Promise<Address> {
     const result = await this.pool.query<AddressRow>(
       `

@@ -151,7 +151,7 @@ An address is enabled unless `enabled` is `false`. A disabled address takes its 
 A local part is lowercased and keeps to the NIP-05 characters: dot-separated runs of `a-z`, `0-9`, `-` and `_`, 64 characters at most. The [catch-all](#catch-all) creates other ones too, like `you+news`, which are then managed like the rest, URL-encoded in the path. Reserved names cannot be declared:
 
 - `_smtp`, the domain's own key.
-- Anything starting with `npub1`: an npub local part already resolves to its pubkey on every domain without being declared. Such an address only receives: [sending](#receiving-the-wraps) needs a declared one, as a new npub costs nothing and no limit would hold against it.
+- Anything starting with `npub1`: an npub local part resolves to its pubkey without being declared, for any key on a [shared domain](#shared-domains), and on the others for the keys [NIP-05](#nip-05) already shows there, those with an address that is neither private nor disabled and has one pubkey. Any other key, an admin's or that of a private address included, has no npub address there: otherwise, trying npubs would tell whose the domain and its private addresses are. An npub address only receives: [sending](#receiving-the-wraps) needs a declared one, as a new npub costs nothing and no limit would hold against it.
 
 The addresses are deleted with their domain.
 
@@ -167,7 +167,7 @@ A key behind an address that blocks the sender still gets the message when anoth
 
 ### Shared domains
 
-On a domain an admin shares, any key creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. The admins can still change or remove them, and take over those they point at other pubkeys.
+On a domain an admin shares, any key receives at its npub address, creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. The admins can still change or remove them, and take over those they point at other pubkeys.
 
 The routes are those of the [addresses](#addresses). For a key that is not an admin:
 
@@ -274,7 +274,7 @@ On a connected domain, `name` resolves to:
 | `name` | Pubkey |
 |--------|--------|
 | `_smtp` | The domain's own key, which clients wrap the mail they send from the domain to |
-| `npub1...` | The pubkey it encodes |
+| `npub1...` | The pubkey it encodes, when it has an [npub address](#addresses) on the domain |
 | A declared address with one pubkey, neither private nor disabled | Its pubkey |
 
 ```json
@@ -293,7 +293,7 @@ The server also speaks SMTP on `SMTP_PORT`, where the `MX_HOST` of the connected
 |------|--------|
 | A connection from a public address that has 20 open already | `421 4.7.0`, closed |
 | `RCPT TO` from a client a [blocklist](#blocklists) lists, except to `abuse` | `554 5.7.1` |
-| `RCPT TO` on a domain that is not connected, or a local part that is neither a declared address, an npub, `abuse`, `postmaster`, nor one the [catch-all](#catch-all) creates (`abuse` is also taken on a domain the server served once, and `abuse` and `postmaster` on `MX_HOST`) | `550 5.1.1` |
+| `RCPT TO` on a domain that is not connected, or a local part that is neither a declared address, an npub that has an [address](#addresses) on the domain, `abuse`, `postmaster`, nor one the [catch-all](#catch-all) creates (`abuse` is also taken on a domain the server served once, and `abuse` and `postmaster` on `MX_HOST`) | `550 5.1.1` |
 | `RCPT TO` on an address none of whose pubkeys has inbox relays (neither DM relays in a kind 10050 nor read relays in a kind 10002), except to `abuse` | `450 4.2.0` |
 | `RCPT TO` on a [disabled](#addresses) address | `250`, and the message is dropped for it |
 | A message from a sender an address [blocks](#blocked-senders) | `250`, and the message is dropped for that address |

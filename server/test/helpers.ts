@@ -273,6 +273,12 @@ export class MemoryDomainRepository implements DomainRepository {
       .sort((left, right) => left.domain.localeCompare(right.domain) || left.localPart.localeCompare(right.localPart))
   }
 
+  async hasPublicAddress(domain: string, pubkey: string): Promise<boolean> {
+    return (await this.listAddresses(domain)).some(
+      (address) => address.pubkeys.join() === pubkey && address.enabled && !address.private,
+    )
+  }
+
   async putAddress(input: NewAddress): Promise<Address> {
     this.assertAvailable()
     const existing = this.addresses.get(key(input.domain, input.localPart))

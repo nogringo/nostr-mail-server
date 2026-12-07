@@ -235,14 +235,36 @@ test('a key behind an address that blocks the sender still gets the mail through
   expect(await repo.findAddress('example.com', 'bob')).toMatchObject({ receivedCount: 0, blockedCount: 1 })
 })
 
-test('an npub address is delivered without being declared', async () => {
-  const { network, send } = await setup()
+test('any npub address of a shared domain is delivered without being declared', async () => {
+  const { repo, network, send } = await setup()
+  await repo.setShared('example.com', true)
   const carol = signer()
   network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
 
   await send([`${npubEncode(carol.pubkey)}@example.com`])
 
   expect(openWrap(network.published[0].event, carol.sk).rumor.kind).toBe(1301)
+})
+
+test('a domain that is not shared refuses the npubs without a public address, admins and private ones included', async () => {
+  const { repo, network, admin, bob, send } = await setup()
+  const carol = signer()
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'shop',
+    pubkeys: [carol.pubkey],
+    createdBy: admin.pubkey,
+    private: true,
+  })
+  await repo.setCatchAll('example.com', admin.pubkey)
+  for (const key of [signer(), admin, carol]) {
+    network.inboxRelays.set(key.pubkey, ['wss://inbox.example/'])
+    await expect(send([`${npubEncode(key.pubkey)}@example.com`])).rejects.toMatchObject({ responseCode: 550 })
+  }
+
+  await send([`${npubEncode(bob.pubkey)}@example.com`])
+
+  expect(network.published.map(({ event }) => event.tags)).toEqual([[['p', bob.pubkey]]])
 })
 
 test('a catch-all domain creates the address it does not know for the key of its catch-all, private', async () => {

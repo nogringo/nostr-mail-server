@@ -53,7 +53,7 @@ export function normalizeDotAtom(value: string): string | null {
   return localPart.length <= 64 && DOT_ATOM.test(localPart) ? localPart : null
 }
 
-// npub local parts resolve to their own pubkey on every connected domain.
+// npub local parts only ever stand for their own pubkey.
 export function isReservedLocalPart(localPart: string): boolean {
   return localPart === SMTP_LOCAL_PART || localPart.startsWith('npub1')
 }
@@ -75,13 +75,25 @@ export function parseEmailAddress(value: string): { localPart: string; domain: s
 // An npub address is not stored: it keeps no counts and blocks no sender.
 type Mailbox = Pick<Address, 'pubkeys' | 'enabled' | 'blockedSenders'> & { stored: boolean }
 
+// The pubkey of an npub address: any on a shared domain, and on the others one that NIP-05 already shows there.
+// Taking the admins or the keys of private addresses too would let anyone find them by trying npubs.
+export async function findNpubPubkey(
+  repo: DomainRepository,
+  domain: Domain,
+  localPart: string,
+): Promise<string | null> {
+  const pubkey = decodeNpub(localPart)
+  if (!pubkey) return null
+  return domain.shared || (await repo.hasPublicAddress(domain.domain, pubkey)) ? pubkey : null
+}
+
 // The pubkeys behind an address of a connected domain: an npub local part is its
 // own pubkey, anything else has to be declared.
-export async function findMailbox(repo: DomainRepository, domain: string, localPart: string): Promise<Mailbox | null> {
-  const npubPubkey = decodeNpub(localPart)
+export async function findMailbox(repo: DomainRepository, domain: Domain, localPart: string): Promise<Mailbox | null> {
+  const npubPubkey = await findNpubPubkey(repo, domain, localPart)
   if (npubPubkey) return { pubkeys: [npubPubkey], enabled: true, blockedSenders: [], stored: false }
 
-  const address = await repo.findAddress(domain, localPart)
+  const address = await repo.findAddress(domain.domain, localPart)
   return address && { ...address, stored: true }
 }
 

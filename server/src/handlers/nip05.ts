@@ -1,7 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { normalizeLocalPart, SMTP_LOCAL_PART } from '../address.js'
+import { findNpubPubkey, normalizeLocalPart, SMTP_LOCAL_PART } from '../address.js'
 import { normalizeDomain, normalizeHost } from '../domain.js'
-import { decodeNpub } from '../nostr.js'
 import type { DomainRepository } from '../types.js'
 
 type Nip05Request = FastifyRequest<{ Querystring: { name?: unknown } }>
@@ -38,7 +37,7 @@ async function resolve(repo: DomainRepository, domain: string, localPart: string
   if (!connected) return null
   if (localPart === SMTP_LOCAL_PART) return connected.bridgePubkey
 
-  const npubPubkey = decodeNpub(localPart)
+  const npubPubkey = await findNpubPubkey(repo, connected, localPart)
   if (npubPubkey) return npubPubkey
 
   // A disabled address is hidden too, or Nostr clients would write to its key around it. So is one with

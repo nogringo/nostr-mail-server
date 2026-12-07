@@ -12,6 +12,7 @@ import {
 } from './helpers.js'
 
 const PUBKEY = 'a'.repeat(64)
+const STRANGER = 'c'.repeat(64)
 
 async function setup() {
   const repo = new MemoryDomainRepository()
@@ -69,13 +70,32 @@ test('_smtp resolves to the own key of each domain', async () => {
   await app.close()
 })
 
-test('an npub local part resolves without a stored address', async () => {
-  const { app } = await setup()
-  const name = npubEncode(PUBKEY)
+test('any npub resolves on a shared domain, without a stored address', async () => {
+  const { repo, app } = await setup()
+  await repo.setShared('example.com', true)
+  const name = npubEncode(STRANGER)
 
   const response = await lookup(app, 'example.com', `?name=${name}`)
 
-  expect(response.json()).toEqual({ names: { [name]: PUBKEY } })
+  expect(response.json()).toEqual({ names: { [name]: STRANGER } })
+
+  await app.close()
+})
+
+test('on a domain that is not shared, only the npub of a public address resolves', async () => {
+  const { repo, app } = await setup()
+  const name = npubEncode(STRANGER)
+  const shop = { domain: 'example.com', localPart: 'shop', pubkeys: [STRANGER], createdBy: PUBKEY }
+  const npubs = async (npub: string) => (await lookup(app, 'example.com', `?name=${npub}`)).json().names
+
+  expect(await npubs(npubEncode(PUBKEY))).toEqual({ [npubEncode(PUBKEY)]: PUBKEY })
+  expect(await npubs(name)).toEqual({})
+  for (const hidden of [{ private: true }, { enabled: false }, { pubkeys: [STRANGER, PUBKEY] }]) {
+    await repo.putAddress({ ...shop, ...hidden })
+    expect(await npubs(name), JSON.stringify(hidden)).toEqual({})
+  }
+  await repo.putAddress(shop)
+  expect(await npubs(name)).toEqual({ [name]: STRANGER })
 
   await app.close()
 })

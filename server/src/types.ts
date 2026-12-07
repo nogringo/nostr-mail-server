@@ -266,6 +266,8 @@ export interface DomainRepository {
   findAddress(domain: string, localPart: string): Promise<Address | null>
   // The addresses that deliver to a key, on every domain.
   listKeyAddresses(pubkey: string): Promise<Address[]>
+  // Whether NIP-05 shows the key for an address of the domain.
+  hasPublicAddress(domain: string, pubkey: string): Promise<boolean>
   // Creates the address, or gives an existing one the new pubkeys, privacy and state. An address given other
   // pubkeys is managed by `createdBy` from then on, one that keeps its pubkeys by the same key.
   putAddress(input: NewAddress): Promise<Address>

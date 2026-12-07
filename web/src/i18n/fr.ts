@@ -191,7 +191,7 @@ const fr: Messages = {
     shared: {
       title: 'Ouvert à tous',
       label: (domain: string) => `Tout le monde peut créer des adresses sur ${domain}`,
-      note: 'Toute personne connectée à ce site les crée pour sa propre clé, et elles apparaissent dans la liste ci-dessus, où vous pouvez les supprimer. Les noms comme abuse, postmaster et support restent aux admins. Le refermer garde les adresses déjà créées.',
+      note: 'Toute personne connectée à ce site les crée pour sa propre clé, et elles apparaissent dans la liste ci-dessus, où vous pouvez les supprimer. Tout npub reçoit aussi des e-mails à npub1...@ sur le domaine. Les noms comme abuse, postmaster et support restent aux admins. Le refermer garde les adresses déjà créées, et les adresses npub des clés qui en ont une publique.',
       blocked: "Désactivez d'abord le catch-all.",
     },
     receive: {

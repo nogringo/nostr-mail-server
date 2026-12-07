@@ -6,7 +6,7 @@
 
 The other pages are for the keys of the server's `ADMIN_PUBKEYS`. `/connect` connects a new domain and opens its page. `/domain?name=<domain>` is the page of one domain, in tabs:
 
-- Addresses: `npub...@<domain>`, which only receives, and the named ones the admins and the users add. An admin points an address at an npub or a hex public key, or at several. A named address can be made private, so that NIP-05 does not show the key it reaches, and disabled, so that its mail is dropped while it still sends. Each one shows how much mail it received, blocked and sent, and lists the senders it blocks. The server can also pick a random name. Below come the catch-all, with the key that gets its mail, and the switch that opens the domain to everyone.
+- Addresses: `npub...@<domain>`, which only receives, on a domain open to everyone or where the admin's key has a public address, and the named ones the admins and the users add. An admin points an address at an npub or a hex public key, or at several. A named address can be made private, so that NIP-05 does not show the key it reaches, and disabled, so that its mail is dropped while it still sends. Each one shows how much mail it received, blocked and sent, and lists the senders it blocks. The server can also pick a random name. Below come the catch-all, with the key that gets its mail, and the switch that opens the domain to everyone.
 - DNS: the records to publish, and their check.
 - Settings: the domain key (`_smtp@<domain>`), whose nsec an admin can show or replace with another one, and removing the domain.
 

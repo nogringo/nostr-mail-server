@@ -184,7 +184,7 @@ const en = {
     shared: {
       title: 'Open to everyone',
       label: (domain: string) => `Anyone can create addresses on ${domain}`,
-      note: 'Anyone who signs in on this site creates them for their own key, and they show in the list above, where you can remove them. Names like abuse, postmaster and support stay with the admins. Closing it again keeps the addresses already created.',
+      note: 'Anyone who signs in on this site creates them for their own key, and they show in the list above, where you can remove them. Any npub also receives mail at npub1...@ on the domain. Names like abuse, postmaster and support stay with the admins. Closing it again keeps the addresses already created, and the npub addresses of the keys that have a public one.',
       blocked: 'Turn the catch-all off first.',
     },
     receive: {

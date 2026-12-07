@@ -270,6 +270,20 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     expect(await repo.listKeyAddresses('d'.repeat(64))).toEqual([])
   })
 
+  test('a key has a public address on a domain while one is enabled, not private and its own alone', async () => {
+    const address = { domain: 'empty.example', localPart: 'carol', pubkeys: [CAROL], createdBy: ALICE }
+    const isPublic = () => repo.hasPublicAddress('empty.example', CAROL)
+
+    expect(await isPublic()).toBe(false)
+    for (const hidden of [{ private: true }, { enabled: false }, { pubkeys: [CAROL, BOB] }]) {
+      await repo.putAddress({ ...address, ...hidden })
+      expect(await isPublic(), JSON.stringify(hidden)).toBe(false)
+    }
+    await repo.putAddress(address)
+    expect(await isPublic()).toBe(true)
+    expect(await repo.hasPublicAddress('a.example', CAROL)).toBe(false)
+  })
+
   test('the addresses go away with the domain, the deleted ones too', async () => {
     await repo.putAddress({ domain: 'a.example', localPart: 'gone', pubkeys: [ALICE], createdBy: ALICE })
     await repo.deleteAddress('a.example', 'gone')

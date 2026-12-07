@@ -69,7 +69,7 @@ function DomainView({ initial, api, ownPubkey }: { initial: Domain; api: Api; ow
   const panels: Record<Tab, ReactNode> = {
     addresses: (
       <div className="space-y-10">
-        <Addresses domain={domain.domain} api={api} ownPubkey={ownPubkey} />
+        <Addresses domain={domain.domain} shared={domain.shared} api={api} ownPubkey={ownPubkey} />
         <CatchAll
           key={domain.catchAllPubkey ?? 'off'}
           domain={domain}

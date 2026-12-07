@@ -7,6 +7,7 @@ import { Button, CopyButton, ErrorText } from './ui'
 
 interface Props {
   domain: string
+  shared: boolean
   api: Api
   ownPubkey: string
 }
@@ -16,13 +17,17 @@ const ACTION = 'cursor-pointer rounded px-1.5 py-0.5 text-muted text-sm hover:bg
 const byLocalPart = (left: { localPart: string }, right: { localPart: string }) =>
   left.localPart.localeCompare(right.localPart)
 
-export default function Addresses({ domain, api, ownPubkey }: Props) {
+export default function Addresses({ domain, shared, api, ownPubkey }: Props) {
   const t = useMessages()
   const locale = useLocale()
   const [addresses, setAddresses] = useState<Address[]>([])
   const [deleted, setDeleted] = useState<DeletedAddress[]>([])
   const [error, setError] = useState<string | null>(null)
   const ownNpub = npubOf(ownPubkey)
+  // As the server resolves npub addresses.
+  const npubReceives =
+    shared ||
+    addresses.some(({ pubkeys, enabled, ...address }) => enabled && !address.private && pubkeys.join() === ownPubkey)
 
   useEffect(() => {
     api.listAddresses(domain).then(
@@ -113,8 +118,8 @@ export default function Addresses({ domain, api, ownPubkey }: Props) {
   return (
     <div>
       <p className="text-muted text-sm">{t.addresses.intro}</p>
-      <ul className="mt-3 divide-y divide-rule rounded-lg border border-rule bg-surface">
-        <AddressRow address={`${ownNpub}@${domain}`} deliveredTo={t.common.yourKeyReceiveOnly} />
+      <ul className="mt-3 divide-y divide-rule rounded-lg border border-rule bg-surface empty:hidden">
+        {npubReceives && <AddressRow address={`${ownNpub}@${domain}`} deliveredTo={t.common.yourKeyReceiveOnly} />}
         {addresses.map((address) => {
           const several = address.pubkeys.length > 1
           return (

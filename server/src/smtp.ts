@@ -226,7 +226,7 @@ export function createSmtpServer(
     const domain = await repo.findDomain(name)
     if (!domain) return null
 
-    const mailbox = await findMailbox(repo, name, localPart)
+    const mailbox = await findMailbox(repo, domain, localPart)
     if (!mailbox) {
       const pubkey = await catchAllTarget(repo, quotas, domain, localPart)
       return pubkey ? { targets: [{ writer: domainWriter(domain), pubkey }], caughtFor: pubkey } : null
