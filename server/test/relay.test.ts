@@ -5,7 +5,6 @@ import { buildApp } from '../src/app.js'
 import type { DeliveryResult, MailTransport } from '../src/delivery.js'
 import { registerRelayRoutes } from '../src/handlers/relay.js'
 import { Outbox, RateLimited } from '../src/outbox.js'
-import { SignerUnavailable } from '../src/signer.js'
 import {
   apiConfig,
   domainConfig,
@@ -140,7 +139,7 @@ test('the relay writes down each event it refuses, with the key it was addressed
 test('a wrap that cannot be checked now is to be sent again later', async () => {
   const outbox = {
     receive: async () => {
-      throw new SignerUnavailable('The bunker did not answer')
+      throw new Error('The database is down')
     },
   }
   const { app, domain, socket } = await setup(outbox)

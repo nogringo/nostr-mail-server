@@ -12,7 +12,6 @@ const domain: Domain = {
   dkimPrivateKey: 'unused',
   bridgePubkey: 'b'.repeat(64),
   bridgePrivateKey: 'unused',
-  bridgeBunker: null,
   blossomServers: [],
   nip05: 'server',
   shared: false,

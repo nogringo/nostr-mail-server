@@ -1,5 +1,5 @@
-import type { NostrEvent } from 'nostr-tools/pure'
-import type { DomainSigners } from './bunker.js'
+import { finalizeEvent, type NostrEvent } from 'nostr-tools/pure'
+import { hexToBytes } from 'nostr-tools/utils'
 import {
   BLOSSOM_INBOX_LIST_KIND,
   BLOSSOM_SERVER_LIST_KIND,
@@ -7,8 +7,7 @@ import {
   RELAY_LIST_KIND,
   type RelayNetwork,
 } from './relays.js'
-import { type KeySigner, SignerRefusal, SignerUnavailable } from './signer.js'
-import type { ApiConfig, DomainRepository, ServerSettings } from './types.js'
+import type { ApiConfig, Domain, DomainRepository, ServerSettings } from './types.js'
 
 // What the domain keys announce, the server's relay and Blossom endpoint, and
 // the indexers their lists go to.
@@ -31,54 +30,29 @@ export function listsTargets(
 // (BUD-03) for the clients that know no inbox server. The server's relay only
 // takes mail, so it is a read relay alone.
 export function domainLists(
-  signer: KeySigner,
+  domainKey: Uint8Array,
   { relay, blossomServer }: Pick<ListsTargets, 'relay' | 'blossomServer'>,
   createdAt: number,
-): Promise<NostrEvent[]> {
-  return Promise.all([
-    signer.signEvent({
-      kind: RELAY_LIST_KIND,
-      created_at: createdAt,
-      content: '',
-      tags: [['r', relay, 'read']],
-    }),
-    signer.signEvent({
-      kind: DM_RELAY_LIST_KIND,
-      created_at: createdAt,
-      content: '',
-      tags: [['relay', relay]],
-    }),
-    signer.signEvent({
-      kind: BLOSSOM_SERVER_LIST_KIND,
-      created_at: createdAt,
-      content: '',
-      tags: [['server', blossomServer]],
-    }),
-    signer.signEvent({
-      kind: BLOSSOM_INBOX_LIST_KIND,
-      created_at: createdAt,
-      content: '',
-      tags: [['server', blossomServer]],
-    }),
-  ])
+): NostrEvent[] {
+  const lists: [number, string[]][] = [
+    [RELAY_LIST_KIND, ['r', relay, 'read']],
+    [DM_RELAY_LIST_KIND, ['relay', relay]],
+    [BLOSSOM_SERVER_LIST_KIND, ['server', blossomServer]],
+    [BLOSSOM_INBOX_LIST_KIND, ['server', blossomServer]],
+  ]
+  return lists.map(([kind, tag]) => finalizeEvent({ kind, created_at: createdAt, content: '', tags: [tag] }, domainKey))
 }
 
-// Publishes the lists on the indexers. Returns whether every list was signed
-// and accepted by at least one relay.
+// Publishes the lists on the indexers. Returns whether every list was accepted
+// by at least one relay.
 export async function publishDomainLists(
   network: RelayNetwork,
-  signer: KeySigner,
+  domain: Pick<Domain, 'bridgePrivateKey'>,
   targets: ListsTargets,
 ): Promise<boolean> {
-  let lists: NostrEvent[]
-  try {
-    lists = await domainLists(signer, targets, Math.floor(Date.now() / 1000))
-  } catch (error) {
-    if (error instanceof SignerUnavailable || error instanceof SignerRefusal) return false
-    throw error
-  }
-
-  const accepted = await Promise.all(lists.map((list) => network.publish(targets.indexerRelays, list, signer)))
+  const domainKey = hexToBytes(domain.bridgePrivateKey)
+  const lists = domainLists(domainKey, targets, Math.floor(Date.now() / 1000))
+  const accepted = await Promise.all(lists.map((list) => network.publish(targets.indexerRelays, list, domainKey)))
   return accepted.every((relays) => relays.length > 0)
 }
 
@@ -86,14 +60,11 @@ export async function publishDomainLists(
 export async function publishEveryDomainLists(
   repo: DomainRepository,
   network: RelayNetwork,
-  signers: DomainSigners,
   targets: ListsTargets,
 ): Promise<string[]> {
   const failed: string[] = []
   for (const domain of await repo.listVerifiedDomains()) {
-    if (!(await publishDomainLists(network, signers.forDomain(domain), targets))) {
-      failed.push(domain.domain)
-    }
+    if (!(await publishDomainLists(network, domain, targets))) failed.push(domain.domain)
   }
   return failed
 }

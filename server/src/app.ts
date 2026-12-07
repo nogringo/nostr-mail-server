@@ -1,5 +1,4 @@
 import Fastify, { type FastifyError, type FastifyRequest } from 'fastify'
-import { DomainSigners } from './bunker.js'
 import { registerAbuseRoutes } from './handlers/abuse.js'
 import { registerAddressRoutes } from './handlers/addresses.js'
 import { registerAdminRoutes } from './handlers/admin.js'
@@ -25,10 +24,9 @@ export function buildApp(
   settings: SettingsStore,
   {
     logger = false,
-    signers = new DomainSigners(),
     nip05Lookup = fetchNip05,
     quotas = new QuotaKeeper(repo, settings, config.adminPubkeys),
-  }: { logger?: boolean; signers?: DomainSigners; nip05Lookup?: Nip05Lookup; quotas?: QuotaKeeper } = {},
+  }: { logger?: boolean; nip05Lookup?: Nip05Lookup; quotas?: QuotaKeeper } = {},
 ) {
   const app = Fastify({
     // No client IP address in the logs, which would keep a history of who used the server.
@@ -45,11 +43,11 @@ export function buildApp(
 
   hashJsonBodies(app)
   app.get('/healthz', async () => 'ok')
-  registerDomainRoutes(app, repo, { config, dns, nip05Lookup, relays, signers, settings, quotas })
+  registerDomainRoutes(app, repo, { config, dns, nip05Lookup, relays, settings, quotas })
   registerAddressRoutes(app, repo, quotas)
   registerNip05Routes(app, repo)
   registerCertificateRoutes(app, repo)
-  registerAdminRoutes(app, repo, { config, dns, relays, signers, settings })
+  registerAdminRoutes(app, repo, { config, dns, relays, settings })
   registerAbuseRoutes(app, repo, config.adminPubkeys)
 
   return app

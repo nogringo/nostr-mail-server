@@ -7,7 +7,7 @@
 - Addresses, once the domain is verified: `npub...@<domain>`, always available, and the named ones the owner adds, each pointing at an npub or a hex public key. A named address can be made private, so that NIP-05 does not show the key it reaches, and disabled, so that its mail is dropped while it still sends. Each one shows how much mail it received, blocked and sent, and lists the senders it blocks. The server can also pick a random name.
 - DNS: the records to publish, and their check.
 - Abuse reports: the mail sent to `abuse@<domain>` since the owner verified it, each message shown or downloaded as `.eml`. A report the owner deletes stays with the admins.
-- Settings: the domain key (`_smtp@<domain>`), whose nsec the owner can show, replace with one of their own or hand to their bunker with a `bunker://` link, and removing the domain.
+- Settings: the domain key (`_smtp@<domain>`), whose nsec the owner can show or replace with one of their own, and removing the domain.
 
 The page opens on DNS until the domain sends and receives mail, then on Addresses. Each tab has its own URL fragment (`#dns`, `#abuse`, etc.).
 

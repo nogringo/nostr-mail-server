@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { type NostrEvent, verifyEvent } from 'nostr-tools/pure'
 import { afterEach, expect, test } from 'vitest'
 import { blossom, decryptBlob, encryptBlob, normalizeBlossomUrl } from '../src/blossom.js'
-import { keySigner, signer } from './helpers.js'
+import { signer } from './helpers.js'
 
 const servers: Server[] = []
 
@@ -74,7 +74,7 @@ test('upload PUTs the blob with a BUD-11 token scoped to the server and the blob
   const uploader = signer()
   const blob = encryptBlob(Buffer.from('a large email'))
 
-  const stored = await blossom.upload(new Map([[server.url, []]]), blob, keySigner(uploader))
+  const stored = await blossom.upload(new Map([[server.url, []]]), blob, uploader.sk)
 
   expect(stored).toEqual([server.url])
   const [upload] = server.uploads
@@ -108,7 +108,7 @@ test('upload pins the blob for the keys each server is an inbox server of', asyn
       [own.url, [carol.pubkey]],
     ]),
     blob,
-    keySigner(signer()),
+    signer().sk,
   )
 
   const pinned = (server: typeof shared) => {
@@ -133,7 +133,7 @@ test('upload returns only the servers that stored the blob', async () => {
   const stored = await blossom.upload(
     new Map([refusing.url, good.url, lying.url, closed.url].map((url) => [url, []])),
     encryptBlob(Buffer.from('mail')),
-    keySigner(signer()),
+    signer().sk,
   )
 
   expect(stored).toEqual([good.url])

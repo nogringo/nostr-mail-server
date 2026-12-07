@@ -1,4 +1,5 @@
 import type { DNSResolver } from 'mailauth'
+import { hexToBytes } from 'nostr-tools/utils'
 import {
   SMTPServer,
   type SMTPServerAddress,
@@ -16,22 +17,14 @@ import {
 } from './address.js'
 import { authenticateMessage, dmarcRejection, removeForgedResults, summarize } from './authentication.js'
 import { type BlobStore, type EncryptedBlob, encryptBlob } from './blossom.js'
-import { DomainSigners } from './bunker.js'
 import { type DnsblCheck, isPublicAddress, NO_DNSBL } from './dnsbl.js'
-import {
-  emailIdOf,
-  type InboundEmail,
-  MAX_BUNKER_INLINE_MIME_BYTES,
-  MAX_INLINE_MIME_BYTES,
-  wrapInboundEmail,
-} from './inbound.js'
+import { emailIdOf, type InboundEmail, MAX_INLINE_MIME_BYTES, wrapInboundEmail } from './inbound.js'
 import { decodedField, removeFields } from './mime.js'
 import { NO_PUSH, type PushNotifier, summarizeEmail } from './push.js'
 import { QuotaKeeper } from './quotas.js'
 import type { Inbox, RelayNetwork } from './relays.js'
 import { blocksSender, senderNames } from './senders.js'
 import type { SettingsStore } from './settings.js'
-import { type KeySigner, localSigner, SignerRefusal, SignerUnavailable } from './signer.js'
 import { NO_SPAM_CHECK, type SpamCheck, type SpamResult } from './spam.js'
 import type { TlsCredentials } from './tls.js'
 import type { AppConfig, Domain, DomainRepository, MailCount } from './types.js'
@@ -53,9 +46,8 @@ const SPAM_FIELD = 'X-Spam'
 
 // The key that writes the mail to Nostr, and the Blossom servers it lists.
 interface Writer {
-  signer: KeySigner
+  key: Uint8Array
   blossomServers: string[]
-  maxInlineMimeBytes: number
 }
 
 interface Target {
@@ -116,7 +108,6 @@ export function createSmtpServer(
   {
     logger = silent,
     tls,
-    signers = new DomainSigners(),
     quotas = new QuotaKeeper(repo, settings, adminPubkeys),
     dnsbl = NO_DNSBL,
     spamCheck = NO_SPAM_CHECK,
@@ -124,7 +115,6 @@ export function createSmtpServer(
   }: {
     logger?: SmtpLogger
     tls?: TlsCredentials
-    signers?: DomainSigners
     quotas?: QuotaKeeper
     dnsbl?: DnsblCheck
     spamCheck?: SpamCheck
@@ -141,22 +131,13 @@ export function createSmtpServer(
   const refusedRecipients = new WeakMap<SMTPServerSession, number>()
   const connections = new Map<string, number>()
   const countedSessions = new Set<string>()
-  const serverSigner = localSigner(serverPrivateKey)
 
   function serverWriter(): Writer {
-    return {
-      signer: serverSigner,
-      blossomServers: settings.current.blossomServers,
-      maxInlineMimeBytes: MAX_INLINE_MIME_BYTES,
-    }
+    return { key: hexToBytes(serverPrivateKey), blossomServers: settings.current.blossomServers }
   }
 
   function domainWriter(domain: Domain): Writer {
-    return {
-      signer: signers.forDomain(domain),
-      blossomServers: domain.blossomServers,
-      maxInlineMimeBytes: domain.bridgeBunker ? MAX_BUNKER_INLINE_MIME_BYTES : MAX_INLINE_MIME_BYTES,
-    }
+    return { key: hexToBytes(domain.bridgePrivateKey), blossomServers: domain.blossomServers }
   }
 
   async function checkRecipient(address: SMTPServerAddress, session: SMTPServerSession): Promise<void> {
@@ -388,32 +369,26 @@ export function createSmtpServer(
       return 'Delivered over Nostr'
     }
 
-    const maxInlineBytes = Math.min(...targets.map((target) => target.writer.maxInlineMimeBytes))
     const email: InboundEmail = {
       mailFrom,
       emailId,
-      body: mime.length < maxInlineBytes ? { mime: mime.toString('utf8') } : { blob: await storeBlob(mime, targets) },
+      body:
+        mime.length < MAX_INLINE_MIME_BYTES
+          ? { mime: mime.toString('utf8') }
+          : { blob: await storeBlob(mime, targets) },
     }
 
     // Clients file spam away, so no phone rings for it.
     const summary = spam ? null : summarizeEmail(message)
-    let published: boolean[]
-    try {
-      published = await Promise.all(
-        targets.map(async ({ writer, pubkey, relays: inboxRelays }) => {
-          const wrap = await wrapInboundEmail(email, writer.signer, pubkey)
-          // Before publishing: nmail-api pushes once per wrap, and a relay that notifies too only says a message came.
-          if (summary) await notify({ recipientPubkey: pubkey, relays: inboxRelays, wrap, email: summary })
-          const accepted = await relays.publish(inboxRelays, wrap, writer.signer)
-          return accepted.length > 0
-        }),
-      )
-    } catch (error) {
-      if (!(error instanceof SignerUnavailable || error instanceof SignerRefusal)) throw error
-      logger.info({ session: session.id, reason: error.message }, 'The bunker of a domain key did not write an email')
-      throw smtpError(451, '4.4.0 The key of the recipient domain is not available, try again later')
-    }
-
+    const published = await Promise.all(
+      targets.map(async ({ writer, pubkey, relays: inboxRelays }) => {
+        const wrap = wrapInboundEmail(email, writer.key, pubkey)
+        // Before publishing: nmail-api pushes once per wrap, and a relay that notifies too only says a message came.
+        if (summary) await notify({ recipientPubkey: pubkey, relays: inboxRelays, wrap, email: summary })
+        const accepted = await relays.publish(inboxRelays, wrap, writer.key)
+        return accepted.length > 0
+      }),
+    )
     if (published.includes(false)) {
       throw smtpError(451, '4.4.0 The recipient relays did not take the message, try again later')
     }
@@ -450,7 +425,7 @@ export function createSmtpServer(
       if (!servers.has(server)) servers.set(server, [])
     }
     // Any writing key can sign the upload: clients find the blob by its hash.
-    const stored = await blobs.upload(servers, blob, targets[0].writer.signer)
+    const stored = await blobs.upload(servers, blob, targets[0].writer.key)
     if (!stored.length) throw smtpError(451, '4.4.0 No Blossom server took the message, try again later')
 
     return blob

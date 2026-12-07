@@ -1,5 +1,4 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import type { DomainSigners } from '../bunker.js'
 import { normalizeDomain } from '../domain.js'
 import { listsTargets, publishEveryDomainLists } from '../lists.js'
 import { parsePubkey } from '../nostr.js'
@@ -26,9 +25,8 @@ export function registerAdminRoutes(
     config,
     dns,
     relays,
-    signers,
     settings,
-  }: { config: ApiConfig; dns: DnsLookup; relays: RelayNetwork; signers: DomainSigners; settings: SettingsStore },
+  }: { config: ApiConfig; dns: DnsLookup; relays: RelayNetwork; settings: SettingsStore },
 ): void {
   const admins = config.adminPubkeys
 
@@ -68,7 +66,7 @@ export function registerAdminRoutes(
     request.log.info({ changes: parsed.changes, admin }, 'Changed the settings of the server')
 
     if (!sameUrls(before.indexerRelays, after.indexerRelays)) {
-      void publishEveryDomainLists(repo, relays, signers, listsTargets(config, after)).then(
+      void publishEveryDomainLists(repo, relays, listsTargets(config, after)).then(
         (failed) => request.log.info({ failed }, 'Published the lists of the domain keys on the new indexers'),
         (error) => request.log.error({ error }, 'The lists of the domain keys could not be published'),
       )

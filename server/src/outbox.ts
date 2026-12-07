@@ -1,16 +1,15 @@
 import type { NostrEvent } from 'nostr-tools/pure'
+import { hexToBytes } from 'nostr-tools/utils'
 import { parseEmailAddress } from './address.js'
 import { AUTH_TAG_BYTES, type BlobStore, decryptBlob } from './blossom.js'
 import { deliveryReport, type FailedRecipient } from './bounce.js'
-import { DomainSigners } from './bunker.js'
 import type { DeliveryResult, MailTransport } from './delivery.js'
 import { signMessage } from './dkim.js'
-import { emailIdOf, MAX_BUNKER_INLINE_MIME_BYTES, MAX_INLINE_MIME_BYTES, wrapInboundEmail } from './inbound.js'
+import { emailIdOf, MAX_INLINE_MIME_BYTES, wrapInboundEmail } from './inbound.js'
 import { checkAuthor, checkSender, type OutboundEmail, openOutboundWrap, Refusal } from './outbound.js'
 import { QuotaKeeper } from './quotas.js'
 import type { RelayNetwork, Subscription } from './relays.js'
 import type { SettingsStore } from './settings.js'
-import type { KeySigner } from './signer.js'
 import type { Domain, DomainRepository, OutboundMessage, RecipientOutcome } from './types.js'
 
 export const GIFT_WRAP_KIND = 1059
@@ -29,7 +28,7 @@ const GIVE_UP_MS = 4 * 24 * 3600_000
 export const MAX_WRAP_AGE_SECONDS = 2 * 24 * 3600 + GIVE_UP_MS / 1000
 // Longer than a wrap may be old, plus the clock skew, so a wrap sent again is still known and not sent twice.
 const KEEP_MS = 7 * 24 * 3600_000
-// A client may upload a blob well before its wrap gets through, a bunker that is away for instance.
+// A client may upload a blob well before its wrap gets through, one past its hourly quota for instance.
 const UNCLAIMED_BLOB_MS = 24 * 3600_000
 
 // The wrap is not taken for now: the client sends it again later.
@@ -44,8 +43,8 @@ export interface OutboxLogger {
 // queued as it arrives, then delivered over SMTP and retried while the
 // recipient's server defers it.
 export class Outbox {
-  // By domain key, with the signer that answers NIP-42 for it.
-  private readonly subscriptions = new Map<string, { subscription: Subscription; signer: KeySigner }>()
+  // By domain key.
+  private readonly subscriptions = new Map<string, Subscription>()
   // Wraps handled by this process, with their date, to skip them when relays send them again.
   private readonly seen = new Map<string, number>()
   // Wraps being checked, with their answer.
@@ -67,7 +66,6 @@ export class Outbox {
     // The name the server greets the recipients' servers with.
     private readonly mxHost: string,
     private readonly logger: OutboxLogger,
-    private readonly signers = new DomainSigners(),
     private readonly quotas = new QuotaKeeper(repo, settings, []),
   ) {}
 
@@ -78,7 +76,7 @@ export class Outbox {
 
   async stop(): Promise<void> {
     clearInterval(this.timer)
-    for (const { subscription } of this.subscriptions.values()) subscription.close()
+    for (const subscription of this.subscriptions.values()) subscription.close()
     this.subscriptions.clear()
     await this.draining
   }
@@ -97,13 +95,10 @@ export class Outbox {
     }
   }
 
-  // One subscription per verified domain key, authenticated as that key. A key
-  // that moves between the server and a bunker gets a new one, and every key
-  // does when the relays change.
+  // One subscription per verified domain key, authenticated as that key. Every
+  // key gets a new one when the relays change.
   async syncSubscriptions(): Promise<void> {
-    const signers = new Map(
-      (await this.repo.listVerifiedDomains()).map((domain) => [domain.bridgePubkey, this.signers.forDomain(domain)]),
-    )
+    const domains = new Map((await this.repo.listVerifiedDomains()).map((domain) => [domain.bridgePubkey, domain]))
     const relays = this.settings.outboxRelays()
     const renew = Date.now() - this.renewedAt >= RENEW_SUBSCRIPTIONS_MS || relays.join(' ') !== this.listening
     if (renew) {
@@ -111,15 +106,16 @@ export class Outbox {
       this.listening = relays.join(' ')
     }
 
-    for (const [pubkey, { subscription, signer }] of this.subscriptions) {
-      if (renew || signers.get(pubkey) !== signer) {
+    for (const [pubkey, subscription] of this.subscriptions) {
+      if (renew || !domains.has(pubkey)) {
         subscription.close()
         this.subscriptions.delete(pubkey)
       }
     }
-    for (const [pubkey, signer] of signers) {
-      if (relays.length && !this.subscriptions.has(pubkey))
-        this.subscriptions.set(pubkey, { subscription: this.subscribe(signer, relays), signer })
+    for (const [pubkey, domain] of domains) {
+      if (relays.length && !this.subscriptions.has(pubkey)) {
+        this.subscriptions.set(pubkey, this.subscribe(domain, relays))
+      }
     }
 
     const oldest = now() - LOOKBACK_SECONDS
@@ -173,13 +169,13 @@ export class Outbox {
     return this.draining
   }
 
-  private subscribe(signer: KeySigner, relays: string[]): Subscription {
+  private subscribe({ bridgePubkey, bridgePrivateKey }: Domain, relays: string[]): Subscription {
     return this.relays.subscribe(
       relays,
-      { kinds: [GIFT_WRAP_KIND], '#p': [signer.pubkey], since: now() - LOOKBACK_SECONDS },
-      signer,
+      { kinds: [GIFT_WRAP_KIND], '#p': [bridgePubkey], since: now() - LOOKBACK_SECONDS },
+      hexToBytes(bridgePrivateKey),
       (wrap) => {
-        this.receive(wrap, signer.pubkey).catch((error) => {
+        this.receive(wrap, bridgePubkey).catch((error) => {
           this.logger.error({ wrapId: wrap.id, error }, 'A gift wrap could not be queued')
         })
       },
@@ -193,7 +189,7 @@ export class Outbox {
 
     let email: OutboundEmail
     try {
-      email = await openOutboundWrap(wrap, this.signers.forDomain(domain))
+      email = openOutboundWrap(wrap, hexToBytes(domain.bridgePrivateKey))
       await checkSender(this.repo, domain, email)
       const quota = await this.quotas.exceededRecipients(domain, email.recipients.length)
       if (quota !== null) throw new Refusal(`${domain.domain} sends mail to ${quota} recipients a day at most`)
@@ -243,7 +239,7 @@ export class Outbox {
     let results: Map<string, DeliveryResult>
     try {
       if (!domain) throw new Refusal('The domain is no longer connected')
-      email = await openOutboundWrap(message.wrap, this.signers.forDomain(domain))
+      email = openOutboundWrap(message.wrap, hexToBytes(domain.bridgePrivateKey))
       mime = await this.loadMime(domain, email)
       await checkAuthor(this.repo, domain, email.senderPubkey, mime)
       results = await this.send(email.mailFrom, addresses, await signMessage(mime, domain))
@@ -285,7 +281,7 @@ export class Outbox {
     { failed, original, arrivalDate }: { failed: FailedRecipient[]; original?: Buffer; arrivalDate: Date },
   ): Promise<void> {
     try {
-      const signer = this.signers.forDomain(domain)
+      const domainKey = hexToBytes(domain.bridgePrivateKey)
       const report = deliveryReport({
         domain: domain.domain,
         reportingMta: this.mxHost,
@@ -293,16 +289,16 @@ export class Outbox {
         arrivalDate,
         failed,
         original,
-        maxBytes: domain.bridgeBunker ? MAX_BUNKER_INLINE_MIME_BYTES : MAX_INLINE_MIME_BYTES,
+        maxBytes: MAX_INLINE_MIME_BYTES,
       })
       // RFC 5321 4.5.5: a report has a null reverse-path.
-      const wrap = await wrapInboundEmail(
+      const wrap = wrapInboundEmail(
         { mailFrom: '', emailId: emailIdOf(report), body: { mime: report.toString('utf8') } },
-        signer,
+        domainKey,
         email.senderPubkey,
       )
       const { relays } = await this.relays.findInbox(email.senderPubkey)
-      const accepted = await this.relays.publish(relays, wrap, signer)
+      const accepted = await this.relays.publish(relays, wrap, domainKey)
       this.logger.info(
         { domain: domain.domain, recipients: failed.length, relays: accepted.length },
         accepted.length ? 'Returned a delivery report to the sender' : 'No relay took the delivery report',

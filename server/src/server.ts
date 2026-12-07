@@ -1,6 +1,5 @@
 import { buildApp } from './app.js'
 import { blossom } from './blossom.js'
-import { DomainSigners } from './bunker.js'
 import { loadConfig } from './config.js'
 import { createSmtpTransport } from './delivery.js'
 import { createAuthResolver, createDnsLookup, createExchangerLookup } from './dns.js'
@@ -26,12 +25,9 @@ const repo = new PgDomainRepository(config.databaseUrl)
 const serverKey = await repo.findOrCreateServerKey(generateKeyPair())
 const settings = await SettingsStore.load(repo)
 const relays = new NostrRelayNetwork(() => settings.current.indexerRelays)
-// One registry for the API, SMTP and the outbox, so that each bunker gets one connection.
-const signers = new DomainSigners({ logger: { info: (details, message) => app.log.info(details, message) } })
 const quotas = new QuotaKeeper(repo, settings, config.adminPubkeys)
 const app = buildApp(repo, config, createDnsLookup(config.dnsServers), relays, settings, {
   logger: true,
-  signers,
   quotas,
 })
 const smtpLogger = app.log.child({ component: 'smtp' })
@@ -47,7 +43,6 @@ const smtp = createSmtpServer(
   {
     logger: smtpLogger,
     tls,
-    signers,
     quotas,
     dnsbl: createDnsblCheck(config.dnsServers, smtpLogger),
     spamCheck: config.rspamdUrl ? createRspamdCheck(config.rspamdUrl, smtpLogger) : NO_SPAM_CHECK,
@@ -68,7 +63,6 @@ const outbox = new Outbox(
   settings,
   config.mxHost,
   app.log.child({ component: 'outbox' }),
-  signers,
   quotas,
 )
 registerRelayRoutes(app, repo, outbox)
@@ -76,7 +70,7 @@ registerBlossomRoutes(app, repo, { config, settings, outbox })
 
 if (migrations.length) app.log.info({ migrations }, 'applied database migrations')
 if (await settings.announce(config.relayUrl, config.blossomUrl)) {
-  void publishEveryDomainLists(repo, relays, signers, listsTargets(config, settings.current)).then(
+  void publishEveryDomainLists(repo, relays, listsTargets(config, settings.current)).then(
     (failed) =>
       app.log.info({ failed }, 'Published the lists of the domain keys naming the server relay and Blossom server'),
     (error) => app.log.error({ error }, 'The lists of the domain keys could not be published'),
@@ -89,7 +83,6 @@ const shutdown = async () => {
   await new Promise<void>((resolve) => smtp.close(resolve))
   await app.close()
   await repo.close()
-  await signers.close()
   relays.close()
 }
 

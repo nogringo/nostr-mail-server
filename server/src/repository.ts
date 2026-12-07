@@ -5,8 +5,6 @@ import type {
   AbuseReport,
   Address,
   AllowedKey,
-  BridgeKey,
-  BunkerKey,
   DeletedAddress,
   Domain,
   DomainChecks,
@@ -35,8 +33,8 @@ const PIN_BLOB =
 
 const DOMAIN_COLUMNS = `
   domain, pubkey, verification_token, dkim_selector, dkim_public_key, dkim_private_key,
-  bridge_pubkey, bridge_private_key, bridge_bunker, blossom_servers, nip05, shared, catch_all, checks, checked_at,
-  verified_at, created_at
+  bridge_pubkey, bridge_private_key, blossom_servers, nip05, shared, catch_all, checks, checked_at, verified_at,
+  created_at
 `
 
 const ADDRESS_COLUMNS = `
@@ -67,8 +65,7 @@ interface DomainRow {
   dkim_public_key: string
   dkim_private_key: string
   bridge_pubkey: string
-  bridge_private_key: string | null
-  bridge_bunker: BunkerKey | null
+  bridge_private_key: string
   blossom_servers: string[]
   nip05: Nip05Host
   shared: boolean
@@ -324,29 +321,22 @@ export class PgDomainRepository implements DomainRepository {
     return (result.rowCount ?? 0) > 0
   }
 
-  async replaceBridgeKey(domain: string, pubkey: string, bridgeKey: BridgeKey): Promise<Domain | null> {
+  async replaceBridgeKey(domain: string, pubkey: string, bridgeKey: KeyPair): Promise<Domain | null> {
     return this.transaction(async (client) => {
       await client.query(
         `
           delete from outbound_messages
           where bridge_pubkey = (select bridge_pubkey from domains where domain = $1 and pubkey = $2)
-            and bridge_pubkey <> $3
         `,
-        [domain, pubkey, bridgeKey.bridgePubkey],
+        [domain, pubkey],
       )
       const result = await client.query<DomainRow>(
         `
-          update domains set bridge_pubkey = $3, bridge_private_key = $4, bridge_bunker = $5
+          update domains set bridge_pubkey = $3, bridge_private_key = $4
           where domain = $1 and pubkey = $2
           returning ${DOMAIN_COLUMNS}
         `,
-        [
-          domain,
-          pubkey,
-          bridgeKey.bridgePubkey,
-          bridgeKey.bridgePrivateKey,
-          bridgeKey.bridgeBunker ? JSON.stringify(bridgeKey.bridgeBunker) : null,
-        ],
+        [domain, pubkey, bridgeKey.pubkey, bridgeKey.privateKey],
       )
       return result.rows[0] ? toDomain(result.rows[0]) : null
     })
@@ -934,7 +924,6 @@ function toDomain(row: DomainRow): Domain {
     dkimPrivateKey: row.dkim_private_key,
     bridgePubkey: row.bridge_pubkey,
     bridgePrivateKey: row.bridge_private_key,
-    bridgeBunker: row.bridge_bunker,
     blossomServers: row.blossom_servers,
     nip05: row.nip05,
     shared: row.shared,

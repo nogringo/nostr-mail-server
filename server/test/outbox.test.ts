@@ -3,18 +3,15 @@ import { npubEncode } from 'nostr-tools/nip19'
 import type { NostrEvent } from 'nostr-tools/pure'
 import { expect, test, vi } from 'vitest'
 import { encryptBlob } from '../src/blossom.js'
-import { DomainSigners } from '../src/bunker.js'
 import type { DeliveryResult, MailTransport } from '../src/delivery.js'
+import { generateKeyPair } from '../src/nostr.js'
 import { Outbox, RateLimited } from '../src/outbox.js'
-import { SignerUnavailable } from '../src/signer.js'
 import {
   claim,
   domainConfig,
   FakeBlobStore,
-  FakeBunker,
   FakeRelayNetwork,
   MemoryDomainRepository,
-  newBridgeKey,
   openWrap,
   outboundWrap,
   sendingDomain,
@@ -50,7 +47,7 @@ class FakeTransport implements MailTransport {
   }
 }
 
-async function setup(bunker = new FakeBunker()) {
+async function setup() {
   const repo = new MemoryDomainRepository()
   const network = new FakeRelayNetwork()
   const blobs = new FakeBlobStore()
@@ -61,16 +58,7 @@ async function setup(bunker = new FakeBunker()) {
     blossomServers: [DOMAIN_SERVER],
     retiredDomainRelays: { [DOMAIN_RELAY]: new Date(Date.now() + 7 * DAY_MS).toISOString() },
   })
-  const outbox = new Outbox(
-    repo,
-    network,
-    blobs,
-    transport,
-    settings,
-    domainConfig.mxHost,
-    logger,
-    new DomainSigners({ open: bunker.open, timeoutMs: 50 }),
-  )
+  const outbox = new Outbox(repo, network, blobs, transport, settings, domainConfig.mxHost, logger)
   const domain = await sendingDomain(repo, 'example.com', signer().pubkey)
   const alice = signer()
 
@@ -96,7 +84,7 @@ test('each verified domain key gets its own subscription, closed once the domain
   expect(first.relays).toEqual([DOMAIN_RELAY])
   expect(first.filter.kinds).toEqual([1059])
   expect(first.filter.since).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) - 2 * 24 * 3600)
-  expect(first.auth.pubkey).toBe(domain.bridgePubkey)
+  expect(first.authPubkey).toBe(domain.bridgePubkey)
 
   await repo.deleteDomain('other.example', other.pubkey)
   await outbox.syncSubscriptions()
@@ -140,61 +128,26 @@ test('receive answers why a wrap is refused, the same to a copy that comes meanw
 test('a replaced domain key is listened to instead of the old one', async () => {
   const { repo, network, outbox, domain } = await setup()
   await outbox.syncSubscriptions()
-  const replacement = newBridgeKey()
+  const replacement = generateKeyPair()
 
   await repo.replaceBridgeKey('example.com', domain.pubkey, replacement)
   await outbox.syncSubscriptions()
 
   const open = network.open()
-  expect(open.map((subscription) => subscription.filter['#p'])).toEqual([[replacement.bridgePubkey]])
-  expect(open[0].auth.pubkey).toBe(replacement.bridgePubkey)
+  expect(open.map((subscription) => subscription.filter['#p'])).toEqual([[replacement.pubkey]])
+  expect(open[0].authPubkey).toBe(replacement.pubkey)
   await outbox.stop()
 })
 
-test('a domain key in a bunker listens, opens and sends through it', async () => {
-  const bunker = new FakeBunker()
-  const { repo, network, transport, outbox, alice, domain } = await setup(bunker)
-  await repo.replaceBridgeKey('example.com', domain.pubkey, bunker.bridgeKey())
-  const receive = async (wrap: NostrEvent) => {
-    await outbox.receive(wrap, bunker.key.pubkey)
-    await outbox.deliverDue()
-  }
+test('a wrap that fails to be checked is taken when it comes again', async () => {
+  const { repo, transport, alice, domain, receive } = await setup()
+  const wrap = outboundWrap(alice, domain.bridgePubkey)
+  vi.spyOn(repo, 'hasOutboundMessage').mockRejectedValueOnce(new Error('The database is down'))
 
-  await outbox.syncSubscriptions()
-  await receive(outboundWrap(alice, bunker.key.pubkey))
-  bunker.silent = true
-  const waiting = outboundWrap(alice, bunker.key.pubkey)
-  await expect(receive(waiting)).rejects.toThrow(SignerUnavailable)
-  bunker.silent = false
-  await receive(waiting)
-  bunker.refusing = 'unauthorized'
-  const refused = outboundWrap(alice, bunker.key.pubkey)
-  await receive(refused)
-
-  expect(network.open().map((subscription) => subscription.auth.pubkey)).toEqual([bunker.key.pubkey])
-  expect(transport.sent).toHaveLength(2)
-  expect(repo.outbound.get(refused.id)?.refusal).toMatch(/refused nip44_decrypt/)
-  await outbox.stop()
-})
-
-test('mail queued for a domain key in a bunker waits while the bunker is away', async () => {
-  const bunker = new FakeBunker()
-  const { repo, transport, outbox, alice, domain } = await setup(bunker)
-  await repo.replaceBridgeKey('example.com', domain.pubkey, bunker.bridgeKey())
-  transport.answers.set('bob@remote.example', { status: 'deferred', response: '451 4.7.1 Greylisted' })
-  const wrap = outboundWrap(alice, bunker.key.pubkey)
-  await outbox.receive(wrap, bunker.key.pubkey)
-  await outbox.deliverDue()
-
-  bunker.silent = true
-  transport.answers.delete('bob@remote.example')
-  const bob = repo.outbound.get(wrap.id)?.recipients.get('bob@remote.example')
-  if (bob) bob.nextAttemptAt = new Date(Date.now() - 1000)
-  await outbox.deliverDue()
+  await expect(receive(wrap)).rejects.toThrow('The database is down')
+  await receive(wrap)
 
   expect(transport.sent).toHaveLength(1)
-  expect(bob).toMatchObject({ status: 'pending', attempts: 2, response: expect.stringMatching(/did not answer/) })
-  await outbox.stop()
 })
 
 test('a suspended domain stops listening and its queued mail fails', async () => {
@@ -376,7 +329,7 @@ test('the sender gets a delivery report from the domain key for the recipients r
 
   await receive(outboundWrap(alice, domain.bridgePubkey, { rcptTo, content }))
 
-  expect(network.published.map(({ relays, auth }) => [relays, auth.pubkey])).toEqual([
+  expect(network.published.map(({ relays, authPubkey }) => [relays, authPubkey])).toEqual([
     [['wss://inbox.alice.example/'], domain.bridgePubkey],
   ])
   const { seal, rumor } = openWrap(network.published[0].event, alice.sk)

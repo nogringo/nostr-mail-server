@@ -45,37 +45,30 @@ export default function DomainKey({ domain, api, onChange }: Props) {
           </div>
           <CopyButton text={npub} label={t.domainKey.thePublicKey} />
         </li>
-        {domain.bridgeSigner === 'bunker' ? (
-          <li className="px-4 py-3">
-            <p className="text-sm leading-6">{t.domainKey.inBunker}</p>
-            <p className="max-w-xl text-muted text-sm">{t.domainKey.bunkerNote}</p>
-          </li>
-        ) : (
-          <li className="flex items-start justify-between gap-3 px-4 py-3">
-            <div className="min-w-0">
-              {nsec ? (
-                <p className="break-all font-mono text-sm leading-6">{nsec}</p>
-              ) : (
-                <p className="text-muted text-sm leading-6">{t.domainKey.hidden}</p>
-              )}
-              <p className="text-muted text-sm">{t.domainKey.secretKey}</p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {nsec ? (
-                <>
-                  <CopyButton text={nsec} label={t.domainKey.theSecretKey} />
-                  <button type="button" onClick={() => setNsec(null)} className={ROW_BUTTON}>
-                    {t.domainKey.hide}
-                  </button>
-                </>
-              ) : (
-                <button type="button" onClick={reveal} disabled={busy} className={ROW_BUTTON}>
-                  {busy ? t.common.loading : t.domainKey.show}
+        <li className="flex items-start justify-between gap-3 px-4 py-3">
+          <div className="min-w-0">
+            {nsec ? (
+              <p className="break-all font-mono text-sm leading-6">{nsec}</p>
+            ) : (
+              <p className="text-muted text-sm leading-6">{t.domainKey.hidden}</p>
+            )}
+            <p className="text-muted text-sm">{t.domainKey.secretKey}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {nsec ? (
+              <>
+                <CopyButton text={nsec} label={t.domainKey.theSecretKey} />
+                <button type="button" onClick={() => setNsec(null)} className={ROW_BUTTON}>
+                  {t.domainKey.hide}
                 </button>
-              )}
-            </div>
-          </li>
-        )}
+              </>
+            ) : (
+              <button type="button" onClick={reveal} disabled={busy} className={ROW_BUTTON}>
+                {busy ? t.common.loading : t.domainKey.show}
+              </button>
+            )}
+          </div>
+        </li>
       </ul>
       <ErrorText>{error}</ErrorText>
       {!domain.suspendedAt && <KeyForm domain={domain} api={api} onChange={onChange} />}
@@ -89,17 +82,16 @@ function KeyForm({ domain, api, onChange }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const id = `domain-key-${domain.domain}`
-  const key = value.trim()
-  const bunker = key.startsWith('bunker://')
+  const nsec = value.trim()
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!key) return
+    if (!nsec) return
 
     setBusy(true)
     setError(null)
     try {
-      onChange(await api.replaceDomainKey(domain.domain, bunker ? { bunker: key } : { nsec: key }))
+      onChange(await api.replaceDomainKey(domain.domain, nsec))
       setValue('')
     } catch (failure) {
       setError(describeError(failure, t.errors))
@@ -114,10 +106,7 @@ function KeyForm({ domain, api, onChange }: Props) {
         <label htmlFor={id} className="block text-sm">
           {t.domainKey.ownKey}
         </label>
-        <p className="mt-1 max-w-xl text-muted text-sm">
-          {t.domainKey.ownKeyNote(domain.domain, domain.bridgeSigner === 'bunker')}
-        </p>
-        <p className="mt-1 max-w-xl text-muted text-sm">{t.domainKey.bunkerOnline}</p>
+        <p className="mt-1 max-w-xl text-muted text-sm">{t.domainKey.ownKeyNote(domain.domain)}</p>
         <input
           id={id}
           type="text"
@@ -131,8 +120,8 @@ function KeyForm({ domain, api, onChange }: Props) {
         />
       </div>
       <div className="flex flex-wrap items-center gap-4">
-        <Button type="submit" variant="secondary" disabled={!key || busy}>
-          {busy ? (bunker ? t.domainKey.waitingForBunker : t.domainKey.replacing) : t.domainKey.submit}
+        <Button type="submit" variant="secondary" disabled={!nsec || busy}>
+          {busy ? t.domainKey.replacing : t.domainKey.submit}
         </Button>
         <ErrorText>{error}</ErrorText>
       </div>
