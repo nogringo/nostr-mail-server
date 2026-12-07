@@ -137,6 +137,7 @@ interface OutboundMessageRow {
   wrap_id: string
   bridge_pubkey: string
   wrap: NostrEvent
+  sender_pubkey: string | null
   received_at: Date
   recipients: { address: string; attempts: number }[]
 }
@@ -584,8 +585,8 @@ export class PgDomainRepository implements DomainRepository {
       const queued = 'wrap' in input
       const result = await client.query(
         `
-          insert into outbound_messages (wrap_id, bridge_pubkey, wrap, refusal, blob_sha256)
-          values ($1, $2, $3, $4, $5)
+          insert into outbound_messages (wrap_id, bridge_pubkey, wrap, refusal, blob_sha256, sender_pubkey)
+          values ($1, $2, $3, $4, $5, $6)
           on conflict (wrap_id) do nothing
         `,
         [
@@ -594,6 +595,7 @@ export class PgDomainRepository implements DomainRepository {
           queued ? JSON.stringify(input.wrap) : null,
           queued ? null : input.refusal,
           queued ? (input.blobSha256 ?? null) : null,
+          queued ? input.senderPubkey : null,
         ],
       )
       if (!queued || result.rowCount === 0) return
@@ -605,24 +607,30 @@ export class PgDomainRepository implements DomainRepository {
     })
   }
 
-  async listDueOutboundMessages(limit: number): Promise<OutboundMessage[]> {
+  async listDueOutboundMessages(
+    limit: number,
+    except: { wrapIds: string[]; senders: string[] } = { wrapIds: [], senders: [] },
+  ): Promise<OutboundMessage[]> {
     const result = await this.pool.query<OutboundMessageRow>(
       `
-        select m.wrap_id, m.bridge_pubkey, m.wrap, m.received_at,
+        select m.wrap_id, m.bridge_pubkey, m.wrap, m.sender_pubkey, m.received_at,
                json_agg(json_build_object('address', r.address, 'attempts', r.attempts) order by r.address) as recipients
         from outbound_messages m
         join outbound_recipients r on r.wrap_id = m.wrap_id
         where r.status = 'pending' and r.next_attempt_at <= now() and m.wrap is not null
+          and m.wrap_id <> all($2::text[])
+          and (m.sender_pubkey is null or m.sender_pubkey <> all($3::text[]))
         group by m.wrap_id
         order by min(r.next_attempt_at)
         limit $1
       `,
-      [limit],
+      [limit, except.wrapIds, except.senders],
     )
     return result.rows.map((row) => ({
       wrapId: row.wrap_id,
       bridgePubkey: row.bridge_pubkey,
       wrap: row.wrap,
+      senderPubkey: row.sender_pubkey,
       receivedAt: row.received_at.toISOString(),
       recipients: row.recipients,
     }))
@@ -649,7 +657,7 @@ export class PgDomainRepository implements DomainRepository {
       }
       await client.query(
         `
-          update outbound_messages set wrap = null
+          update outbound_messages set wrap = null, sender_pubkey = null
           where wrap_id = $1
             and not exists (select 1 from outbound_recipients where wrap_id = $1 and status = 'pending')
         `,

@@ -235,6 +235,7 @@ test('an admin replaces the domain key with an nsec, whose lists are published a
     wrapId: 'queued',
     bridgePubkey: domain.bridgePubkey,
     wrap: outboundWrap(signer(), domain.bridgePubkey),
+    senderPubkey: signer().pubkey,
     recipients: ['bob@remote.example'],
   })
   const replacement = signer()

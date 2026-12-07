@@ -87,6 +87,7 @@ export interface StoredRecipient {
 export interface StoredOutboundMessage {
   bridgePubkey: string
   wrap: NostrEvent | null
+  senderPubkey: string | null
   refusal: string | null
   blobSha256: string | null
   receivedAt: string
@@ -458,6 +459,7 @@ export class MemoryDomainRepository implements DomainRepository {
     this.outbound.set(input.wrapId, {
       bridgePubkey: input.bridgePubkey,
       wrap: queued ? input.wrap : null,
+      senderPubkey: queued ? input.senderPubkey : null,
       refusal: queued ? null : input.refusal,
       blobSha256: queued ? (input.blobSha256 ?? null) : null,
       receivedAt: new Date().toISOString(),
@@ -470,11 +472,15 @@ export class MemoryDomainRepository implements DomainRepository {
     })
   }
 
-  async listDueOutboundMessages(limit: number): Promise<OutboundMessage[]> {
+  async listDueOutboundMessages(
+    limit: number,
+    except: { wrapIds: string[]; senders: string[] } = { wrapIds: [], senders: [] },
+  ): Promise<OutboundMessage[]> {
     this.assertAvailable()
     const now = Date.now()
     const due: OutboundMessage[] = []
     for (const [wrapId, message] of this.outbound) {
+      if (except.wrapIds.includes(wrapId) || except.senders.includes(message.senderPubkey ?? '')) continue
       const recipients = [...message.recipients]
         .filter(([, recipient]) => recipient.status === 'pending' && recipient.nextAttemptAt.getTime() <= now)
         .map(([address, { attempts }]) => ({ address, attempts }))
@@ -484,6 +490,7 @@ export class MemoryDomainRepository implements DomainRepository {
           wrapId,
           bridgePubkey: message.bridgePubkey,
           wrap: message.wrap,
+          senderPubkey: message.senderPubkey,
           receivedAt: message.receivedAt,
           recipients,
         })
@@ -505,7 +512,10 @@ export class MemoryDomainRepository implements DomainRepository {
       recipient.attempts++
       if ('nextAttemptAt' in outcome) recipient.nextAttemptAt = outcome.nextAttemptAt
     }
-    if (![...message.recipients.values()].some((recipient) => recipient.status === 'pending')) message.wrap = null
+    if (![...message.recipients.values()].some((recipient) => recipient.status === 'pending')) {
+      message.wrap = null
+      message.senderPubkey = null
+    }
   }
 
   async pruneOutboundMessages(before: Date): Promise<number> {

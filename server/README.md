@@ -338,7 +338,7 @@ The domain's A record points it at `PUBLIC_IPV4`, where the reverse proxy gets i
 
 ## Receiving mail
 
-The server also speaks SMTP on `SMTP_PORT`, where the `MX_HOST` of the connected domains points (port 25 in production). There is no queue: a message is published to Nostr before the server answers, and anything that fails is answered with a temporary error so the sending server retries.
+The server also speaks SMTP on `SMTP_PORT`, where the `MX_HOST` of the connected domains points (port 25 in production). There is no queue: a message is published to Nostr before the server answers, and anything that fails is answered with a temporary error so the sending server retries. When only some recipients got the message, the retry goes to the others alone: the server remembers it by `email-id`, in memory, so a restart forgets it.
 
 | Step | Answer |
 |------|--------|
@@ -359,7 +359,7 @@ The server also speaks SMTP on `SMTP_PORT`, where the `MX_HOST` of the connected
 
 Each recipient pubkey gets its own gift wrap (NIP-59) of a kind 1301 rumor written by the `_smtp` key of the recipient's domain, as the Nostr Mail protocol describes for mail from a legacy sender:
 
-- `content` is the MIME, after the `Return-Path`, `Received-SPF`, `Authentication-Results`, `X-Spam` for suspicious mail, and `Received` headers the server adds on top.
+- `content` is the MIME, after the `Return-Path`, `Received-SPF`, `Authentication-Results`, `X-Spam` for suspicious mail, and `Received` headers the server adds on top. It is always UTF-8 text, in a blob too: a body part in another charset that came as 8bit or binary goes to base64 and keeps its charset, and raw header fields or text without a charset are read as Windows-1252. The DKIM signature of such a message no longer matches, its result is in `Authentication-Results`.
 - `email-id` is the SHA-256 of the message as received, so a retried delivery keeps the same id.
 - `mail-from` is the SMTP envelope sender.
 
@@ -397,7 +397,7 @@ With `INBOUND_NOTIFICATION_URL` and `INBOUND_NOTIFICATION_TOKEN` set, the server
 }
 ```
 
-`relays` are the recipient's inbox relays the wrap goes to, and `event` is the wrap without its content and signature. `email` holds the first address of the From field with its decoded name, and the decoded subject cut at 300 characters: never the body. The request goes before the wrap is published, because nmail-api pushes once per wrap and a relay that notifies on its own would otherwise come first, saying only that a message came. Mail marked as spam, dropped for a disabled address or blocked by its sender is not announced. A notification that fails or takes more than 5 seconds is logged and changes nothing for the mail.
+`relays` are the recipient's inbox relays the wrap goes to, and `event` is the wrap without its content and signature. `email` holds the first address of the From field with its decoded name, and the decoded subject cut at 300 characters: never the body. The request goes before the wrap is published, because nmail-api pushes once per wrap and a relay that notifies on its own would otherwise come first, saying only that a message came. Mail marked as spam, dropped for a disabled address or blocked by its sender is not announced. Neither is a message the sender retries, announced on its first attempt. A notification that fails or takes more than 5 seconds is logged and changes nothing for the mail.
 
 ### Abuse reports
 
@@ -521,7 +521,7 @@ A pin does not keep a blob longer. A blob is kept while an email in it waits: th
 
 ### Delivery
 
-An accepted wrap is queued in Postgres, the wrap itself kept until every recipient has an outcome. Delivery then:
+An accepted wrap is queued in Postgres, the wrap itself and the key of its sender kept until every recipient has an outcome. Ten emails are sent at once, three of them from the same key at most, so that a mail server that drags on only holds back the mail of those who write to it. Delivery then:
 
 1. Reads the MIME: the rumor's `content`, or for a large email the Blossom blob its tags point to, [uploaded to the server](#receiving-the-blobs), else looked for on the domain's servers and the default ones, then on the sender's kind 10063, checked against its hash. The blob is decrypted with its `encryption-algorithm` (`aes-gcm`), `decryption-key` and `decryption-nonce` tags, or read as it is when the rumor has none of them, as a public email may leave its blob in the clear.
 2. Checks the `From` field: one address, which belongs to the sender like `mail-from`. DMARC aligns it with the DKIM signature, so it cannot name anyone else. Otherwise every recipient fails.

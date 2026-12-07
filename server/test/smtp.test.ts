@@ -94,7 +94,7 @@ async function setup({
   await repo.putAddress({ domain: 'example.com', localPart: 'bob', pubkeys: [bob.pubkey], createdBy: bob.pubkey })
   network.inboxRelays.set(bob.pubkey, ['wss://inbox.bob.example/'])
 
-  const send = (to: string[], raw = MESSAGE) =>
+  const send = (to: string[], raw: string | Buffer = MESSAGE) =>
     transport.sendMail({ envelope: { from: 'alice@sender.example', to }, raw })
 
   return { repo, network, blobs, authDns, port, serverKey, admin: admins[0], domain, bob, send, settings, server }
@@ -449,6 +449,54 @@ test('the message is deferred with 451 when no relay takes it', async () => {
   network.down.add('wss://inbox.bob.example/')
 
   await expect(send(['bob@example.com'])).rejects.toMatchObject({ code: 'EMESSAGE', responseCode: 451 })
+})
+
+test('a retry goes to the recipients that miss the message, and notifies nobody twice', async () => {
+  const network = new FakeRelayNetwork()
+  const push = pushes(network)
+  const { repo, blobs, bob, send } = await setup({ network, notify: push.notify })
+  const carol = signer()
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'carol',
+    pubkeys: [carol.pubkey],
+    createdBy: carol.pubkey,
+  })
+  network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
+  network.down.add('wss://inbox.carol.example/')
+  const both = ['bob@example.com', 'carol@example.com']
+  const raw = largeMessage(MAX_INLINE_MIME_BYTES)
+
+  await expect(send(both, raw)).rejects.toMatchObject({ responseCode: 451 })
+  await expect(send(both, raw)).rejects.toMatchObject({ responseCode: 451 })
+  await send(['bob@example.com'], raw)
+  network.down.clear()
+  await send(both, raw)
+
+  expect(network.published.map(({ event }) => event.tags[0][1])).toEqual([
+    bob.pubkey,
+    carol.pubkey,
+    carol.pubkey,
+    carol.pubkey,
+  ])
+  expect(push.notices.map(({ notice }) => notice.recipientPubkey)).toEqual([bob.pubkey, carol.pubkey])
+  expect(blobs.uploads).toHaveLength(3)
+  expect((await repo.findAddress('example.com', 'carol'))?.receivedCount).toBe(1)
+})
+
+test('a body in another charset reaches the rumor and the blob as UTF-8 text', async () => {
+  const { network, blobs, bob, send } = await setup()
+  const latin1 = (text: string) =>
+    Buffer.from(`From: a@sender.example\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\n${text}`, 'latin1')
+  const decoded = (mime: string) => Buffer.from(mime.split('\r\n\r\n')[1], 'base64').toString('latin1')
+
+  await send(['bob@example.com'], latin1('été\r\n'))
+  await send(['bob@example.com'], latin1('été\r\n'.repeat(MAX_INLINE_MIME_BYTES / 4)))
+
+  const [inline, large] = network.published.map(({ event }) => openWrap(event, bob.sk).rumor)
+  expect(inline.content).toContain('\r\nContent-Transfer-Encoding: base64\r\n')
+  expect(decoded(inline.content)).toBe('été\r\n')
+  expect(decoded(decryptBlob(blobs.uploads[0].blob.bytes, large))).toBe('été\r\n'.repeat(MAX_INLINE_MIME_BYTES / 4))
 })
 
 test('each recipient gets a wrap sealed by the key of its own domain', async () => {

@@ -86,6 +86,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '035_drop_domain_owners.sql',
       '036_create_members.sql',
       '037_create_membership_requests.sql',
+      '038_add_outbound_sender.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -420,7 +421,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     const wrap = outboundWrap(signer(), bridgePubkey)
     const recipients = ['b@remote.example', 'a@remote.example']
 
-    await repo.addOutboundMessage({ wrapId: wrap.id, bridgePubkey, wrap, recipients })
+    await repo.addOutboundMessage({ wrapId: wrap.id, bridgePubkey, wrap, senderPubkey: ALICE, recipients })
     await repo.addOutboundMessage({ wrapId: wrap.id, bridgePubkey, refusal: 'Seen again' })
 
     expect(await repo.hasOutboundMessage(wrap.id)).toBe(true)
@@ -429,6 +430,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
         wrapId: wrap.id,
         bridgePubkey,
         wrap: JSON.parse(JSON.stringify(wrap)),
+        senderPubkey: ALICE,
         receivedAt: expect.any(String),
         recipients: [
           { address: 'a@remote.example', attempts: 0 },
@@ -436,6 +438,9 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
         ],
       },
     ])
+    expect(await repo.listDueOutboundMessages(10, { wrapIds: [wrap.id], senders: [] })).toEqual([])
+    expect(await repo.listDueOutboundMessages(10, { wrapIds: [], senders: [ALICE] })).toEqual([])
+    expect(await repo.listDueOutboundMessages(10, { wrapIds: ['other'], senders: [BOB] })).toHaveLength(1)
 
     await repo.recordOutcomes(
       wrap.id,
@@ -455,15 +460,23 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     ])
 
     await repo.recordOutcomes(wrap.id, new Map([['b@remote.example', { status: 'failed', response: '550 No' }]]))
-    const stored = await admin.query(`select wrap from ${schema}.outbound_messages where wrap_id = $1`, [wrap.id])
-    expect(stored.rows).toEqual([{ wrap: null }])
+    const stored = await admin.query(`select wrap, sender_pubkey from ${schema}.outbound_messages where wrap_id = $1`, [
+      wrap.id,
+    ])
+    expect(stored.rows).toEqual([{ wrap: null, sender_pubkey: null }])
   })
 
   test('prunes the old messages that wait for nothing', async () => {
     const bridgePubkey = (await repo.findDomain('example.com'))?.bridgePubkey ?? ''
     const waiting = outboundWrap(signer(), bridgePubkey)
     await repo.addOutboundMessage({ wrapId: 'refused', bridgePubkey, refusal: 'Not an address of the sender' })
-    await repo.addOutboundMessage({ wrapId: waiting.id, bridgePubkey, wrap: waiting, recipients: ['a@remote.example'] })
+    await repo.addOutboundMessage({
+      wrapId: waiting.id,
+      bridgePubkey,
+      wrap: waiting,
+      senderPubkey: ALICE,
+      recipients: ['a@remote.example'],
+    })
 
     expect(await repo.pruneOutboundMessages(new Date(Date.now() - 60_000))).toBe(0)
     expect(await repo.pruneOutboundMessages(new Date(Date.now() + 60_000))).toBe(2)
@@ -479,7 +492,14 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     await repo.addBlob(unclaimed, Buffer.from('nothing'), [ALICE])
     const wrap = outboundWrap(signer(), bridgePubkey)
     const recipients = ['a@remote.example']
-    await repo.addOutboundMessage({ wrapId: wrap.id, bridgePubkey, wrap, recipients, blobSha256: sent })
+    await repo.addOutboundMessage({
+      wrapId: wrap.id,
+      bridgePubkey,
+      wrap,
+      senderPubkey: ALICE,
+      recipients,
+      blobSha256: sent,
+    })
     const later = { status: 'pending' as const, response: 'No blob', nextAttemptAt: new Date(Date.now() + 60_000) }
     await repo.recordOutcomes(wrap.id, new Map([['a@remote.example', later]]))
 
@@ -520,6 +540,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       wrapId: wrap.id,
       bridgePubkey,
       wrap,
+      senderPubkey: ALICE,
       recipients: ['a@remote.example'],
       blobSha256: blob,
     })
@@ -545,7 +566,13 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     const other = await repo.createDomain(newDomain('other.example'))
     const wrap = outboundWrap(signer(), created.bridgePubkey)
     const recipients = ['a@remote.example']
-    await repo.addOutboundMessage({ wrapId: wrap.id, bridgePubkey: created.bridgePubkey, wrap, recipients })
+    await repo.addOutboundMessage({
+      wrapId: wrap.id,
+      bridgePubkey: created.bridgePubkey,
+      wrap,
+      senderPubkey: ALICE,
+      recipients,
+    })
     const replacement = generateKeyPair()
 
     const replaced = await repo.replaceBridgeKey('rekeyed.example', replacement)

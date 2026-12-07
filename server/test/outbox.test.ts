@@ -188,6 +188,115 @@ test('one IP address sends mail to so many recipients an hour, every key togethe
   }
 })
 
+test('emails sent together do not go over the quotas', async () => {
+  const { transport, outbox, alice, domain, settings } = await setup()
+  const sendTogether = (ip?: string) =>
+    Promise.allSettled(
+      Array.from({ length: 5 }, () =>
+        outbox.receive(outboundWrap(alice, domain.bridgePubkey), domain.bridgePubkey, ip),
+      ),
+    )
+
+  await settings.update({ quotas: { recipientsPerDay: 2 } })
+  const byKey = await sendTogether()
+  await settings.update({ quotas: { recipientsPerDay: null, recipientsPerIpPerHour: 3 } })
+  const byIp = await sendTogether('203.0.113.7')
+  await outbox.deliverDue()
+
+  const refusal = 'One key sends mail to 2 recipients a day at most'
+  expect(byKey.map((answer) => answer.status === 'fulfilled' && answer.value)).toEqual([
+    null,
+    null,
+    refusal,
+    refusal,
+    refusal,
+  ])
+  expect(byIp.filter((answer) => answer.status === 'fulfilled')).toHaveLength(3)
+  expect(transport.sent).toHaveLength(5)
+})
+
+// Holds back the mail to slow.example until it is released.
+function holdSlow(transport: FakeTransport) {
+  const held: (() => void)[] = []
+  const deliver = transport.deliver.bind(transport)
+  vi.spyOn(transport, 'deliver').mockImplementation(async (...args) => {
+    if (args[0] === 'slow.example') await new Promise<void>((resolve) => held.push(resolve))
+    return deliver(...args)
+  })
+  return held
+}
+
+test('a mail server that drags on holds back three emails of a sender, and nobody else', async () => {
+  const { repo, transport, outbox, alice, domain } = await setup()
+  const bob = signer()
+  await repo.putAddress({ domain: 'example.com', localPart: 'bob', pubkeys: [bob.pubkey], createdBy: alice.pubkey })
+  const held = holdSlow(transport)
+  const fromAlice = (rcptTo: string) =>
+    outbox.receive(outboundWrap(alice, domain.bridgePubkey, { rcptTo: [rcptTo] }), domain.bridgePubkey)
+
+  for (const name of ['a', 'b', 'c', 'd']) await fromAlice(`${name}@slow.example`)
+  await fromAlice('late@remote.example')
+  const content = 'From: bob@example.com\r\n\r\nHello\r\n'
+  await outbox.receive(
+    outboundWrap(bob, domain.bridgePubkey, { mailFrom: 'bob@example.com', content }),
+    domain.bridgePubkey,
+  )
+
+  await vi.waitFor(() => expect(transport.sent.map((sent) => sent.mailFrom)).toEqual(['bob@example.com']))
+  expect(held).toHaveLength(3)
+
+  held[0]()
+  await vi.waitFor(() => expect(held).toHaveLength(4))
+  held[1]()
+  await vi.waitFor(() => expect(transport.sent.at(-1)?.recipients).toEqual(['late@remote.example']))
+  for (const release of held) release()
+  await outbox.deliverDue()
+
+  expect(transport.sent.flatMap((sent) => sent.recipients).sort()).toEqual([
+    'a@slow.example',
+    'b@slow.example',
+    'bob@remote.example',
+    'c@slow.example',
+    'd@slow.example',
+    'late@remote.example',
+  ])
+})
+
+test('stopping waits for the emails being sent, and starts no other', async () => {
+  const { transport, outbox, alice, domain } = await setup()
+  const held = holdSlow(transport)
+  for (let count = 0; count < 4; count++) {
+    const wrap = outboundWrap(alice, domain.bridgePubkey, { rcptTo: ['bob@slow.example'] })
+    await outbox.receive(wrap, domain.bridgePubkey)
+  }
+  await vi.waitFor(() => expect(held).toHaveLength(3))
+
+  const stopped = outbox.stop()
+  for (const release of held) release()
+  await stopped
+
+  expect(transport.sent).toHaveLength(3)
+})
+
+test('an email whose outcome cannot be written down is not sent again at once', async () => {
+  const { repo, transport, alice, domain, receive } = await setup()
+  vi.spyOn(repo, 'recordOutcomes').mockRejectedValue(new Error('The database is down'))
+
+  await receive(outboundWrap(alice, domain.bridgePubkey))
+
+  expect(transport.sent.length).toBeLessThanOrEqual(2)
+})
+
+test('a NUL in the answer of a mail server is left out', async () => {
+  const { repo, transport, alice, domain, receive } = await setup()
+  transport.answers.set('bob@remote.example', { status: 'delivered', response: '250 O\0K' })
+  const wrap = outboundWrap(alice, domain.bridgePubkey)
+
+  await receive(wrap)
+
+  expect(repo.outbound.get(wrap.id)?.recipients.get('bob@remote.example')?.response).toBe('250 OK')
+})
+
 test('an address counts the mail it sends, once each', async () => {
   const { repo, transport, alice, domain, receive } = await setup()
   const wrap = outboundWrap(alice, domain.bridgePubkey)

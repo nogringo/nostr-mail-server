@@ -293,6 +293,7 @@ test('a blob an email waits for stays once its last pin is removed', async () =>
     wrapId: wrap.id,
     bridgePubkey,
     wrap,
+    senderPubkey: alice.pubkey,
     recipients: ['bob@remote.example'],
     blobSha256: sha256,
   })

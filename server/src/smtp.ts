@@ -19,7 +19,7 @@ import { authenticateMessage, dmarcRejection, removeForgedResults, summarize } f
 import { type BlobStore, type EncryptedBlob, encryptBlob } from './blossom.js'
 import { type DnsblCheck, isPublicAddress, NO_DNSBL } from './dnsbl.js'
 import { emailIdOf, type InboundEmail, MAX_INLINE_MIME_BYTES, wrapInboundEmail } from './inbound.js'
-import { decodedField, removeFields } from './mime.js'
+import { decodedField, removeFields, toUtf8 } from './mime.js'
 import { NO_PUSH, type PushNotifier, summarizeEmail } from './push.js'
 import { QuotaKeeper } from './quotas.js'
 import type { Inbox, RelayNetwork } from './relays.js'
@@ -43,6 +43,8 @@ const SOCKET_TIMEOUT_MS = 5 * 60 * 1000
 const MAX_LISTED_CHARS = 300
 // Rspamd's own field, which clients file mail by: one the sender wrote is dropped once the filter checked.
 const SPAM_FIELD = 'X-Spam'
+// The messages some recipients miss, remembered until the sender tries again. Past the limit, the oldest go.
+const MAX_UNFINISHED = 10_000
 
 // The key that writes the mail to Nostr, and the Blossom servers it lists.
 interface Writer {
@@ -138,6 +140,8 @@ export function createSmtpServer(
   const refusedRecipients = new WeakMap<SMTPServerSession, number>()
   const connections = new Map<string, number>()
   const countedSessions = new Set<string>()
+  // The keys an earlier attempt at a message was for, by email id, and whether it reached each of them.
+  const unfinished = new Map<string, Map<string, boolean>>()
 
   function transactionOf({ envelope }: SMTPServerSession): Transaction {
     const current = transactions.get(envelope)
@@ -372,27 +376,32 @@ export function createSmtpServer(
       return 'Delivered over Nostr'
     }
 
+    const earlier = unfinished.get(emailId) ?? new Map<string, boolean>()
+    const missing = targets.filter((target) => !earlier.get(target.pubkey))
+    const text = toUtf8(mime)
     const email: InboundEmail = {
       mailFrom,
       emailId,
       body:
-        mime.length < MAX_INLINE_MIME_BYTES
-          ? { mime: mime.toString('utf8') }
-          : { blob: await storeBlob(mime, targets) },
+        text.length < MAX_INLINE_MIME_BYTES || !missing.length
+          ? { mime: text.toString('utf8') }
+          : { blob: await storeBlob(text, missing) },
     }
 
     // Clients file spam away, so no phone rings for it.
     const summary = spam ? null : summarizeEmail(message)
     const published = await Promise.all(
-      targets.map(async ({ writer, pubkey, relays: inboxRelays }) => {
+      missing.map(async ({ writer, pubkey, relays: inboxRelays }): Promise<[string, boolean]> => {
         const wrap = wrapInboundEmail(email, writer.key, pubkey)
         // Before publishing: nmail-api pushes once per wrap, and a relay that notifies too only says a message came.
-        if (summary) await notify({ recipientPubkey: pubkey, relays: inboxRelays, wrap, email: summary })
+        if (summary && !earlier.has(pubkey))
+          await notify({ recipientPubkey: pubkey, relays: inboxRelays, wrap, email: summary })
         const accepted = await relays.publish(inboxRelays, wrap, writer.key)
-        return accepted.length > 0
+        return [pubkey, accepted.length > 0]
       }),
     )
-    if (published.includes(false)) {
+    if (published.some(([, reached]) => !reached)) {
+      rememberUnfinished(emailId, new Map([...earlier, ...published]))
       throw smtpError(451, '4.4.0 The recipient relays did not take the message, try again later')
     }
     await countMail(session, blocked, 'blocked')
@@ -410,6 +419,14 @@ export function createSmtpServer(
       'Delivered an email',
     )
     return 'Delivered over Nostr'
+  }
+
+  // Kept in memory only: after a restart, the next attempt goes to every recipient again.
+  function rememberUnfinished(emailId: string, reached: Map<string, boolean>): void {
+    unfinished.delete(emailId)
+    unfinished.set(emailId, reached)
+    const [oldest] = unfinished.keys()
+    if (unfinished.size > MAX_UNFINISHED) unfinished.delete(oldest)
   }
 
   // One blob for every recipient, on the inbox servers of each (inbox servers

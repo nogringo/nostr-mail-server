@@ -211,7 +211,7 @@ export interface DeletedAddress {
 
 // A gift wrap addressed to a domain key: queued with its recipients and the blob its email is in, or refused.
 export type NewOutboundMessage = { wrapId: string; bridgePubkey: string } & (
-  | { wrap: NostrEvent; recipients: string[]; blobSha256?: string }
+  | { wrap: NostrEvent; senderPubkey: string; recipients: string[]; blobSha256?: string }
   | { refusal: string }
 )
 
@@ -226,6 +226,8 @@ export interface OutboundMessage {
   wrapId: string
   bridgePubkey: string
   wrap: NostrEvent
+  // Null for an email queued before the sender was kept.
+  senderPubkey: string | null
   receivedAt: string
   // The recipients due for an attempt.
   recipients: { address: string; attempts: number }[]
@@ -329,8 +331,9 @@ export interface DomainRepository {
   hasOutboundMessage(wrapId: string): Promise<boolean>
   // Does nothing when the wrap is already known.
   addOutboundMessage(input: NewOutboundMessage): Promise<void>
-  listDueOutboundMessages(limit: number): Promise<OutboundMessage[]>
-  // The wrap is dropped once no recipient is pending.
+  // Leaves out these wraps, and the emails of these senders.
+  listDueOutboundMessages(limit: number, except?: { wrapIds: string[]; senders: string[] }): Promise<OutboundMessage[]>
+  // The wrap and its sender are dropped once no recipient is pending.
   recordOutcomes(wrapId: string, outcomes: Map<string, RecipientOutcome>): Promise<void>
   // Deletes the messages received before `before` that wait for nothing.
   pruneOutboundMessages(before: Date): Promise<number>

@@ -16,7 +16,10 @@ export const GIFT_WRAP_KIND = 1059
 const MAX_CLOCK_SKEW_SECONDS = 3600
 const TICK_MS = 30_000
 const PRUNE_MS = 60 * 60_000
-const BATCH_SIZE = 20
+// The emails being sent at once, each held in memory meanwhile, and those of one sender among them: a mail server that
+// drags on only holds back the mail of those who write to it.
+const MAX_ATTEMPTS = 10
+const MAX_ATTEMPTS_PER_SENDER = 3
 const RETRY_DELAYS_MINUTES = [5, 15, 30, 60, 120, 240, 480]
 // RFC 5321 4.5.4.1: a sender gives up after four or five days.
 const GIVE_UP_MS = 4 * 24 * 3600_000
@@ -43,8 +46,11 @@ export class Outbox {
   private readonly handling = new Map<string, Promise<string | null>>()
   private timer: NodeJS.Timeout | undefined
   private prunedAt = 0
-  private draining: Promise<void> | null = null
-  private drainAgain = false
+  // The emails being sent, by wrap.
+  private readonly attempts = new Map<string, { sender: string | null; done: Promise<void> }>()
+  private readonly startInTurn = inTurn()
+  private readonly queueInTurn = inTurn()
+  private stopped = false
 
   constructor(
     private readonly repo: DomainRepository,
@@ -66,12 +72,13 @@ export class Outbox {
 
   async stop(): Promise<void> {
     clearInterval(this.timer)
-    await this.draining
+    this.stopped = true
+    await this.deliverDue()
   }
 
   async tick(): Promise<void> {
     try {
-      await this.deliverDue()
+      await this.startDue()
       if (Date.now() - this.prunedAt >= PRUNE_MS) {
         await this.repo.pruneOutboundMessages(new Date(Date.now() - KEEP_MS))
         await this.repo.pruneBlobs(new Date(Date.now() - UNCLAIMED_BLOB_MS))
@@ -95,29 +102,51 @@ export class Outbox {
 
   // An email waiting for the blob that just came goes out at once.
   async blobUploaded(sha256: string): Promise<void> {
-    if (await this.repo.wakeBlobRecipients(sha256)) await this.deliverDue()
+    if (await this.repo.wakeBlobRecipients(sha256)) await this.startDue()
   }
 
-  // Runs until nothing is due. A call made meanwhile runs it once more.
-  deliverDue(): Promise<void> {
-    if (this.draining) {
-      this.drainAgain = true
-      return this.draining
-    }
+  // Sends what is due, and waits until no email is being sent.
+  async deliverDue(): Promise<void> {
+    await this.startDue()
+    while (this.attempts.size) await Promise.all([...this.attempts.values()].map((attempt) => attempt.done))
+  }
 
-    this.draining = (async () => {
-      do {
-        this.drainAgain = false
-        let messages: OutboundMessage[]
-        do {
-          messages = await this.repo.listDueOutboundMessages(BATCH_SIZE)
-          for (const message of messages) await this.attempt(message)
-        } while (messages.length === BATCH_SIZE)
-      } while (this.drainAgain)
-    })().finally(() => {
-      this.draining = null
+  // Starts the emails that are due while there is a place for them. In turn, or two calls would start the same ones.
+  private startDue(): Promise<void> {
+    return this.startInTurn(async () => {
+      while (!this.stopped && this.attempts.size < MAX_ATTEMPTS) {
+        const due = await this.repo.listDueOutboundMessages(MAX_ATTEMPTS - this.attempts.size, {
+          wrapIds: [...this.attempts.keys()],
+          senders: this.busySenders(),
+        })
+        if (!due.length || this.stopped) return
+
+        for (const message of due) {
+          const sender = message.senderPubkey
+          if (sender && this.busySenders().includes(sender)) continue
+          this.attempts.set(message.wrapId, { sender, done: this.run(message) })
+        }
+      }
     })
-    return this.draining
+  }
+
+  private busySenders(): string[] {
+    const counts = new Map<string, number>()
+    for (const { sender } of this.attempts.values()) {
+      if (sender) counts.set(sender, (counts.get(sender) ?? 0) + 1)
+    }
+    return [...counts].filter(([, count]) => count >= MAX_ATTEMPTS_PER_SENDER).map(([sender]) => sender)
+  }
+
+  // The place goes to the next email, unless the outcome could not be written down: this one is still due then, and
+  // would go out again at once.
+  private async run(message: OutboundMessage): Promise<void> {
+    try {
+      await this.attempt(message).finally(() => this.attempts.delete(message.wrapId))
+      await this.startDue()
+    } catch (error) {
+      this.logger.error({ wrapId: message.wrapId, error }, 'The outbox could not deliver')
+    }
   }
 
   private async queue(wrap: NostrEvent, bridgePubkey: string, ip?: string): Promise<string | null> {
@@ -125,13 +154,11 @@ export class Outbox {
     const domain = await this.repo.findDomainByBridgePubkey(bridgePubkey)
     if (!domain) return null
 
-    let email: OutboundEmail
     try {
-      email = openOutboundWrap(wrap, hexToBytes(domain.bridgePrivateKey))
+      const email = openOutboundWrap(wrap, hexToBytes(domain.bridgePrivateKey))
       await checkSender(this.repo, domain, email, this.admins)
-      const quota = await this.quotas.exceededRecipients(email.senderPubkey, email.recipients.length)
-      if (quota !== null) throw new Refusal(`One key sends mail to ${quota} recipients a day at most`)
-      this.checkIpQuota(email, ip)
+      // In turn, or several emails sent together would each fit in what is left of the quotas.
+      await this.queueInTurn(() => this.queueWithinQuotas(wrap, domain, email, ip))
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
 
@@ -140,21 +167,29 @@ export class Outbox {
       return error.message
     }
 
-    const blobSha256 = 'blob' in email.body ? email.body.blob.sha256 : undefined
+    void this.startDue().catch((error) => this.logger.error({ error }, 'The outbox could not deliver'))
+    return null
+  }
+
+  private async queueWithinQuotas(wrap: NostrEvent, domain: Domain, email: OutboundEmail, ip?: string): Promise<void> {
+    const { senderPubkey, recipients } = email
+    const quota = await this.quotas.exceededRecipients(senderPubkey, recipients.length)
+    if (quota !== null) throw new Refusal(`One key sends mail to ${quota} recipients a day at most`)
+    this.checkIpQuota(email, ip)
+
     await this.repo.addOutboundMessage({
       wrapId: wrap.id,
-      bridgePubkey,
+      bridgePubkey: domain.bridgePubkey,
       wrap,
-      recipients: email.recipients,
-      blobSha256,
+      senderPubkey,
+      recipients,
+      blobSha256: 'blob' in email.body ? email.body.blob.sha256 : undefined,
     })
-    await this.quotas.recordRecipients(email.senderPubkey, email.recipients.length)
-    if (ip) this.quotas.recordIpRecipients(ip, email.recipients.length)
+    await this.quotas.recordRecipients(senderPubkey, recipients.length)
+    if (ip) this.quotas.recordIpRecipients(ip, recipients.length)
     const sender = parseEmailAddress(email.mailFrom)
     if (sender) await this.repo.countMail(domain.domain, sender.localPart, 'sent')
-    this.logger.info({ wrapId: wrap.id, domain: domain.domain, recipients: email.recipients.length }, 'Queued an email')
-    void this.deliverDue().catch((error) => this.logger.error({ error }, 'The outbox could not deliver'))
-    return null
+    this.logger.info({ wrapId: wrap.id, domain: domain.domain, recipients: recipients.length }, 'Queued an email')
   }
 
   // A mail that could never fit in the hourly quota is refused, one that fits later waits.
@@ -287,14 +322,26 @@ export class Outbox {
   }
 }
 
+// Runs the work it is given one at a time, whether the one before failed or not.
+function inTurn(): (work: () => Promise<void>) => Promise<void> {
+  let last = Promise.resolve()
+  return (work) => {
+    const result = last.then(work)
+    last = result.catch(() => {})
+    return result
+  }
+}
+
 function outcomeOf(result: DeliveryResult, attempts: number, receivedAt: string): RecipientOutcome {
-  if (result.status !== 'deferred') return { status: result.status, response: result.response }
+  // Postgres stores no NUL in a text.
+  const response = result.response.replaceAll('\0', '')
+  if (result.status !== 'deferred') return { status: result.status, response }
   if (Date.now() - Date.parse(receivedAt) >= GIVE_UP_MS) {
-    return { status: 'failed', response: `Gave up after 4 days: ${result.response}` }
+    return { status: 'failed', response: `Gave up after 4 days: ${response}` }
   }
 
   const delay = RETRY_DELAYS_MINUTES[Math.min(attempts, RETRY_DELAYS_MINUTES.length - 1)]
-  return { status: 'pending', response: result.response, nextAttemptAt: new Date(Date.now() + delay * 60_000) }
+  return { status: 'pending', response, nextAttemptAt: new Date(Date.now() + delay * 60_000) }
 }
 
 function isUndelivered(outcome: RecipientOutcome): boolean {
