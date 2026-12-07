@@ -594,8 +594,8 @@ describe.skipIf(!databaseUrl)('the migration to domains that belong to the serve
     const claim = (domain: string, pubkey: string, bridgePubkey: string, verified: boolean, catchAll: boolean) =>
       client.query(
         `insert into domains (domain, pubkey, verification_token, dkim_selector, dkim_public_key, dkim_private_key,
-          bridge_pubkey, bridge_private_key, checks, verified_at, catch_all)
-        values ($1, $2, 't', 'nostrmail', 'public', 'private', $3, $3, $4, case when $5 then now() end, $6)`,
+          bridge_pubkey, bridge_private_key, blossom_servers, checks, verified_at, catch_all)
+        values ($1, $2, 't', 'nostrmail', 'public', 'private', $3, $3, '{}', $4, case when $5 then now() end, $6)`,
         [domain, pubkey, bridgePubkey, { ...SENDING, ownership: { status: 'ok', found: [] } }, verified, catchAll],
       )
     await claim('example.com', ALICE, '1'.repeat(64), true, true)
