@@ -4,3 +4,5 @@ dist/
 .DS_Store
 coverage/
 .astro/
+deploy/compose.override.yml
+deploy/sites/

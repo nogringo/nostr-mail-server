@@ -33,6 +33,41 @@ sudo docker compose up -d --build
 
 The SMTP server waits for that certificate: on a first start it restarts until Caddy has it, which takes a few seconds once the A record resolves.
 
+## Next to other services
+
+Caddy takes ports 80 and 443, so on a machine that serves other sites, it serves them too. Two things only that machine holds, which git ignores: `deploy/sites/`, whose `.caddy` files are added to the [Caddyfile](Caddyfile), and `deploy/compose.override.yml`, which Compose reads along with `compose.yml`. It gives Caddy those files and the Docker network of the other services:
+
+```yaml
+services:
+  web:
+    volumes:
+      - ./sites:/etc/caddy/sites:ro
+    networks:
+      - default
+      - other
+
+networks:
+  other:
+    external: true
+```
+
+```
+# sites/blog.caddy
+blog.example.com {
+	reverse_proxy blog:8080
+}
+```
+
+While another mail server still holds port 25, this one runs without it, and receives nothing over SMTP:
+
+```yaml
+services:
+  server:
+    ports: !reset []
+```
+
+Caddy reads a changed file after `sudo docker compose up -d --force-recreate --no-deps web`. Check it first with `sudo docker compose run --rm --no-deps web caddy validate --config /etc/caddy/Caddyfile`.
+
 ## Spam
 
 `server` hands every message it receives to `rspamd`, which scores it with its default rules: `server` refuses what Rspamd rejects and marks as spam what it flags. While `rspamd` is down, mail goes through unchecked. `redis` keeps what Rspamd needs between messages. Greylisting answers `451` to a new sender of a message that scores as suspicious, and lets it through when the sender retries after five minutes, remembering it a day. Bayes learns as spam the mail Rspamd rejects and as ham the mail scoring below zero, and scores mail once it learned 200 of each. The neural network, on by default with Redis, trains on the rule results of the messages, never their content. Redis is capped at 256 MB, saved to its volume, and reachable from `rspamd` alone. Rspamd sets no rate limit by default. `rspamd/` holds its settings: no log line per message and no scan history, Redis and Bayes learning, and Unbound as its resolver.

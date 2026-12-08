@@ -42,6 +42,9 @@ nostr.{$SITE_HOST} {
 	}
 }
 
+# The other sites of the machine, see "Next to other services" in README.md.
+import sites/*.caddy
+
 # The connected domains, whose A record points here, only serve their NIP-05.
 https:// {
 	tls {
