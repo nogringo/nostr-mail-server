@@ -25,7 +25,7 @@ A request with a body needs the SHA-256 of that exact body, hex, in a `payload` 
   "sharedDomains": ["example.com"],
   "addresses": [],
   "givenAddresses": ["team@example.org"],
-  "quotas": { "addressesPerHour": 12, "recipientsPerDay": null, "addressesPerIpPerHour": null, "recipientsPerIpPerHour": null, "invitations": 5, "daysBeforeInviting": 30, "requestsPerIpPerHour": 3 }
+  "quotas": { "minNameLength": 6, "addressesPerHour": 12, "recipientsPerDay": null, "addressesPerIpPerHour": null, "recipientsPerIpPerHour": null, "invitations": 5, "daysBeforeInviting": 30, "requestsPerIpPerHour": 3 }
 }
 ```
 
@@ -217,7 +217,7 @@ On a domain an admin shares, any key receives at its npub address, creates addre
 The routes are those of the [addresses](#addresses). For a key that is not an admin:
 
 - `PUT` and `POST` leave `pubkeys` out, or name the pubkeys the address already has, the caller's own for a new one: anything else answers `400 invalid_pubkeys`. A new address answers `403 domain_not_shared` when the domain is not shared.
-- `PUT` answers `409 address_taken` when another key has the address, and `400 reserved_local_part` for the names only the admins give: `abuse`, `postmaster`, `support`, `admin`, `noreply` and the like.
+- `PUT` answers `409 address_taken` when another key has the address, and `400 reserved_local_part` for the names only the admins give: `abuse`, `postmaster`, `support`, `admin`, `noreply` and the like. A name shorter than the [quota](#quotas) `minNameLength` answers `400 local_part_too_short`.
 - `DELETE` and the blocked senders work on the addresses the caller created. The others answer `404 address_not_found`.
 - [`GET /account`](#account) lists the addresses of the caller.
 
@@ -273,7 +273,7 @@ What the admins change from the site, stored in Postgres and applied without a r
 | `blossomServers` | `https://blossom.nmail.li`, `https://blossom.yakihonne.com`, `https://blossom.ditto.pub` | `https://` Blossom servers given to new domains for the large mail they receive, and used by the server's own key; connected domains keep theirs |
 | `indexerRelays` | `wss://purplepag.es/`, `wss://user.kindpag.es/`, `wss://indexer.coracle.social/` | `wss://` relays where the lists of other pubkeys (kinds 3, 10002, 10050, 10063 and 11708) are looked up, and where the domain keys publish their [lists](#lists-of-the-domain-key) |
 | `dnsblZones` | none | Five DNS [blocklists](#blocklists) at most, like `zen.spamhaus.org`, that refuse mail from the servers they list. Empty checks none |
-| `quotas` | `invitations` 5, `daysBeforeInviting` 30, `requestsPerIpPerHour` 3, the others `null` | The [quotas](#quotas) |
+| `quotas` | `minNameLength` 6, `invitations` 5, `daysBeforeInviting` 30, `requestsPerIpPerHour` 3, the others `null` | The [quotas](#quotas) |
 
 URLs must point at public hosts, and each list of URLs needs one at least.
 
@@ -283,6 +283,7 @@ What the users may do. The quotas apply to every key but the admins', and the on
 
 | Quota | Counts | Once reached |
 |-------|--------|--------------|
+| `minNameLength` | The characters in the name of an address a key creates, which leaves the short names for the admins to give. [Random names](#random-names), the catch-all and the addresses a key already has are not held to it | A shorter name answers `400 local_part_too_short` |
 | `addressesPerHour` | The addresses one key created over the last hour, and those the catch-all of one domain did, deleted since or not | A new address answers `429 address_rate_quota`, and the catch-all creates none |
 | `recipientsPerDay` | The recipients one key sent to over the last 24 hours, from every domain together | A mail that would go over is [refused](#receiving-the-wraps) |
 | `addressesPerIpPerHour` | The addresses every key created over the last hour from the [client](#client-address) of this request, deleted since or not. IPv6 addresses count by /64. The count stays in memory: no IP address is stored, and a restart starts it over | A new address answers `429 address_ip_quota`. The catch-all has no client and counts nothing |

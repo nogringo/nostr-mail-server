@@ -137,6 +137,8 @@ export interface ServerSettings {
 
 // What the keys of the users may do, null for no limit. The admins have none.
 export interface Quotas {
+  // Fewest characters in the name of an address a key creates. Random names and the catch-all are not held to it.
+  minNameLength: number | null
   // Addresses a key creates in an hour, or the catch-all of a domain does, deleted since or not.
   addressesPerHour: number | null
   // Recipients a key sends mail to in a day, from every domain together.

@@ -535,11 +535,13 @@ export type RandomAddress = Omit<NewAddress, 'localPart'>
 export function AddressForm({
   domains,
   defaultPubkey,
+  minNameLength = 0,
   onAdd,
   onAddRandom,
 }: {
   domains: string[]
   defaultPubkey?: string
+  minNameLength?: number
   onAdd: (address: NewAddress) => Promise<void>
   onAddRandom: (address: RandomAddress) => Promise<void>
 }) {
@@ -595,6 +597,7 @@ export function AddressForm({
             autoComplete="off"
             spellCheck={false}
             placeholder={t.addresses.namePlaceholder}
+            aria-describedby={minNameLength > 1 ? `${id}-length` : undefined}
             size={Math.max(localPart.length, 4)}
             value={localPart}
             onChange={(event) => setLocalPart(event.target.value)}
@@ -620,6 +623,11 @@ export function AddressForm({
             <span className="text-muted">@{domain}</span>
           )}
         </div>
+        {minNameLength > 1 && (
+          <p id={`${id}-length`} className="mt-1 text-muted text-sm">
+            {t.addresses.nameLength(minNameLength)}
+          </p>
+        )}
       </div>
       {asksPubkey && (
         <div>

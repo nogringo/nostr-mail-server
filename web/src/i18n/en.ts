@@ -286,6 +286,7 @@ const en = {
     unblockLabel: (sender: string, address: string) => `Unblock ${sender} on ${address}`,
     newAddress: 'New address',
     namePlaceholder: 'name',
+    nameLength: (n: number) => `${count(n, 'character')} at least.`,
     deliveredTo: 'Delivered to',
     privateNote: 'Mail still arrives, but nobody can look up the key it reaches.',
     adding: 'Adding',
@@ -419,6 +420,7 @@ const en = {
 
   quotas: {
     names: {
+      minNameLength: 'Shortest name of an address',
       addressesPerHour: 'Addresses created per hour',
       recipientsPerDay: 'Recipients per key per day',
       addressesPerIpPerHour: 'Addresses created per hour from one IP address',
@@ -428,6 +430,8 @@ const en = {
       requestsPerIpPerHour: 'Membership requests per hour from one IP address',
     },
     notes: {
+      minNameLength:
+        'In characters, for the names the keys pick. Shorter ones only come from the admins. Random names, the catch-all and the existing addresses are not held to it.',
       addressesPerHour:
         'By one key, and by the catch-all of one domain, over the last hour, deleted addresses included. Once a catch-all reaches it, mail to unknown addresses of its domain is refused.',
       recipientsPerDay: 'Over the last 24 hours, from every address of the key. A mail that would go over is not sent.',
@@ -481,6 +485,7 @@ const en = {
       domain_not_found: 'This domain is no longer connected to this server. Reload the page.',
       invalid_local_part: 'Use letters, digits, dots, hyphens and underscores, 64 characters at most.',
       reserved_local_part: 'This name is reserved.',
+      local_part_too_short: 'This name is too short. Pick a longer one, or ask an admin of this server for it.',
       invalid_pubkey: 'Enter an npub or a hex public key.',
       invalid_pubkeys: 'Enter an npub or a hex public key.',
       too_many_pubkeys: 'An address has 50 keys at most. Remove one first.',

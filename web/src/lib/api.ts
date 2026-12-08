@@ -123,6 +123,7 @@ export interface Member {
 export type AdminMember = Member & { broughtIn: number }
 
 export const QUOTA_NAMES = [
+  'minNameLength',
   'addressesPerHour',
   'recipientsPerDay',
   'addressesPerIpPerHour',

@@ -101,7 +101,14 @@ export default function YourAddresses({ api, account, npub }: { api: Api; accoun
         ))}
       </ul>
       <ErrorText>{error}</ErrorText>
-      {sharedDomains.length > 0 && <AddressForm domains={sharedDomains} onAdd={add} onAddRandom={addRandom} />}
+      {sharedDomains.length > 0 && (
+        <AddressForm
+          domains={sharedDomains}
+          minNameLength={account.quotas.minNameLength ?? 0}
+          onAdd={add}
+          onAddRandom={addRandom}
+        />
+      )}
     </>
   )
 }

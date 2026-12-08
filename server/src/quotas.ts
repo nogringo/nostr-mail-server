@@ -6,6 +6,7 @@ const HOUR_MS = 3600_000
 const DAY_MS = 24 * HOUR_MS
 
 export const QUOTA_NAMES: QuotaName[] = [
+  'minNameLength',
   'addressesPerHour',
   'recipientsPerDay',
   'addressesPerIpPerHour',
@@ -16,6 +17,7 @@ export const QUOTA_NAMES: QuotaName[] = [
 ]
 
 export const NO_QUOTAS: Quotas = {
+  minNameLength: null,
   addressesPerHour: null,
   recipientsPerDay: null,
   addressesPerIpPerHour: null,

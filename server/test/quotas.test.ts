@@ -55,6 +55,30 @@ test('a key creates so many addresses an hour, deleted ones included, and an adm
   expect(later.statusCode).toBe(201)
 })
 
+test('a key creates no name shorter than the minimum, but manages the one it has, and an admin gives any', async () => {
+  const { repo, app, admin, alice } = await setup({ minNameLength: 6 })
+  await repo.putAddress({
+    domain: 'example.com',
+    localPart: 'al',
+    pubkeys: [alice.pubkey],
+    createdBy: alice.pubkey,
+    private: false,
+    enabled: true,
+  })
+
+  const short = await put(app, alice, 'alice')
+  const long = await put(app, alice, 'alice2')
+  const changed = await put(app, alice, 'al')
+  const byAdmin = await put(app, admin, 'bob')
+
+  expect(short.statusCode).toBe(400)
+  expect(short.json()).toEqual({ error: 'local_part_too_short' })
+  expect(await repo.findAddress('example.com', 'alice')).toBeNull()
+  expect(long.statusCode).toBe(201)
+  expect(changed.statusCode).toBe(200)
+  expect(byAdmin.statusCode).toBe(201)
+})
+
 test('the catch-all of a domain creates so many addresses an hour, even for an admin', async () => {
   const { repo, admin } = await setup()
   const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, addressesPerHour: 1 } })

@@ -295,6 +295,7 @@ const fr: Messages = {
     unblockLabel: (sender: string, address: string) => `Débloquer ${sender} sur ${address}`,
     newAddress: 'Nouvelle adresse',
     namePlaceholder: 'nom',
+    nameLength: (n: number) => `${count(n, 'caractère', 'caractères')} au moins.`,
     deliveredTo: 'Distribué à',
     privateNote: 'Les e-mails arrivent toujours, mais personne ne peut retrouver la clé qui les reçoit.',
     adding: 'Ajout',
@@ -433,6 +434,7 @@ const fr: Messages = {
 
   quotas: {
     names: {
+      minNameLength: "Longueur minimale du nom d'une adresse",
       addressesPerHour: 'Adresses créées par heure',
       recipientsPerDay: 'Destinataires par clé et par jour',
       addressesPerIpPerHour: 'Adresses créées par heure depuis une même adresse IP',
@@ -442,6 +444,8 @@ const fr: Messages = {
       requestsPerIpPerHour: 'Demandes pour devenir membre par heure depuis une même adresse IP',
     },
     notes: {
+      minNameLength:
+        'En caractères, pour les noms que les clés choisissent. Les noms plus courts ne viennent que des admins. Les noms aléatoires, le catch-all et les adresses existantes ne sont pas concernés.',
       addressesPerHour:
         "Par une même clé, et par le catch-all d'un même domaine, sur la dernière heure, adresses supprimées comprises. Une fois la limite atteinte par un catch-all, les e-mails aux adresses inconnues de son domaine sont refusés.",
       recipientsPerDay:
@@ -496,6 +500,8 @@ const fr: Messages = {
       domain_not_found: "Ce domaine n'est plus connecté à ce serveur. Rechargez la page.",
       invalid_local_part: 'Utilisez des lettres, chiffres, points, tirets et tirets bas, 64 caractères au plus.',
       reserved_local_part: 'Ce nom est réservé.',
+      local_part_too_short:
+        'Ce nom est trop court. Choisissez-en un plus long, ou demandez-le à un admin de ce serveur.',
       invalid_pubkey: 'Saisissez un npub ou une clé publique hexadécimale.',
       invalid_pubkeys: 'Saisissez un npub ou une clé publique hexadécimale.',
       too_many_pubkeys: "Une adresse a 50 clés au plus. Retirez-en une d'abord.",

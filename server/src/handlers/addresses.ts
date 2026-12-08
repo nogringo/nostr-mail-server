@@ -104,6 +104,9 @@ export function registerAddressRoutes(
     if (!(isManager && existing) && !normalizeLocalPart(localPart)) {
       return reply.code(400).send({ error: 'invalid_local_part' })
     }
+    if (!isManager && localPart.length < (quotas.of(pubkey).minNameLength ?? 0)) {
+      return reply.code(400).send({ error: 'local_part_too_short' })
+    }
 
     const targets = parseTargets(request.body, current, isAdmin)
     if ('error' in targets) return reply.code(400).send(targets)

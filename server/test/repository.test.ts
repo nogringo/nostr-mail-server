@@ -88,6 +88,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '036_create_members.sql',
       '037_create_membership_requests.sql',
       '038_add_outbound_sender.sql',
+      '039_add_min_name_length.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -384,6 +385,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       indexerRelays: ['wss://purplepag.es/', 'wss://user.kindpag.es/', 'wss://indexer.coracle.social/'],
       dnsblZones: [],
       quotas: {
+        minNameLength: 6,
         addressesPerHour: null,
         recipientsPerDay: null,
         addressesPerIpPerHour: null,
@@ -403,6 +405,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       indexerRelays: ['wss://indexer.example.com/'],
       dnsblZones: ['zen.dq.spamhaus.net'],
       quotas: {
+        minNameLength: 3,
         addressesPerHour: 5,
         recipientsPerDay: null,
         addressesPerIpPerHour: 20,
