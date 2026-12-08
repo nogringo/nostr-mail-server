@@ -195,7 +195,7 @@ test('adds a member by its npub, and blocks one with everyone it brought in', as
 })
 
 test('asks to become a member, and refuses a request', async () => {
-  const request = { requestedAt: '', refused: false }
+  const request = { requestedAt: '', refused: false, written: true }
   const { api, requests } = recordingApi(() =>
     requests.length === 1 ? Response.json({ request }, { status: 201 }) : new Response(null, { status: 204 }),
   )

@@ -159,6 +159,11 @@ const en = {
     submitting: 'Sending',
     waiting: (when: string) => `You asked the admins ${when}. You will get an email if they accept.`,
     refused: 'The admins refused your request. A member can still invite you.',
+    tried: (when: string) =>
+      `You tried to send an email ${when}, so the admins were asked to let you in. You will get an email if they accept.`,
+    triedRefused:
+      'You tried to send an email, and the admins did not let you in. You can still write to them, once, and a member can still invite you.',
+    triedLabel: 'Tell the admins who you are and whom you want to write to.',
   },
 
   invitations: {
@@ -380,12 +385,14 @@ const en = {
   },
 
   requests: {
-    note: 'The keys that ask to become members, those your members follow the most first. A refused key cannot ask again, but you can still add it from the members.',
+    note: 'The keys that ask to become members, or tried to send an email without being one, those your members follow the most first. A refused key cannot ask again, but one that only tried to send can still write to you once. You can still add any of them from the members.',
     empty: 'No request is waiting.',
     followers: (n: number) => `Followed by ${count(n, 'member')}`,
     addressSince: (when: string) => `First address created ${when}`,
-    noAddress: 'No address any more',
+    noAddress: 'No address created',
     asked: (when: string) => `Asked ${when}`,
+    tried: (address: string) => `Tried to send an email from ${address}, and wrote no message.`,
+    triedWhen: (when: string) => `Tried ${when}`,
     accept: 'Accept',
     acceptLabel: (npub: string) => `Accept ${npub}`,
     refuse: 'Refuse',
@@ -442,7 +449,7 @@ const en = {
       daysBeforeInviting:
         'How long a new member waits before its first invitation, so that nobody grows a chain of fake accounts in a day.',
       requestsPerIpPerHour:
-        'By every key together. Each key asks once. With 0, nobody can ask. IPv6 addresses count by /64, and the count stays in memory only.',
+        'By every key together. A key that tries to send without being a member asks too. With 0, nobody can ask. IPv6 addresses count by /64, and the count stays in memory only.',
     },
     serverTitle: 'Quotas of the server',
     serverNote:

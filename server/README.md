@@ -29,7 +29,7 @@ A request with a body needs the SHA-256 of that exact body, hex, in a `payload` 
 }
 ```
 
-`blocked` tells whether the key is a [blocked key](#blocked-keys). `membership` is `null` for a key that is no [member](#members), and for an admin. `request` is the [request](#requests) of a key that asked to become one, `{"requestedAt": "<date>", "refused": false}`. `sharedDomains` are the domains where [any key creates addresses](#shared-domains). `addresses` are the [addresses](#addresses) that deliver to the key and that it manages, and `givenAddresses` those an admin gave it, by name only since their other pubkeys are not its business. `quotas` are the [quotas](#quotas) of the key, every one `null` for an admin.
+`blocked` tells whether the key is a [blocked key](#blocked-keys). `membership` is `null` for a key that is no [member](#members), and for an admin. `request` is the [request](#requests) of a key that asked to become one, `{"triedFrom": null, "requestedAt": "<date>", "refused": false, "written": true}`. `sharedDomains` are the domains where [any key creates addresses](#shared-domains). `addresses` are the [addresses](#addresses) that deliver to the key and that it manages, and `givenAddresses` those an admin gave it, by name only since their other pubkeys are not its business. `quotas` are the [quotas](#quotas) of the key, every one `null` for an admin.
 
 ## Members
 
@@ -46,7 +46,9 @@ The server remembers who invited each member, so that an admin can [block](#bloc
 
 ### Requests
 
-A key that created an address asks the admins to become a member, once, with a message of 500 characters at most: `201` with `{"request": {"requestedAt": "<date>", "refused": false}}`. It answers `400 invalid_message`, `403 no_address` for a key that created no address, `403 key_blocked`, `409 already_member`, `409 already_requested`, refused or not, and `429 request_ip_quota` past the [quota](#quotas) of the client.
+A key that created an address asks the admins to become a member, once, with a message of 500 characters at most: `201` with `{"request": {"triedFrom": null, "requestedAt": "<date>", "refused": false, "written": true}}`. It answers `400 invalid_message`, `403 no_address` for a key that created no address and never tried to send, `403 key_blocked`, `409 already_member`, `409 already_requested`, refused or not, and `429 request_ip_quota` past the [quota](#quotas) of the client.
+
+An email [refused](#receiving-the-wraps) because its sender is no member asks too, once, within the same quota: such a request has no message (`written` is `false`) and keeps the address the key tried to send from in `triedFrom`, and nothing else of the email, which is not sent once the key is accepted unless the client sends it again. The key can then write its message, once, even after the admins refused the attempt, which makes the request wait again. Another attempt never does.
 
 `GET /admin/requests` lists those that wait, the 100 first out of `total`:
 
@@ -56,6 +58,7 @@ A key that created an address asks the admins to become a member, once, with a m
     {
       "pubkey": "<hex>",
       "message": "I am Alice, and I write to my clients",
+      "triedFrom": null,
       "requestedAt": "2026-10-20T12:00:00.000Z",
       "addressSince": "2026-10-12T12:00:00.000Z",
       "followers": 3
@@ -65,9 +68,9 @@ A key that created an address asks the admins to become a member, once, with a m
 }
 ```
 
-`followers` counts the admins and the members, blocked ones left out, whose follow list (kind 3) on the indexer relays names the key, or is `null` when none of their lists was found. The most followed keys come first, then those with the oldest address they created (`addressSince`, `null` once they deleted them all), then the oldest requests: keys made by a robot end up last.
+`followers` counts the admins and the members, blocked ones left out, whose follow list (kind 3) on the indexer relays names the key, or is `null` when none of their lists was found. The most followed keys come first, then those that wrote a message (`message` is `null` for the others), then those with the oldest address they created (`addressSince`, `null` without one), then the oldest requests: keys made by a robot end up last.
 
-Bringing the key in with `PUT /members/{key}` accepts its request, which goes away, whoever invites it. A key that asked, refused since or not, then gets an email from `postmaster@<domain>`, written by the key of the domain of an address it created, or of the first shared domain once it deleted them all. It has an empty `mail-from` and is sent once, like a [bounce](#delivery). Refusing it drops the message and keeps the key from asking again, while an admin or a member can still bring it in.
+Bringing the key in with `PUT /members/{key}` accepts its request, which goes away, whoever invites it. A key that asked, refused since or not, then gets an email from `postmaster@<domain>`, written by the key of the domain of the address it tried to send from, or else of an address it created, or else of the first shared domain. It has an empty `mail-from` and is sent once, like a [bounce](#delivery). Refusing it drops the message and keeps the key from writing another, while an admin or a member can still bring it in.
 
 ## Domains
 
@@ -290,7 +293,7 @@ What the users may do. The quotas apply to every key but the admins', and the on
 | `recipientsPerIpPerHour` | The recipients of the mail every key sent over the last hour from the client that gave the wraps to the [server relay](#receiving-the-wraps), counted like `addressesPerIpPerHour`. The mail of the admins is not limited | A mail that would go over is answered `rate-limited`, and the client sends it again later. One with more recipients than the quota is refused |
 | `invitations` | The keys a [member](#members) brought in, blocked since or not. With `0`, only the admins bring members in | An invitation answers `403 invitation_limit` |
 | `daysBeforeInviting` | The days since a key became a member | Until then, an invitation answers `403 invitation_too_early` |
-| `requestsPerIpPerHour` | The [requests](#requests) every key sent over the last hour from one client, counted like `addressesPerIpPerHour`. With `0`, nobody asks | A request answers `429 request_ip_quota` |
+| `requestsPerIpPerHour` | The [requests](#requests) every key sent over the last hour from one client, attempts to send included, counted like `addressesPerIpPerHour`. With `0`, nobody asks | A request answers `429 request_ip_quota`, and an attempt to send asks nothing |
 
 ### Server records
 
@@ -494,7 +497,7 @@ A wrap is refused, and never sent, when:
 | A blob, if the rumor points to one, is in the clear or named with `aes-gcm`, its key and its nonce | The email points to a blob it gives no way to decrypt |
 | The author is not a [blocked key](#blocked-keys) | `This key is blocked on this server` |
 | `mail-from` is a declared address of the domain that delivers to the author, private or not, or the author's own [npub address](#addresses) there | `<address> is not an address of the sender`, or `<address> does not exist: ...` when the author has no npub address there |
-| The author is a [member](#members) or an admin, or an admin gave it the declared address | `<address> only receives mail until a member of this server invites its key` |
+| The author is a [member](#members) or an admin, or an admin gave it the declared address | `<address> only receives mail until a member of this server invites its key`, followed by `The admins were asked to let it in` while its [request](#requests) waits, and by the link to write them a message, `https://<MX_HOST>/dashboard`, until it did |
 | 1 to 50 `rcpt-to` tags, each `local@domain` with a dot-atom local part | Not an address mail can be relayed to |
 | The author stays within its daily [quota](#quotas), this mail's recipients included, or is an admin | `One key sends mail to <n> recipients a day at most` |
 | The mail has no more recipients than the hourly quota of its client | `One IP address sends mail to <n> recipients an hour at most` |

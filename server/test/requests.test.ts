@@ -49,7 +49,9 @@ test('a key asks once, and sees its request until an admin accepts it', async ()
   const asMember = await ask(alice)
 
   expect(asked.statusCode).toBe(201)
-  expect(asked.json()).toEqual({ request: { requestedAt: expect.any(String), refused: false } })
+  expect(asked.json()).toEqual({
+    request: { triedFrom: null, requestedAt: expect.any(String), refused: false, written: true },
+  })
   expect([again.statusCode, again.json()]).toEqual([409, { error: 'already_requested' }])
   expect(waiting.json()).toMatchObject({ membership: null, request: asked.json().request })
   expect(listed.json()).toEqual({
@@ -57,6 +59,7 @@ test('a key asks once, and sees its request until an admin accepts it', async ()
       {
         pubkey: alice.pubkey,
         message: 'I am Alice',
+        triedFrom: null,
         requestedAt: expect.any(String),
         addressSince: expect.any(String),
         followers: null,
@@ -116,6 +119,46 @@ test('a key that deleted its addresses is told at its npub address, where a doma
 
   const { rumor } = openWrap(network.published[0].event, alice.sk)
   expect(rumor.content).toContain(`\r\nTo: <${npubEncode(alice.pubkey)}@example.com>\r\n`)
+
+  await app.close()
+})
+
+test('a key that tried to send writes to the admins once, without an address it created, refused or not', async () => {
+  const { repo, app, admin, ask } = await setup()
+  const alice = signer()
+  const triedFrom = `${npubEncode(alice.pubkey)}@example.com`
+  await repo.addAttempt(alice.pubkey, triedFrom)
+  const listed = (await request(app, admin, 'GET', '/admin/requests')).json()
+  await request(app, admin, 'DELETE', `/admin/requests/${alice.pubkey}`)
+  const refused = (await request(app, alice, 'GET', '/account')).json()
+
+  const asked = await ask(alice, 'I am Alice')
+  const again = await ask(alice)
+
+  expect(listed.requests).toMatchObject([{ pubkey: alice.pubkey, message: null, triedFrom }])
+  expect(refused.request).toMatchObject({ refused: true, written: false })
+  expect(asked.json().request).toMatchObject({ refused: false, written: true })
+  expect(again.json()).toEqual({ error: 'already_requested' })
+
+  await app.close()
+})
+
+test('a key that tried to send is told at the address it used, unless that one is no longer its own', async () => {
+  const { repo, app, network, admin } = await setup()
+  const [alice, bob] = [signer(), signer()]
+  const shared = [await connectDomain(repo, 'a.example'), await connectDomain(repo, 'b.example')]
+  for (const { domain } of shared) await repo.setShared(domain, true)
+  await repo.addAttempt(alice.pubkey, `${npubEncode(alice.pubkey)}@b.example`)
+  await repo.addAttempt(bob.pubkey, 'deleted@b.example')
+
+  await request(app, admin, 'PUT', `/members/${alice.pubkey}`)
+  await vi.waitFor(() => expect(network.published).toHaveLength(1))
+  await request(app, admin, 'PUT', `/members/${bob.pubkey}`)
+  await vi.waitFor(() => expect(network.published).toHaveLength(2))
+
+  const [toAlice, toBob] = network.published.map(({ event }, index) => openWrap(event, [alice, bob][index].sk).rumor)
+  expect(toAlice.content).toContain(`\r\nTo: <${npubEncode(alice.pubkey)}@b.example>\r\n`)
+  expect(toBob.content).toContain(`\r\nTo: <${npubEncode(bob.pubkey)}@a.example>\r\n`)
 
   await app.close()
 })
@@ -228,21 +271,23 @@ test('the requests the admins and the members follow come first, blocked members
   await app.close()
 })
 
-test('as followed, the key with the oldest address comes first, then the oldest request', () => {
-  const asked = (pubkey: string, addressSince: string | null, requestedAt: string) => ({
+test('as followed, a written request comes first, then the oldest address, then the oldest request', () => {
+  const asked = (pubkey: string, addressSince: string | null, requestedAt: string, message: string | null = 'Hi') => ({
     pubkey,
-    message: '',
+    message,
+    triedFrom: null,
     addressSince,
     requestedAt,
   })
   const requests = [
+    asked('tried', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', null),
     asked('none', null, '2026-01-01T00:00:00.000Z'),
     asked('late', '2026-03-01T00:00:00.000Z', '2026-03-03T00:00:00.000Z'),
     asked('early', '2026-03-01T00:00:00.000Z', '2026-03-02T00:00:00.000Z'),
     asked('old', '2026-02-01T00:00:00.000Z', '2026-03-04T00:00:00.000Z'),
   ]
 
-  expect(rankRequests(requests, null).map(({ pubkey }) => pubkey)).toEqual(['old', 'early', 'late', 'none'])
+  expect(rankRequests(requests, null).map(({ pubkey }) => pubkey)).toEqual(['old', 'early', 'late', 'none', 'tried'])
 })
 
 test('the list shows the first hundred requests, and how many there are', async () => {

@@ -6,7 +6,15 @@ import { deliveryReport, type FailedRecipient } from './bounce.js'
 import type { DeliveryResult, MailTransport } from './delivery.js'
 import { signMessage } from './dkim.js'
 import { MAX_INLINE_MIME_BYTES, sendServerEmail } from './inbound.js'
-import { checkAuthor, checkBlocked, checkSender, type OutboundEmail, openOutboundWrap, Refusal } from './outbound.js'
+import {
+  checkAuthor,
+  checkBlocked,
+  checkSender,
+  NotMember,
+  type OutboundEmail,
+  openOutboundWrap,
+  Refusal,
+} from './outbound.js'
 import { QuotaKeeper } from './quotas.js'
 import type { RelayNetwork } from './relays.js'
 import type { SettingsStore } from './settings.js'
@@ -162,12 +170,28 @@ export class Outbox {
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
 
-      this.logger.info({ wrapId: wrap.id, domain: domain.domain, reason: error.message }, 'Refused an email')
-      return error.message
+      const reason = error instanceof NotMember ? await this.askAdmins(error, ip) : error.message
+      this.logger.info({ wrapId: wrap.id, domain: domain.domain, reason }, 'Refused an email')
+      return reason
     }
 
     void this.startDue().catch((error) => this.logger.error({ error }, 'The outbox could not deliver'))
     return null
+  }
+
+  // Trying to send asks the admins to make the sender a member, once. Returns the refusal, which says so while they
+  // have not answered.
+  private async askAdmins({ message, pubkey, address }: NotMember, ip: string | undefined): Promise<string> {
+    let request = await this.repo.findRequest(pubkey)
+    if (!request && ip && this.quotas.takeRequest(pubkey, ip)) {
+      await this.repo.addAttempt(pubkey, address)
+      request = await this.repo.findRequest(pubkey)
+    }
+    if (!request || request.refused) return message
+
+    const asked = `${message}. The admins were asked to let it in`
+    // In deploy/, the site answers on the MX host.
+    return request.written ? asked : `${asked}: tell them who you are on https://${this.mxHost}/dashboard`
   }
 
   private async queueWithinQuotas(wrap: NostrEvent, domain: Domain, email: OutboundEmail, ip?: string): Promise<void> {

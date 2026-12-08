@@ -14,7 +14,7 @@ type MemberRequest = FastifyRequest<{ Params: { pubkey: string } }>
 type JoinRequest = FastifyRequest<{ Body: { message?: unknown } | undefined }>
 
 // The admins and the members bring new members in, the members within their quotas. Any other key with an
-// address of its own asks the admins, once.
+// address of its own, or that tried to send an email, asks the admins, once.
 export function registerMemberRoutes(
   app: FastifyInstance,
   repo: DomainRepository,
@@ -43,7 +43,7 @@ export function registerMemberRoutes(
     if (member === 'already_member') return reply.code(409).send({ error: member })
     if (member === 'invitation_limit') return reply.code(403).send({ error: member })
     // The relays may take seconds to answer.
-    if (asked) void welcomeMember(repo, relays, pubkey, request.log)
+    if (asked) void welcomeMember(repo, relays, { pubkey, triedFrom: asked.triedFrom }, request.log)
     return reply.code(201).send({ member })
   })
 
@@ -57,9 +57,12 @@ export function registerMemberRoutes(
     }
     const message = parseMessage(request.body?.message)
     if (!message) return reply.code(400).send({ error: 'invalid_message' })
-    const addresses = await repo.listKeyAddresses(pubkey)
-    if (!addresses.some((address) => address.createdBy === pubkey)) return reply.code(403).send({ error: 'no_address' })
-    if (await repo.findRequest(pubkey)) return reply.code(409).send({ error: 'already_requested' })
+    const existing = await repo.findRequest(pubkey)
+    if (existing?.written) return reply.code(409).send({ error: 'already_requested' })
+    const addresses = existing ? [] : await repo.listKeyAddresses(pubkey)
+    if (!existing && !addresses.some((address) => address.createdBy === pubkey)) {
+      return reply.code(403).send({ error: 'no_address' })
+    }
     if (!quotas.takeRequest(pubkey, request.ip)) return reply.code(429).send({ error: 'request_ip_quota' })
 
     if (!(await repo.addRequest(pubkey, message))) return reply.code(409).send({ error: 'already_requested' })

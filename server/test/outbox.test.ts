@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { npubEncode } from 'nostr-tools/nip19'
 import type { NostrEvent } from 'nostr-tools/pure'
 import { expect, test, vi } from 'vitest'
 import { encryptBlob } from '../src/blossom.js'
@@ -12,6 +13,7 @@ import {
   MemoryDomainRepository,
   openWrap,
   outboundWrap,
+  type Signer,
   sendingDomain,
   settingsStore,
   signer,
@@ -74,6 +76,50 @@ test('receive answers why a wrap is refused, the same to a copy that comes meanw
   expect(answers).toEqual(Array(2).fill('bob@example.com is not an address of the sender'))
   expect(await outbox.receive(wrap, domain.bridgePubkey)).toBe('bob@example.com is not an address of the sender')
   expect(await outbox.receive(outboundWrap(alice, domain.bridgePubkey), domain.bridgePubkey)).toBeNull()
+})
+
+test('an email refused because its sender is no member asks the admins, once, and says so until they answer', async () => {
+  const { repo, outbox, domain } = await setup()
+  await repo.setShared('example.com', true)
+  const bob = signer()
+  const mailFrom = `${npubEncode(bob.pubkey)}@example.com`
+  const wrap = outboundWrap(bob, domain.bridgePubkey, { mailFrom })
+  const send = () => outbox.receive(wrap, domain.bridgePubkey, '192.0.2.1')
+  const refusal = `${mailFrom} only receives mail until a member of this server invites its key`
+
+  const first = await send()
+  const [request] = await repo.listRequests()
+  const again = await send()
+  await repo.addRequest(bob.pubkey, 'I am Bob')
+  const written = await send()
+  await repo.refuseRequest(bob.pubkey)
+  const refused = await send()
+  await repo.addMember(bob.pubkey, signer().pubkey, null)
+
+  const asked = `${refusal}. The admins were asked to let it in`
+  expect(first).toBe(`${asked}: tell them who you are on https://${domainConfig.mxHost}/dashboard`)
+  expect(request).toMatchObject({ pubkey: bob.pubkey, message: null, triedFrom: mailFrom })
+  expect([again, written, refused]).toEqual([first, asked, refusal])
+  expect(await send()).toBeNull()
+})
+
+test('trying to send counts in the requests of the IP address, and the other refusals ask nothing', async () => {
+  const { repo, outbox, domain, settings } = await setup()
+  await repo.setShared('example.com', true)
+  await settings.update({ quotas: { requestsPerIpPerHour: 1 } })
+  const [bob, carol, banned] = [signer(), signer(), signer()]
+  await repo.blockKey(banned.pubkey)
+  const send = (from: Signer, mailFrom = `${npubEncode(from.pubkey)}@example.com`) =>
+    outbox.receive(outboundWrap(from, domain.bridgePubkey, { mailFrom }), domain.bridgePubkey, '192.0.2.1')
+
+  expect(await send(banned)).toBe('This key is blocked on this server')
+  expect(await send(carol, 'alice@example.com')).toBe('alice@example.com is not an address of the sender')
+  expect(repo.requests.size).toBe(0)
+
+  expect(await send(bob)).toContain('The admins were asked')
+  expect(await send(bob)).toContain('The admins were asked')
+  expect(await send(carol)).toMatch(/invites its key$/)
+  expect([...repo.requests.keys()]).toEqual([bob.pubkey])
 })
 
 test('a wrap that fails to be checked is taken when it comes again', async () => {

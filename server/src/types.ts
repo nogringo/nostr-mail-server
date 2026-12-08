@@ -114,10 +114,19 @@ export interface Member {
 // A key that asks the admins to make it a member.
 export interface MembershipRequest {
   pubkey: string
-  message: string
+  // Null for a key that only tried to send an email.
+  message: string | null
+  // The address it tried to send from, when that made the request.
+  triedFrom: string | null
   requestedAt: string
   // When it created the oldest address it still has, or null once it has none.
   addressSince: string | null
+}
+
+export type RequestState = Pick<MembershipRequest, 'triedFrom' | 'requestedAt'> & {
+  refused: boolean
+  // Whether the key wrote a message, which it does once.
+  written: boolean
 }
 
 // What the admins change from the /admin page.
@@ -298,10 +307,12 @@ export interface DomainRepository {
   ): Promise<Member | 'already_member' | 'invitation_limit'>
   // Those that wait for an answer, but for the blocked keys.
   listRequests(): Promise<MembershipRequest[]>
-  findRequest(pubkey: string): Promise<{ requestedAt: string; refused: boolean } | null>
-  // Returns false when the key already asked.
+  findRequest(pubkey: string): Promise<RequestState | null>
+  // Returns false when the key already wrote to the admins. An attempt to send becomes this request, refused or not.
   addRequest(pubkey: string, message: string): Promise<boolean>
-  // Drops the message, and keeps the key from asking again. Returns whether its request was waiting.
+  // Asks for a key that tried to send from this address. Does nothing when it has a request, refused or not.
+  addAttempt(pubkey: string, triedFrom: string): Promise<void>
+  // Drops the message, and keeps the key from writing another. Returns whether its request was waiting.
   refuseRequest(pubkey: string): Promise<boolean>
   addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void>
   // What the subject used of the quota since then.

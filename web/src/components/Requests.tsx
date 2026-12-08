@@ -70,13 +70,19 @@ function RequestRow({ request, onAccept, onRefuse }: RowProps) {
         <p className="min-w-0 break-all font-mono text-sm leading-6">{npub}</p>
         <CopyButton text={npub} label={npub} />
       </div>
-      <p className="mt-1 whitespace-pre-wrap break-words">{request.message}</p>
+      {request.message === null ? (
+        <p className="mt-1 break-words text-muted">{t.requests.tried(request.triedFrom ?? '')}</p>
+      ) : (
+        <p className="mt-1 whitespace-pre-wrap break-words">{request.message}</p>
+      )}
       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-muted text-sm">
         {request.followers !== null && <span>{t.requests.followers(request.followers)}</span>}
         <span>
           {request.addressSince ? t.requests.addressSince(timeAgo(request.addressSince, locale)) : t.requests.noAddress}
         </span>
-        <span>{t.requests.asked(timeAgo(request.requestedAt, locale))}</span>
+        <span>
+          {(request.message === null ? t.requests.triedWhen : t.requests.asked)(timeAgo(request.requestedAt, locale))}
+        </span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         <Button

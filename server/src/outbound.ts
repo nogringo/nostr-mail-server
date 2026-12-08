@@ -15,6 +15,17 @@ const SHA256 = /^[0-9a-f]{64}$/
 // Why a wrap addressed to a domain key is not sent. It is checked anew when it comes again.
 export class Refusal extends Error {}
 
+// The sender writes from its own address, and would send if it were a member.
+export class NotMember extends Refusal {
+  constructor(
+    message: string,
+    readonly pubkey: string,
+    readonly address: string,
+  ) {
+    super(message)
+  }
+}
+
 // The MIME inline, or in a blob that a public email may leave in the clear.
 export type OutboundBody =
   | { mime: string }
@@ -100,7 +111,11 @@ async function checkAddress(
       // Only an admin creates addresses for another key, and picks the key of a catch-all.
       const given = stored && (stored.createdBy !== pubkey || domain.catchAllPubkey === pubkey)
       if (given || admins.includes(pubkey) || (await repo.findMember(pubkey))) return
-      throw new Refusal(`${address} only receives mail until a member of this server invites its key`)
+      throw new NotMember(
+        `${address} only receives mail until a member of this server invites its key`,
+        pubkey,
+        `${parsed.localPart}@${parsed.domain}`,
+      )
     }
     if (decodeKeyLocalPart(parsed.localPart) === pubkey) {
       throw new Refusal(

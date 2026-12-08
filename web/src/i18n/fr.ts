@@ -167,6 +167,11 @@ const fr: Messages = {
     submitting: 'Envoi',
     waiting: (when: string) => `Demande envoyée aux admins ${when}. Vous recevrez un e-mail s'ils l'acceptent.`,
     refused: 'Les admins ont refusé votre demande. Un membre peut toujours vous inviter.',
+    tried: (when: string) =>
+      `Vous avez essayé d'envoyer un e-mail ${when} : une demande a été transmise aux admins. Vous recevrez un e-mail s'ils l'acceptent.`,
+    triedRefused:
+      "Vous avez essayé d'envoyer un e-mail, et les admins ne vous ont pas accepté. Vous pouvez encore leur écrire, une seule fois, et un membre peut toujours vous inviter.",
+    triedLabel: 'Dites aux admins qui vous êtes et à qui vous voulez écrire.',
   },
 
   invitations: {
@@ -390,12 +395,14 @@ const fr: Messages = {
   },
 
   requests: {
-    note: "Les clés qui demandent à devenir membres, en commençant par celles que vos membres suivent le plus. Une clé refusée ne peut plus faire de demande, mais vous pouvez toujours l'ajouter depuis les membres.",
+    note: "Les clés qui demandent à devenir membres, ou qui ont essayé d'envoyer un e-mail sans l'être, en commençant par celles que vos membres suivent le plus. Une clé refusée ne peut plus faire de demande, mais celle qui a seulement essayé d'envoyer peut encore vous écrire une fois. Vous pouvez toujours les ajouter depuis les membres.",
     empty: 'Aucune demande en attente.',
     followers: (n: number) => `Suivi par ${count(n, 'membre', 'membres')}`,
     addressSince: (when: string) => `Première adresse créée ${when}`,
-    noAddress: "N'a plus d'adresse",
+    noAddress: 'Aucune adresse créée',
     asked: (when: string) => `Demande envoyée ${when}`,
+    tried: (address: string) => `A essayé d'envoyer un e-mail depuis ${address}, sans écrire de message.`,
+    triedWhen: (when: string) => `Essai d'envoi ${when}`,
     accept: 'Accepter',
     acceptLabel: (npub: string) => `Accepter ${npub}`,
     refuse: 'Refuser',
@@ -457,7 +464,7 @@ const fr: Messages = {
       daysBeforeInviting:
         "Le temps qu'attend un nouveau membre avant sa première invitation, pour que personne ne crée une chaîne de faux comptes en un jour.",
       requestsPerIpPerHour:
-        'Toutes clés confondues. Chaque clé fait une seule demande. Avec 0, personne ne peut en faire. Les adresses IPv6 comptent par /64, et le compte reste en mémoire seulement.',
+        "Toutes clés confondues. Une clé qui essaie d'envoyer sans être membre fait aussi une demande. Avec 0, personne ne peut en faire. Les adresses IPv6 comptent par /64, et le compte reste en mémoire seulement.",
     },
     serverTitle: 'Quotas du serveur',
     serverNote:

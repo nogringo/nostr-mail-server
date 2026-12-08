@@ -1,26 +1,28 @@
 import { randomBytes } from 'node:crypto'
 import type { FastifyBaseLogger } from 'fastify'
 import { npubEncode } from 'nostr-tools/nip19'
-import { POSTMASTER_LOCAL_PART } from './address.js'
+import { findMailbox, POSTMASTER_LOCAL_PART, parseEmailAddress } from './address.js'
 import { sendServerEmail } from './inbound.js'
 import { rfc5322Date } from './mime.js'
 import type { RelayNetwork } from './relays.js'
-import type { DomainRepository } from './types.js'
+import type { DomainRepository, MembershipRequest } from './types.js'
+
+type NewMember = Pick<MembershipRequest, 'pubkey' | 'triedFrom'>
 
 // Tells a key that asked to become a member that it is one. Sent once: an email that no relay takes is lost.
 export async function welcomeMember(
   repo: DomainRepository,
   relays: RelayNetwork,
-  pubkey: string,
+  member: NewMember,
   log: Pick<FastifyBaseLogger, 'info' | 'error'>,
 ): Promise<void> {
   try {
-    const address = await findSendingAddress(repo, pubkey)
+    const address = await findSendingAddress(repo, member)
     const domain = address && (await repo.findDomain(address.domain))
     if (!domain) return
 
     const email = welcomeEmail(domain.domain, `${address.localPart}@${address.domain}`)
-    const accepted = await sendServerEmail(relays, domain, pubkey, email)
+    const accepted = await sendServerEmail(relays, domain, member.pubkey, email)
     log.info(
       { domain: domain.domain, relays: accepted.length },
       accepted.length ? 'Told a key it is a member' : 'No relay took the email to a new member',
@@ -30,11 +32,15 @@ export async function welcomeMember(
   }
 }
 
-// An address the key created, or its npub address once it deleted them all.
+// The address the key tried to send from while it is still its own, else one it created, else its npub address.
 async function findSendingAddress(
   repo: DomainRepository,
-  pubkey: string,
+  { pubkey, triedFrom }: NewMember,
 ): Promise<{ localPart: string; domain: string } | null> {
+  const tried = triedFrom ? parseEmailAddress(triedFrom) : null
+  const triedDomain = tried && (await repo.findDomain(tried.domain))
+  if (triedDomain && (await findMailbox(repo, triedDomain, tried.localPart))?.pubkeys.includes(pubkey)) return tried
+
   const created = (await repo.listKeyAddresses(pubkey)).find((address) => address.createdBy === pubkey)
   if (created) return created
 
@@ -54,7 +60,7 @@ function welcomeEmail(domain: string, address: string): Buffer {
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=us-ascii',
     '',
-    'You asked to become a member of this server, and you now are one.',
+    'You are now a member of this server.',
     '',
     'You can send email from this address, and from the others you create here:',
     address,

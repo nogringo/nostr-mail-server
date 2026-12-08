@@ -43,7 +43,7 @@ export default function Dashboard({ signer }: { signer: Signer }) {
     !account.admin &&
     !account.blocked &&
     !account.membership &&
-    (account.sharedDomains.length > 0 || account.addresses.length > 0)
+    (account.sharedDomains.length > 0 || account.addresses.length > 0 || account.request !== null)
 
   return (
     <div className="pt-10 sm:pt-16">

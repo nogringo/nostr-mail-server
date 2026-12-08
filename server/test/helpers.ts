@@ -39,6 +39,7 @@ import type {
   OutboundMessage,
   PeriodQuota,
   RecipientOutcome,
+  RequestState,
   ServerSettings,
   StoredBlob,
   StoredSettings,
@@ -110,7 +111,10 @@ export class MemoryDomainRepository implements DomainRepository {
   readonly blobs = new Map<string, StoredBlob & { pins: Map<string, string> }>()
   readonly blockedKeys = new Map<string, BlockedKey>()
   readonly members = new Map<string, Member>()
-  readonly requests = new Map<string, { message: string; requestedAt: string; refused: boolean }>()
+  readonly requests = new Map<
+    string,
+    Pick<MembershipRequest, 'message' | 'triedFrom' | 'requestedAt'> & { refused: boolean }
+  >()
   quotaUsage: { quota: PeriodQuota; subject: string; amount: number; usedAt: Date }[] = []
   storedSettings: StoredSettings = {
     ...testSettings,
@@ -258,25 +262,36 @@ export class MemoryDomainRepository implements DomainRepository {
     this.assertAvailable()
     return [...this.requests]
       .filter(([pubkey, { refused }]) => !refused && !this.blockedKeys.has(pubkey))
-      .map(([pubkey, { message, requestedAt }]) => {
+      .map(([pubkey, { message, triedFrom, requestedAt }]) => {
         const created = [...this.addresses.values()].filter((address) => address.createdBy === pubkey)
         const [addressSince = null] = created.map((address) => address.createdAt).sort()
-        return { pubkey, message, requestedAt, addressSince }
+        return { pubkey, message, triedFrom, requestedAt, addressSince }
       })
   }
 
-  async findRequest(pubkey: string): Promise<{ requestedAt: string; refused: boolean } | null> {
+  async findRequest(pubkey: string): Promise<RequestState | null> {
     this.assertAvailable()
     const request = this.requests.get(pubkey)
-    return request ? { requestedAt: request.requestedAt, refused: request.refused } : null
+    if (!request) return null
+
+    const { message, ...state } = request
+    return { ...state, written: message !== null }
   }
 
   async addRequest(pubkey: string, message: string): Promise<boolean> {
     this.assertAvailable()
-    if (this.requests.has(pubkey)) return false
+    const { message: written = null, triedFrom = null } = this.requests.get(pubkey) ?? {}
+    if (written !== null) return false
 
-    this.requests.set(pubkey, { message, requestedAt: new Date().toISOString(), refused: false })
+    this.requests.set(pubkey, { message, triedFrom, requestedAt: new Date().toISOString(), refused: false })
     return true
+  }
+
+  async addAttempt(pubkey: string, triedFrom: string): Promise<void> {
+    this.assertAvailable()
+    if (this.requests.has(pubkey)) return
+
+    this.requests.set(pubkey, { message: null, triedFrom, requestedAt: new Date().toISOString(), refused: false })
   }
 
   async refuseRequest(pubkey: string): Promise<boolean> {
@@ -284,7 +299,7 @@ export class MemoryDomainRepository implements DomainRepository {
     const request = this.requests.get(pubkey)
     if (!request || request.refused) return false
 
-    this.requests.set(pubkey, { ...request, message: '', refused: true })
+    this.requests.set(pubkey, { ...request, message: request.message === null ? null : '', refused: true })
     return true
   }
 

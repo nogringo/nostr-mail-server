@@ -1,6 +1,6 @@
 import { type SubmitEvent, useState } from 'react'
 import { useLocale, useMessages } from '../i18n'
-import type { Account, Api } from '../lib/api'
+import type { Account, Api, JoinRequest as JoinRequestState } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { timeAgo } from '../lib/format'
 import NpubNotice from './NpubNotice'
@@ -21,21 +21,28 @@ export default function JoinRequest({ api, pubkey, request, open }: Props) {
   const t = useMessages().joinRequest
   const locale = useLocale()
   const [sent, setSent] = useState(request)
+  const status = sent && describeRequest(sent)
+
+  function describeRequest({ requestedAt, refused, written }: JoinRequestState) {
+    if (refused) return written ? t.refused : t.triedRefused
+    const when = timeAgo(requestedAt, locale)
+    return written ? t.waiting(when) : t.tried(when)
+  }
 
   return (
     <NpubNotice pubkey={pubkey} title={t.title} text={t.text}>
-      {sent ? (
-        <p className="mt-4 border-rule border-t pt-4 text-sm">
-          {sent.refused ? t.refused : t.waiting(timeAgo(sent.requestedAt, locale))}
-        </p>
-      ) : (
-        open && <RequestForm onSubmit={async (message) => setSent(await api.requestMembership(message))} />
+      {status && <p className="mt-4 border-rule border-t pt-4 text-sm">{status}</p>}
+      {open && !sent?.written && (
+        <RequestForm
+          label={sent ? t.triedLabel : t.label}
+          onSubmit={async (message) => setSent(await api.requestMembership(message))}
+        />
       )}
     </NpubNotice>
   )
 }
 
-function RequestForm({ onSubmit }: { onSubmit: (message: string) => Promise<void> }) {
+function RequestForm({ label, onSubmit }: { label: string; onSubmit: (message: string) => Promise<void> }) {
   const t = useMessages()
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -56,7 +63,7 @@ function RequestForm({ onSubmit }: { onSubmit: (message: string) => Promise<void
   return (
     <form onSubmit={submit} className="mt-4 border-rule border-t pt-4">
       <label htmlFor="join-message" className="block text-sm">
-        {t.joinRequest.label}
+        {label}
       </label>
       <textarea
         id="join-message"

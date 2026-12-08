@@ -91,14 +91,17 @@ export interface Membership {
 
 export interface JoinRequest {
   requestedAt: string
-  // A refused key does not ask again.
   refused: boolean
+  // False for a key that only tried to send an email, which may still write, once, refused or not.
+  written: boolean
 }
 
 // A key that asks the admins to make it a member.
 export interface MembershipRequest {
   pubkey: string
-  message: string
+  // Null for a key that only tried to send an email, from `triedFrom`.
+  message: string | null
+  triedFrom: string | null
   requestedAt: string
   // When it created the oldest address it still has.
   addressSince: string | null

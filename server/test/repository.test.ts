@@ -90,6 +90,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '038_add_outbound_sender.sql',
       '039_add_min_name_length.sql',
       '040_drop_outbound_refusals.sql',
+      '041_add_sending_attempts.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -330,6 +331,26 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     await expect(repo.addMember('npub1bob', ALICE, null)).rejects.toThrow(/members_pubkey_hex/)
   })
 
+  test('an attempt to send asks without a message, which the key then writes once, refused or not', async () => {
+    const trent = signer().pubkey
+    const triedFrom = 'trent@example.com'
+    await repo.addAttempt(trent, triedFrom)
+    await repo.addAttempt(trent, 'other@example.com')
+    expect(await repo.listRequests()).toEqual([
+      { pubkey: trent, message: null, triedFrom, requestedAt: expect.any(String), addressSince: null },
+    ])
+
+    expect(await repo.refuseRequest(trent)).toBe(true)
+    await repo.addAttempt(trent, triedFrom)
+    expect(await repo.findRequest(trent)).toMatchObject({ triedFrom, refused: true, written: false })
+
+    expect(await repo.addRequest(trent, 'I am Trent')).toBe(true)
+    expect(await repo.findRequest(trent)).toMatchObject({ triedFrom, refused: false, written: true })
+    expect(await repo.refuseRequest(trent)).toBe(true)
+    expect(await repo.addRequest(trent, 'Again')).toBe(false)
+    expect(await repo.listRequests()).toEqual([])
+  })
+
   test('keeps one request per key, until the key becomes a member', async () => {
     const [eve, mallory] = ['e'.repeat(64), 'f'.repeat(64)]
     await repo.putAddress({ domain: 'example.com', localPart: 'eve', pubkeys: [eve], createdBy: eve })
@@ -339,8 +360,14 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     expect(await repo.addRequest(eve, 'Again')).toBe(false)
     expect(await repo.addRequest(mallory, 'Hi')).toBe(true)
     expect(await repo.listRequests()).toEqual([
-      { pubkey: eve, message: 'I am Eve', requestedAt: expect.any(String), addressSince: address?.createdAt },
-      { pubkey: mallory, message: 'Hi', requestedAt: expect.any(String), addressSince: null },
+      {
+        pubkey: eve,
+        message: 'I am Eve',
+        triedFrom: null,
+        requestedAt: expect.any(String),
+        addressSince: address?.createdAt,
+      },
+      { pubkey: mallory, message: 'Hi', triedFrom: null, requestedAt: expect.any(String), addressSince: null },
     ])
 
     await repo.blockKey(eve)
@@ -349,7 +376,12 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
 
     expect(await repo.refuseRequest(mallory)).toBe(true)
     expect(await repo.refuseRequest(mallory)).toBe(false)
-    expect(await repo.findRequest(mallory)).toEqual({ requestedAt: expect.any(String), refused: true })
+    expect(await repo.findRequest(mallory)).toEqual({
+      triedFrom: null,
+      requestedAt: expect.any(String),
+      refused: true,
+      written: true,
+    })
     expect(await repo.addRequest(mallory, 'Again')).toBe(false)
     expect((await repo.listRequests()).map(({ pubkey }) => pubkey)).toEqual([eve])
 

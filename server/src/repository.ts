@@ -22,6 +22,7 @@ import type {
   PeriodQuota,
   Quotas,
   RecipientOutcome,
+  RequestState,
   StoredBlob,
   StoredSettings,
 } from './types.js'
@@ -100,7 +101,8 @@ interface MemberRow {
 
 interface MembershipRequestRow {
   pubkey: string
-  message: string
+  message: string | null
+  tried_from: string | null
   requested_at: Date
   address_since: Date | null
 }
@@ -335,7 +337,7 @@ export class PgDomainRepository implements DomainRepository {
   async listRequests(): Promise<MembershipRequest[]> {
     const result = await this.pool.query<MembershipRequestRow>(
       `
-        select pubkey, message, requested_at,
+        select pubkey, message, tried_from, requested_at,
                (select min(created_at) from addresses a where a.created_by = r.pubkey) as address_since
         from membership_requests r
         where refused_at is null and not exists (select 1 from blocked_keys b where b.pubkey = r.pubkey)
@@ -345,31 +347,55 @@ export class PgDomainRepository implements DomainRepository {
     return result.rows.map((row) => ({
       pubkey: row.pubkey,
       message: row.message,
+      triedFrom: row.tried_from,
       requestedAt: row.requested_at.toISOString(),
       addressSince: row.address_since?.toISOString() ?? null,
     }))
   }
 
-  async findRequest(pubkey: string): Promise<{ requestedAt: string; refused: boolean } | null> {
-    const result = await this.pool.query<{ requested_at: Date; refused: boolean }>(
-      'select requested_at, refused_at is not null as refused from membership_requests where pubkey = $1',
+  async findRequest(pubkey: string): Promise<RequestState | null> {
+    const result = await this.pool.query<{
+      tried_from: string | null
+      requested_at: Date
+      refused: boolean
+      written: boolean
+    }>(
+      `
+        select tried_from, requested_at, refused_at is not null as refused, message is not null as written
+        from membership_requests where pubkey = $1
+      `,
       [pubkey],
     )
     const row = result.rows[0]
-    return row ? { requestedAt: row.requested_at.toISOString(), refused: row.refused } : null
+    if (!row) return null
+
+    const { tried_from: triedFrom, requested_at: requestedAt, refused, written } = row
+    return { triedFrom, requestedAt: requestedAt.toISOString(), refused, written }
   }
 
   async addRequest(pubkey: string, message: string): Promise<boolean> {
     const result = await this.pool.query(
-      'insert into membership_requests (pubkey, message) values ($1, $2) on conflict (pubkey) do nothing',
+      `
+        insert into membership_requests (pubkey, message) values ($1, $2)
+        on conflict (pubkey) do update set message = excluded.message, requested_at = now(), refused_at = null
+        where membership_requests.message is null
+      `,
       [pubkey, message],
     )
     return (result.rowCount ?? 0) > 0
   }
 
+  async addAttempt(pubkey: string, triedFrom: string): Promise<void> {
+    await this.pool.query(
+      'insert into membership_requests (pubkey, tried_from) values ($1, $2) on conflict (pubkey) do nothing',
+      [pubkey, triedFrom],
+    )
+  }
+
   async refuseRequest(pubkey: string): Promise<boolean> {
     const result = await this.pool.query(
-      `update membership_requests set refused_at = now(), message = '' where pubkey = $1 and refused_at is null`,
+      // A null message stays null: the key has not written yet.
+      'update membership_requests set refused_at = now(), message = left(message, 0) where pubkey = $1 and refused_at is null',
       [pubkey],
     )
     return (result.rowCount ?? 0) > 0

@@ -28,8 +28,8 @@ export function branchLookup(members: Member[], admins: string[]): (pubkey: stri
 
 export type RankedRequest = MembershipRequest & { followers: number | null }
 
-// The most followed by the members first, so that the keys robots make end up last. Then the oldest address, and the
-// oldest request.
+// The most followed by the members first, so that the keys robots make end up last. Then those that wrote a message,
+// the oldest address, and the oldest request.
 export function rankRequests(requests: MembershipRequest[], followers: Map<string, number> | null): RankedRequest[] {
   const age = (date: string | null) => (date ? Date.parse(date) : Number.MAX_SAFE_INTEGER)
   return requests
@@ -37,6 +37,7 @@ export function rankRequests(requests: MembershipRequest[], followers: Map<strin
     .sort(
       (left, right) =>
         (right.followers ?? 0) - (left.followers ?? 0) ||
+        Number(left.message === null) - Number(right.message === null) ||
         age(left.addressSince) - age(right.addressSince) ||
         age(left.requestedAt) - age(right.requestedAt),
     )
