@@ -1,11 +1,11 @@
 import addressparser from 'nodemailer/lib/addressparser'
 import { unwrapEvent } from 'nostr-tools/nip59'
 import type { NostrEvent } from 'nostr-tools/pure'
-import { normalizeRecipient, parseEmailAddress } from './address.js'
+import { findNpubPubkey, normalizeRecipient, parseEmailAddress } from './address.js'
 import type { EncryptedBlob } from './blossom.js'
 import { EMAIL_KIND } from './inbound.js'
 import { fieldValues } from './mime.js'
-import { decodeKeyLocalPart, findTagValue } from './nostr.js'
+import { findTagValue } from './nostr.js'
 import { sendsMail } from './records.js'
 import type { Domain, DomainRepository } from './types.js'
 
@@ -84,8 +84,8 @@ export async function checkAuthor(
 }
 
 // A sender writes from the addresses that deliver to its key, private and disabled ones included: those an admin gave
-// it, and, for a member or an admin, those it created. A new key costs nothing, so one nobody vouches for only
-// receives, at its npub address too.
+// it, and, for a member or an admin, those it created and its npub address, where it has one. A new key costs nothing,
+// so one nobody vouches for only receives.
 async function checkAddress(
   repo: DomainRepository,
   domain: Domain,
@@ -95,13 +95,11 @@ async function checkAddress(
 ): Promise<void> {
   const parsed = parseEmailAddress(address)
   if (parsed?.domain === domain.domain) {
-    if (decodeKeyLocalPart(parsed.localPart)) {
-      throw new Refusal(`${address} only receives mail: send from an address created on ${domain.domain}`)
-    }
-    const stored = await repo.findAddress(domain.domain, parsed.localPart)
-    if (stored?.pubkeys.includes(pubkey)) {
+    const isNpub = (await findNpubPubkey(repo, domain, parsed.localPart)) === pubkey
+    const stored = isNpub ? null : await repo.findAddress(domain.domain, parsed.localPart)
+    if (isNpub || stored?.pubkeys.includes(pubkey)) {
       // Only an admin creates addresses for another key, and picks the key of a catch-all.
-      const given = stored.createdBy !== pubkey || domain.catchAllPubkey === pubkey
+      const given = stored && (stored.createdBy !== pubkey || domain.catchAllPubkey === pubkey)
       if (given || admins.includes(pubkey) || (await repo.findMember(pubkey))) return
       throw new Refusal(`${address} only receives mail until a member of this server invites its key`)
     }

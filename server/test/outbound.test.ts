@@ -150,18 +150,39 @@ test('a sender writes from the addresses that deliver to its key, even disabled'
   }
 })
 
-test('an npub address only receives, in hex and base36 too, even for the key it names', async () => {
-  const { repo, domain, alice } = await setup()
+test('a key sends from its npub address, in hex and base36 too, once it is a member, or an admin', async () => {
+  const { repo, domain } = await setup()
+  const bob = signer().pubkey
+  const shared = { ...domain, shared: true }
 
-  for (const name of [npubEncode(alice.pubkey), alice.pubkey, BigInt(`0x${alice.pubkey}`).toString(36)]) {
+  for (const name of [npubEncode(bob), bob, BigInt(`0x${bob}`).toString(36)]) {
     const address = `${name}@example.com`
-    await expect(checkSender(repo, domain, email(alice.pubkey, address), [ADMIN])).rejects.toThrow(
-      `${address} only receives mail: send from an address created on example.com`,
-    )
-    await expect(
-      checkAuthor(repo, domain, alice.pubkey, Buffer.from(`From: ${address}\r\n\r\nHello\r\n`), [ADMIN]),
-    ).rejects.toThrow(Refusal)
+    const mime = Buffer.from(`From: ${address}\r\n\r\nHello\r\n`)
+    const refusal = `${address} only receives mail until a member of this server invites its key`
+
+    await expect(checkSender(repo, shared, email(bob, address), [ADMIN])).rejects.toThrow(refusal)
+    await expect(checkAuthor(repo, shared, bob, mime, [ADMIN])).rejects.toThrow(refusal)
+    await expect(checkSender(repo, shared, email(bob, address), [ADMIN, bob])).resolves.toBeUndefined()
+
+    await repo.addMember(bob, ADMIN, null)
+    await expect(checkSender(repo, shared, email(bob, address), [ADMIN])).resolves.toBeUndefined()
+    await expect(checkAuthor(repo, shared, bob, mime, [ADMIN])).resolves.toBeUndefined()
+    repo.members.delete(bob)
   }
+})
+
+test('a member sends from no npub address but its own, and only where that one receives', async () => {
+  const { repo, domain, alice } = await setup()
+  const bob = signer().pubkey
+  await repo.addMember(alice.pubkey, ADMIN, null)
+  await repo.addMember(bob, ADMIN, null)
+  const check = (pubkey: string, named: string, shared: boolean) =>
+    checkSender(repo, { ...domain, shared }, email(pubkey, `${npubEncode(named)}@example.com`), [ADMIN])
+
+  await expect(check(bob, alice.pubkey, true)).rejects.toThrow('is not an address of the sender')
+  await expect(check(bob, bob, false)).rejects.toThrow('is not an address of the sender')
+  // Alice has a public address there.
+  await expect(check(alice.pubkey, alice.pubkey, false)).resolves.toBeUndefined()
 })
 
 test('a key sends from an address it created once it is a member, or an admin', async () => {

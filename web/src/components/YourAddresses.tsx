@@ -97,7 +97,7 @@ export default function YourAddresses({ api, account, npub }: { api: Api; accoun
           <AddressRow key={address} address={address} deliveredTo={t.yourAddresses.given} />
         ))}
         {sharedDomains.map((domain) => (
-          <AddressRow key={domain} address={`${npub}@${domain}`} deliveredTo={t.common.yourKeyReceiveOnly} />
+          <AddressRow key={domain} address={`${npub}@${domain}`} deliveredTo={t.common.yourKey} />
         ))}
       </ul>
       <ErrorText>{error}</ErrorText>

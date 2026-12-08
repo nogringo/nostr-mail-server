@@ -33,7 +33,7 @@ A request with a body needs the SHA-256 of that exact body, hex, in a `payload` 
 
 ## Members
 
-A new key costs nothing, so a key nobody vouches for only receives. A member sends mail from the addresses it creates, and brings other members in. The admins do both without being members, and an address an admin gives a key sends without the key being one: an address another key created, or any address of the key on a domain whose [catch-all](#catch-all) it is.
+A new key costs nothing, so a key nobody vouches for only receives. A member sends mail from the addresses it creates and from its [npub addresses](#addresses), and brings other members in. The admins do both without being members, and an address an admin gives a key sends without the key being one: an address another key created, or any address of the key on a domain whose [catch-all](#catch-all) it is.
 
 | Method | Path | Action |
 |--------|------|--------|
@@ -196,7 +196,7 @@ An address is enabled unless `enabled` is `false`. A disabled address takes its 
 A local part is lowercased and keeps to the NIP-05 characters: dot-separated runs of `a-z`, `0-9`, `-` and `_`, 64 characters at most. The [catch-all](#catch-all) creates other ones too, like `you+news`, which are then managed like the rest, URL-encoded in the path. Reserved names cannot be declared:
 
 - `_smtp`, the domain's own key.
-- Anything starting with `npub1`, and a pubkey in hex or in base36 (48 to 50 characters), the two other forms Nostr Mail clients offer, which work the same: an npub local part resolves to its pubkey without being declared, for any key on a [shared domain](#shared-domains), and on the others for the keys [NIP-05](#nip-05) already shows there, those with an address that is neither private nor disabled and has one pubkey. Any other key, an admin's or that of a private address included, has no npub address there: otherwise, trying npubs would tell whose the domain and its private addresses are. An npub address only receives: [sending](#receiving-the-wraps) needs a declared one, as a new npub costs nothing and no limit would hold against it.
+- Anything starting with `npub1`, and a pubkey in hex or in base36 (48 to 50 characters), the two other forms Nostr Mail clients offer, which work the same: an npub local part resolves to its pubkey without being declared, for any key on a [shared domain](#shared-domains), and on the others for the keys [NIP-05](#nip-05) already shows there, those with an address that is neither private nor disabled and has one pubkey. Any other key, an admin's or that of a private address included, has no npub address there: otherwise, trying npubs would tell whose the domain and its private addresses are. A key [sends](#receiving-the-wraps) from its npub address as a [member](#members) or an admin, and only receives there otherwise, even when an admin gave it another address of the domain.
 
 The addresses are deleted with their domain. [Those of nmail-api](../deploy/README.md#moving-from-nmail-api) can be imported.
 
@@ -212,7 +212,7 @@ A key behind an address that blocks the sender still gets the message when anoth
 
 ### Shared domains
 
-On a domain an admin shares, any key receives at its npub address, creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. It sends from them as a [member](#members). The admins can still change or remove them, and take over those they point at other pubkeys.
+On a domain an admin shares, any key receives at its npub address, creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. It sends from all of them as a [member](#members). The admins can still change or remove them, and take over those they point at other pubkeys.
 
 The routes are those of the [addresses](#addresses). For a key that is not an admin:
 
@@ -493,8 +493,8 @@ A wrap is refused, and never sent, when:
 | The wrap opens with the domain key, its seal is signed by the rumor's author, and the rumor is a kind 1301 | The wrap does not hold an email |
 | A blob, if the rumor points to one, is in the clear or named with `aes-gcm`, its key and its nonce | The email points to a blob it gives no way to decrypt |
 | The author is not a [blocked key](#blocked-keys) | `This key is blocked on this server` |
-| `mail-from` is a declared address of the domain that delivers to the author, private or not | `<address> is not an address of the sender`, or `<address> only receives mail: send from an address created on <domain>` for the author's own `npub1...`, hex or base36 |
-| The author is a [member](#members) or an admin, or an admin gave it the address | `<address> only receives mail until a member of this server invites its key` |
+| `mail-from` is a declared address of the domain that delivers to the author, private or not, or the author's own [npub address](#addresses) there | `<address> is not an address of the sender` |
+| The author is a [member](#members) or an admin, or an admin gave it the declared address | `<address> only receives mail until a member of this server invites its key` |
 | 1 to 50 `rcpt-to` tags, each `local@domain` with a dot-atom local part | Not an address mail can be relayed to |
 | The author stays within its daily [quota](#quotas), this mail's recipients included, or is an admin | `One key sends mail to <n> recipients a day at most` |
 | The mail has no more recipients than the hourly quota of its client | `One IP address sends mail to <n> recipients an hour at most` |

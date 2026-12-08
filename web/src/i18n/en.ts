@@ -34,7 +34,6 @@ const en = {
     yourAddresses: 'Your addresses',
     yourKey: 'your key',
     yourNpub: 'your npub',
-    yourKeyReceiveOnly: 'your key, for receiving only',
     deliveredTo: (to: string) => `Delivered to ${to}`,
     noReport: 'No report yet.',
     checked: (when: string) => `checked ${when}`,
@@ -60,7 +59,7 @@ const en = {
     getAddress: 'Get an address',
     getApp: 'Get Nostr Mail',
     caption:
-      'The addresses you create receive, and send once a member of the server invites you. Your npub is an address too, which only receives. A public address is also your NIP-05 identifier, while a private one keeps your key hidden.',
+      'Your npub is an address, and you create others. They all receive, and send once a member of the server invites you. A public address is also your NIP-05 identifier, while a private one keeps your key hidden.',
     how: 'How it works',
     steps: [
       {
@@ -154,7 +153,7 @@ const en = {
 
   joinRequest: {
     title: 'The addresses you create only receive',
-    text: 'To send from them, ask a member or an admin of this server to invite you, and give them your npub.',
+    text: 'To send from them and from your npub address, ask a member or an admin of this server to invite you, and give them your npub.',
     label: 'Or ask here, once you created an address: tell the admins who you are and whom you want to write to.',
     submit: 'Send request',
     submitting: 'Sending',
@@ -164,7 +163,7 @@ const en = {
 
   invitations: {
     title: 'Invitations',
-    note: 'You are a member: you send mail from the addresses you create, and the people you invite do too. Invite people you trust: if one of them abuses the server, its admins can block you with everyone you brought in.',
+    note: 'You are a member: you send mail from your npub address and the addresses you create, and the people you invite do too. Invite people you trust: if one of them abuses the server, its admins can block you with everyone you brought in.',
     invited: (when: string) => `Invited ${when}`,
     left: (n: number) => (n ? `${count(n, 'invitation')} left` : 'No invitation left'),
     waiting: (when: string) => `You can start inviting ${when}.`,
@@ -208,7 +207,7 @@ const en = {
     shared: {
       title: 'Open to everyone',
       label: (domain: string) => `Anyone can create addresses on ${domain}`,
-      note: 'Anyone who signs in on this site creates them for their own key, and they show in the list above, where you can remove them. Only members send from those they create. Any npub also receives mail at npub1...@ on the domain. Names like abuse, postmaster and support stay with the admins. Closing it again keeps the addresses already created, and the npub addresses of the keys that have a public one.',
+      note: 'Anyone who signs in on this site creates them for their own key, and they show in the list above, where you can remove them. Any npub also receives mail at npub1...@ on the domain. Only members send from these addresses. Names like abuse, postmaster and support stay with the admins. Closing it again keeps the addresses already created, and the npub addresses of the keys that have a public one.',
       blocked: 'Turn the catch-all off first.',
     },
     receive: {
@@ -395,7 +394,7 @@ const en = {
   },
 
   members: {
-    note: 'A member sends mail from the addresses it creates, and invites others within the quotas. The other keys only send from the addresses you give them. A blocked member comes back once you unblock its key.',
+    note: 'A member sends mail from its npub address and the addresses it creates, and invites others within the quotas. The other keys only send from the addresses you give them. A blocked member comes back once you unblock its key.',
     empty: 'No member yet.',
     invitedBy: (npub: string, when: string) => `Invited by ${npub} ${when}`,
     broughtIn: (n: number) => `Brought in ${count(n, 'member')}`,

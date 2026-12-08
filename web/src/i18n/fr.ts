@@ -37,7 +37,6 @@ const fr: Messages = {
     yourAddresses: 'Vos adresses',
     yourKey: 'votre clé',
     yourNpub: 'votre npub',
-    yourKeyReceiveOnly: 'votre clé, en réception seulement',
     deliveredTo: (to: string) => `Distribué à ${to}`,
     noReport: "Aucun signalement pour l'instant.",
     checked: (when: string) => `vérifié ${when}`,
@@ -63,7 +62,7 @@ const fr: Messages = {
     getAddress: 'Obtenir une adresse',
     getApp: 'Obtenir Nostr Mail',
     caption:
-      "Les adresses que vous créez reçoivent, et envoient une fois qu'un membre du serveur vous a invité. Votre npub est aussi une adresse, qui reçoit seulement. Une adresse publique est aussi votre identifiant NIP-05, alors qu'une adresse privée garde votre clé cachée.",
+      "Votre npub est une adresse, et vous en créez d'autres. Toutes reçoivent, et envoient une fois qu'un membre du serveur vous a invité. Une adresse publique est aussi votre identifiant NIP-05, alors qu'une adresse privée garde votre clé cachée.",
     how: 'Comment ça marche',
     steps: [
       {
@@ -161,7 +160,7 @@ const fr: Messages = {
 
   joinRequest: {
     title: 'Les adresses que vous créez reçoivent seulement',
-    text: 'Pour envoyer depuis celles-ci, demandez à un membre ou à un admin de ce serveur de vous inviter, en lui donnant votre npub.',
+    text: 'Pour envoyer depuis celles-ci et depuis votre adresse npub, demandez à un membre ou à un admin de ce serveur de vous inviter, en lui donnant votre npub.',
     label:
       'Ou faites une demande ici, une fois une adresse créée : dites aux admins qui vous êtes et à qui vous voulez écrire.',
     submit: 'Envoyer la demande',
@@ -172,7 +171,7 @@ const fr: Messages = {
 
   invitations: {
     title: 'Invitations',
-    note: "Vous êtes membre : vous envoyez des e-mails depuis les adresses que vous créez, et les personnes que vous invitez aussi. Invitez des personnes de confiance : si l'une d'elles abuse du serveur, ses admins peuvent vous bloquer avec toutes celles que vous avez fait entrer.",
+    note: "Vous êtes membre : vous envoyez des e-mails depuis votre adresse npub et les adresses que vous créez, et les personnes que vous invitez aussi. Invitez des personnes de confiance : si l'une d'elles abuse du serveur, ses admins peuvent vous bloquer avec toutes celles que vous avez fait entrer.",
     invited: (when: string) => `Invité ${when}`,
     left: (n: number) =>
       n ? `${count(n, 'invitation restante', 'invitations restantes')}` : 'Aucune invitation restante',
@@ -217,7 +216,7 @@ const fr: Messages = {
     shared: {
       title: 'Ouvert à tous',
       label: (domain: string) => `Tout le monde peut créer des adresses sur ${domain}`,
-      note: "Toute personne connectée à ce site les crée pour sa propre clé, et elles apparaissent dans la liste ci-dessus, où vous pouvez les supprimer. Seuls les membres envoient depuis celles qu'ils créent. Tout npub reçoit aussi des e-mails à npub1...@ sur le domaine. Les noms comme abuse, postmaster et support restent aux admins. Le refermer garde les adresses déjà créées, et les adresses npub des clés qui en ont une publique.",
+      note: 'Toute personne connectée à ce site les crée pour sa propre clé, et elles apparaissent dans la liste ci-dessus, où vous pouvez les supprimer. Tout npub reçoit aussi des e-mails à npub1...@ sur le domaine. Seuls les membres envoient depuis ces adresses. Les noms comme abuse, postmaster et support restent aux admins. Le refermer garde les adresses déjà créées, et les adresses npub des clés qui en ont une publique.',
       blocked: "Désactivez d'abord le catch-all.",
     },
     receive: {
@@ -406,7 +405,7 @@ const fr: Messages = {
   },
 
   members: {
-    note: "Un membre envoie des e-mails depuis les adresses qu'il crée, et invite d'autres personnes dans la limite des quotas. Les autres clés n'envoient que depuis les adresses que vous leur donnez. Un membre bloqué retrouve ses droits une fois sa clé débloquée.",
+    note: "Un membre envoie des e-mails depuis son adresse npub et les adresses qu'il crée, et invite d'autres personnes dans la limite des quotas. Les autres clés n'envoient que depuis les adresses que vous leur donnez. Un membre bloqué retrouve ses droits une fois sa clé débloquée.",
     empty: "Aucun membre pour l'instant.",
     invitedBy: (npub: string, when: string) => `Invité par ${npub} ${when}`,
     broughtIn: (n: number) => `A fait entrer ${count(n, 'membre', 'membres')}`,

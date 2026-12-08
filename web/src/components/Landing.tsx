@@ -7,7 +7,7 @@ export default function Landing({ locale }: { locale: Locale }) {
   const addresses = [
     { address: 'alice@example.com', deliveredTo: t.common.yourKey },
     { address: 'ribbon_forest042@example.com', deliveredTo: t.common.yourKey },
-    { address: 'npub1sg6p...0x9k@example.com', deliveredTo: t.common.yourKeyReceiveOnly },
+    { address: 'npub1sg6p...0x9k@example.com', deliveredTo: t.common.yourKey },
   ]
 
   return (
