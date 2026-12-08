@@ -72,7 +72,7 @@ Each request, and the message a key writes after an attempt, sends every admin a
 
 `followers` counts the admins and the members, blocked ones left out, whose follow list (kind 3) on the indexer relays names the key, or is `null` when none of their lists was found. The most followed keys come first, then those that wrote a message (`message` is `null` for the others), then those with the oldest address they created (`addressSince`, `null` without one), then the oldest requests: keys made by a robot end up last.
 
-Bringing the key in with `PUT /members/{key}` accepts its request, which goes away, whoever invites it. A key that asked, refused since or not, then gets an email from `postmaster@<domain>`, written by the key of the domain of the address it tried to send from, or else of an address it created, or else of the first shared domain. It has an empty `mail-from` and is sent once, like a [bounce](#delivery). Refusing it drops the message and keeps the key from writing another, while an admin or a member can still bring it in.
+Bringing the key in with `PUT /members/{key}` accepts its request, which goes away, whoever invites it. A key that asked, refused since or not, then gets an email from `postmaster@<domain>`, [pushed to its phones](#push-notifications) too, written by the key of the domain of the address it tried to send from, or else of an address it created, or else of the first shared domain. It has an empty `mail-from` and is sent once, like a [bounce](#delivery). Refusing it drops the message and keeps the key from writing another, while an admin or a member can still bring it in.
 
 ## Domains
 
@@ -403,7 +403,7 @@ With `INBOUND_NOTIFICATION_URL` and `INBOUND_NOTIFICATION_TOKEN` set, the server
 }
 ```
 
-`relays` are the recipient's inbox relays the wrap goes to, and `event` is the wrap without its content and signature. `email` holds the first address of the From field with its decoded name, and the decoded subject cut at 300 characters: never the body. The request goes before the wrap is published, because nmail-api pushes once per wrap and a relay that notifies on its own would otherwise come first, saying only that a message came. Mail marked as spam, dropped for a disabled address or blocked by its sender is not announced. Neither is a message the sender retries, announced on its first attempt. Of the emails the server writes itself, only those that tell the admins about a [request](#requests) are announced. A notification that fails or takes more than 5 seconds is logged and changes nothing for the mail.
+`relays` are the recipient's inbox relays the wrap goes to, and `event` is the wrap without its content and signature. `email` holds the first address of the From field with its decoded name, and the decoded subject cut at 300 characters: never the body. The request goes before the wrap is published, because nmail-api pushes once per wrap and a relay that notifies on its own would otherwise come first, saying only that a message came. Mail marked as spam, dropped for a disabled address or blocked by its sender is not announced. Neither is a message the sender retries, announced on its first attempt. Of the emails the server writes itself, those about a [request](#requests), to the admins and to the key once it is accepted, are announced, and the [bounces](#delivery) are not. A notification that fails or takes more than 5 seconds is logged and changes nothing for the mail.
 
 ### Abuse reports
 

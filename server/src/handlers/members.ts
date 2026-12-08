@@ -50,7 +50,7 @@ export function registerMemberRoutes(
     if (member === 'already_member') return reply.code(409).send({ error: member })
     if (member === 'invitation_limit') return reply.code(403).send({ error: member })
     // The relays may take seconds to answer.
-    if (asked) void welcomeMember(repo, relays, { pubkey, triedFrom: asked.triedFrom }, request.log)
+    if (asked) void welcomeMember(repo, relays, notify, { pubkey, triedFrom: asked.triedFrom }, request.log)
     return reply.code(201).send({ member })
   })
 

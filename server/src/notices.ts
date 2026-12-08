@@ -78,6 +78,7 @@ function requestEmail(domain: string, { pubkey, message }: NewRequest, address: 
 export async function welcomeMember(
   repo: DomainRepository,
   relays: RelayNetwork,
+  notify: PushNotifier,
   member: NewMember,
   log: NoticeLogger,
 ): Promise<void> {
@@ -99,7 +100,7 @@ export async function welcomeMember(
         'If an email was refused before, send it again.',
       ],
     })
-    const accepted = await sendServerEmail(relays, domain, member.pubkey, email)
+    const accepted = await sendServerEmail(relays, domain, member.pubkey, email, notify)
     log.info(
       { domain: domain.domain, relays: accepted.length },
       accepted.length ? 'Told a key it is a member' : 'No relay took the email to a new member',

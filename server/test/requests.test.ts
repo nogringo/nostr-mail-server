@@ -152,7 +152,7 @@ test('a request is taken when the email to the admins fails', async () => {
 })
 
 test('a key that asked gets an email from its domain once it is a member, refused before or not', async () => {
-  const { repo, app, network, admin, user, ask, emailsTo } = await setup()
+  const { repo, app, network, admin, user, ask, emailsTo, pushed } = await setup()
   const [alice, refused, member] = [await user(), await user(), signer()]
   await repo.addMember(member.pubkey, admin.pubkey, null)
   for (const from of [alice, refused]) {
@@ -176,6 +176,10 @@ test('a key that asked gets an email from its domain once it is a member, refuse
   expect(rumor.tags).toContainEqual(['mail-from', ''])
   expect(rumor.content).toMatch(/^From: example\.com <postmaster@example\.com>\r\n/)
   expect(rumor.content).toContain(`\r\nTo: <${alice.pubkey}@example.com>\r\n`)
+  expect(pushed.map(({ recipientPubkey, email }) => [recipientPubkey, email.subject])).toEqual([
+    [alice.pubkey, 'You can now send email'],
+    [refused.pubkey, 'You can now send email'],
+  ])
 
   await app.close()
 })
