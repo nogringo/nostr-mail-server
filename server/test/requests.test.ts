@@ -123,6 +123,25 @@ test('each admin gets an email about a request, pushed to their phones, and answ
   await app.close()
 })
 
+test('the keys the admins name are told about a request too, once each, without becoming admins', async () => {
+  const { app, network, admin, otherAdmin, user, ask, emailsTo, pushed } = await setup()
+  const watcher = signer()
+  network.inboxRelays.set(watcher.pubkey, ['wss://watcher.example/'])
+  const requestWatchers = [npubEncode(watcher.pubkey), admin.pubkey]
+
+  const changed = await request(app, admin, 'PATCH', '/admin/settings', { requestWatchers })
+  await ask(await user())
+  await vi.waitFor(() => expect(emailsTo(watcher)).toHaveLength(1))
+
+  expect(changed.json().settings.requestWatchers).toEqual([watcher.pubkey, admin.pubkey])
+  expect(emailsTo(watcher)[0].relays).toEqual(['wss://watcher.example/'])
+  expect(pushed.map(({ recipientPubkey }) => recipientPubkey)).toEqual([watcher.pubkey])
+  expect([emailsTo(admin).length, emailsTo(otherAdmin).length]).toEqual([1, 1])
+  expect((await request(app, watcher, 'GET', '/admin/requests')).statusCode).toBe(403)
+
+  await app.close()
+})
+
 test('the admins hear of a key that has no address left through the first domain', async () => {
   const { repo, app, admin, ask, emailsTo } = await setup()
   const alice = signer()

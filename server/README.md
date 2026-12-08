@@ -50,7 +50,7 @@ A key that created an address asks the admins to become a member, once, with a m
 
 An email [refused](#receiving-the-wraps) because its sender is no member asks too, once, within the same quota: such a request has no message (`written` is `false`) and keeps the address the key tried to send from in `triedFrom`, and nothing else of the email, which is not sent once the key is accepted unless the client sends it again. The key can then write its message, once, even after the admins refused the attempt, which makes the request wait again. Another attempt never does.
 
-Each request, and the message a key writes after an attempt, sends every admin an email from `postmaster@<domain>`, [pushed to their phones](#push-notifications). It gives the npub, the message and the link to answer, `https://<MX_HOST>/admin#requests`. Its `Reply-To` is the address the key tried to send from, or else one it created, or else its npub address on the first shared domain, so that answering the email writes to the key. The key of the domain of that address writes it, or that of the first domain when the key has no address left. It is sent once, like a [bounce](#delivery): when no relay takes it, the request still waits on the admin page.
+Each request, and the message a key writes after an attempt, sends every admin, and every key of the [setting](#settings) `requestWatchers`, an email from `postmaster@<domain>`, [pushed to their phones](#push-notifications). It gives the npub, the message and the link to answer, `https://<MX_HOST>/admin#requests`. Its `Reply-To` is the address the key tried to send from, or else one it created, or else its npub address on the first shared domain, so that answering the email writes to the key. The key of the domain of that address writes it, or that of the first domain when the key has no address left. It is sent once, like a [bounce](#delivery): when no relay takes it, the request still waits on the admin page.
 
 `GET /admin/requests` lists those that wait, the 100 first out of `total`:
 
@@ -261,7 +261,7 @@ The routes of the server itself, for the admins. Any other key gets `403 not_adm
 | `GET` | `/admin/requests` | The [requests](#requests) to become a member |
 | `DELETE` | `/admin/requests/{npub or hex}` | Refuse the request: `204`, or `404 request_not_found` |
 | `DELETE` | `/admin/blocked-keys/{npub or hex}` | Unblock it: `204`, or `404 blocked_key_not_found` |
-| `PATCH` | `/admin/settings` | Body with any of the [settings](#settings), the others keep their value, and so do the quotas left out of `quotas`: returns them all as `{"settings": {...}}`, or `400` with `invalid_max_message_bytes`, `invalid_max_blob_storage_bytes`, `invalid_blossom_servers`, `invalid_indexer_relays`, `invalid_dnsbl_zones` or `invalid_quotas` |
+| `PATCH` | `/admin/settings` | Body with any of the [settings](#settings), the others keep their value, and so do the quotas left out of `quotas`: returns them all as `{"settings": {...}}`, or `400` with `invalid_max_message_bytes`, `invalid_max_blob_storage_bytes`, `invalid_blossom_servers`, `invalid_indexer_relays`, `invalid_dnsbl_zones`, `invalid_request_watchers` or `invalid_quotas` |
 
 ### Blocked keys
 
@@ -278,6 +278,7 @@ What the admins change from the site, stored in Postgres and applied without a r
 | `blossomServers` | `https://blossom.nmail.li`, `https://blossom.yakihonne.com`, `https://blossom.ditto.pub` | `https://` Blossom servers given to new domains for the large mail they receive, and used by the server's own key; connected domains keep theirs |
 | `indexerRelays` | `wss://purplepag.es/`, `wss://user.kindpag.es/`, `wss://indexer.coracle.social/` | `wss://` relays where the lists of other pubkeys (kinds 3, 10002, 10050, 10063 and 11708) are looked up, and where the domain keys publish their [lists](#lists-of-the-domain-key) |
 | `dnsblZones` | none | Five DNS [blocklists](#blocklists) at most, like `zen.spamhaus.org`, that refuse mail from the servers they list. Empty checks none |
+| `requestWatchers` | none | Ten pubkeys at most, in npub or hex, told about each [request](#requests) to become a member besides the admins, without any right of theirs. Returned in hex |
 | `quotas` | `minNameLength` 6, `invitations` 5, `daysBeforeInviting` 30, `requestsPerIpPerHour` 3, the others `null` | The [quotas](#quotas) |
 
 URLs must point at public hosts, and each list of URLs needs one at least.
@@ -403,7 +404,7 @@ With `INBOUND_NOTIFICATION_URL` and `INBOUND_NOTIFICATION_TOKEN` set, the server
 }
 ```
 
-`relays` are the recipient's inbox relays the wrap goes to, and `event` is the wrap without its content and signature. `email` holds the first address of the From field with its decoded name, and the decoded subject cut at 300 characters: never the body. The request goes before the wrap is published, because nmail-api pushes once per wrap and a relay that notifies on its own would otherwise come first, saying only that a message came. Mail marked as spam, dropped for a disabled address or blocked by its sender is not announced. Neither is a message the sender retries, announced on its first attempt. Of the emails the server writes itself, those about a [request](#requests), to the admins and to the key once it is accepted, are announced, and the [bounces](#delivery) are not. A notification that fails or takes more than 5 seconds is logged and changes nothing for the mail.
+`relays` are the recipient's inbox relays the wrap goes to, and `event` is the wrap without its content and signature. `email` holds the first address of the From field with its decoded name, and the decoded subject cut at 300 characters: never the body. The request goes before the wrap is published, because nmail-api pushes once per wrap and a relay that notifies on its own would otherwise come first, saying only that a message came. Mail marked as spam, dropped for a disabled address or blocked by its sender is not announced. Neither is a message the sender retries, announced on its first attempt. Of the emails the server writes itself, those about a [request](#requests), to the admins and the keys they name, and to the key once it is accepted, are announced, and the [bounces](#delivery) are not. A notification that fails or takes more than 5 seconds is logged and changes nothing for the mail.
 
 ### Abuse reports
 

@@ -482,6 +482,10 @@ const en = {
       title: 'DNS blocklists',
       note: 'Mail from a server these zones list is refused when it arrives, except complaints to abuse@. Spamhaus refuses queries that come through public resolvers: name a resolver of your own in DNS_SERVERS, or use the zone of a Spamhaus DQS key, like yourkey.zen.dq.spamhaus.net. Leave it empty to check none.',
     },
+    requestWatchers: {
+      title: 'Keys told about membership requests',
+      note: 'The admins get an email, and a notification in Nmail, about each request to become a member. Add the npubs of other keys to tell them too, ten at most: they see the npub, an address and the message of the key that asks, and do not become admins. Leave it empty to tell the admins only.',
+    },
     onePerLine: (title: string) => `${title}, one per line`,
   },
 
@@ -525,6 +529,7 @@ const en = {
       invalid_blossom_servers: 'Enter at least one https:// URL of a public server, one per line.',
       invalid_indexer_relays: 'Enter at least one wss:// URL of a public relay, one per line.',
       invalid_dnsbl_zones: 'Enter at most five zone names, like zen.spamhaus.org, one per line.',
+      invalid_request_watchers: 'Enter at most ten npubs or hex public keys, one per line.',
       invalid_quotas: 'Enter whole numbers, or leave a field empty.',
       address_rate_quota: 'You created as many addresses as this server allows in an hour. Try again later.',
       address_ip_quota:

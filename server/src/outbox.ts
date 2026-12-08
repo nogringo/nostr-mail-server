@@ -188,9 +188,9 @@ export class Outbox {
     let request = await this.repo.findRequest(pubkey)
     if (!request && ip && this.quotas.takeRequest(pubkey, ip)) {
       if (await this.repo.addAttempt(pubkey, address)) {
-        const { admins, mxHost, notify } = this
+        const { admins, settings, mxHost, notify } = this
         const asked = { pubkey, message: null, triedFrom: address }
-        void announceRequest(this.repo, this.relays, { admins, mxHost, notify }, asked, this.logger)
+        void announceRequest(this.repo, this.relays, { admins, settings, mxHost, notify }, asked, this.logger)
       }
       request = await this.repo.findRequest(pubkey)
     }

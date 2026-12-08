@@ -497,6 +497,10 @@ const fr: Messages = {
       title: 'Listes de blocage DNS',
       note: "Le courrier d'un serveur que ces zones listent est refusé à son arrivée, sauf les plaintes à abuse@. Spamhaus refuse les requêtes qui passent par un résolveur public : indiquez votre propre résolveur dans DNS_SERVERS, ou utilisez la zone d'une clé Spamhaus DQS, comme votrecle.zen.dq.spamhaus.net. Laissez vide pour n'en consulter aucune.",
     },
+    requestWatchers: {
+      title: "Clés prévenues des demandes d'adhésion",
+      note: "Les admins reçoivent un e-mail, et une notification dans Nmail, pour chaque demande à devenir membre. Ajoutez les npubs d'autres clés pour les prévenir aussi, dix au plus : elles voient le npub, une adresse et le message de la clé qui demande, sans devenir admins. Laissez vide pour ne prévenir que les admins.",
+    },
     onePerLine: (title: string) => `${title}, un par ligne`,
   },
 
@@ -550,6 +554,7 @@ const fr: Messages = {
       invalid_blossom_servers: "Saisissez au moins une URL https:// d'un serveur public, une par ligne.",
       invalid_indexer_relays: "Saisissez au moins une URL wss:// d'un relais public, une par ligne.",
       invalid_dnsbl_zones: 'Saisissez au plus cinq noms de zone, comme zen.spamhaus.org, un par ligne.',
+      invalid_request_watchers: 'Saisissez au plus dix npubs ou clés publiques hexadécimales, un par ligne.',
       no_extension: 'Aucune extension Nostr trouvée dans ce navigateur.',
       invalid_bunker: 'Saisissez un lien bunker://, le nom@domaine de votre bunker, un nsec ou un ncryptsec.',
       bunker_timeout: "Votre bunker n'a pas répondu à temps.",

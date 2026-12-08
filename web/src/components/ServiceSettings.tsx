@@ -2,6 +2,7 @@ import { type ReactNode, type SubmitEvent, useState } from 'react'
 import { useMessages } from '../i18n'
 import type { ServerSettings, SettingsChanges } from '../lib/api'
 import { describeError } from '../lib/errors'
+import { npubOf } from '../lib/format'
 import { Button, ErrorText } from './ui'
 
 const MEGABYTE = 1024 * 1024
@@ -14,7 +15,7 @@ interface Props {
 // Each setting is keyed by its value, so that a save shows what the server stored.
 export default function ServiceSettings({ settings, onSave }: Props) {
   const t = useMessages().settings
-  const { maxMessageBytes, maxBlobStorageBytes, blossomServers, indexerRelays, dnsblZones } = settings
+  const { maxMessageBytes, maxBlobStorageBytes, blossomServers, indexerRelays, dnsblZones, requestWatchers } = settings
 
   return (
     <div className="space-y-10">
@@ -60,6 +61,15 @@ export default function ServiceSettings({ settings, onSave }: Props) {
         placeholder="zen.dq.spamhaus.net"
         values={dnsblZones}
         onSave={(zones) => onSave({ dnsblZones: zones })}
+      />
+      <ListSetting
+        key={`watchers ${requestWatchers.join(' ')}`}
+        id="request-watchers"
+        title={t.requestWatchers.title}
+        note={t.requestWatchers.note}
+        placeholder="npub1..."
+        values={requestWatchers.map(npubOf)}
+        onSave={(keys) => onSave({ requestWatchers: keys })}
       />
     </div>
   )

@@ -116,6 +116,7 @@ interface SettingsRow {
   domain_blossom_server: string | null
   indexer_relays: string[]
   dnsbl_zones: string[]
+  request_watchers: string[]
   quotas: Quotas
 }
 
@@ -429,7 +430,7 @@ export class PgDomainRepository implements DomainRepository {
   async findSettings(): Promise<StoredSettings> {
     const result = await this.pool.query<SettingsRow>(
       `select max_message_bytes, max_blob_storage_bytes, blossom_servers, domain_relay, domain_blossom_server,
-        indexer_relays, dnsbl_zones, quotas from server_settings`,
+        indexer_relays, dnsbl_zones, request_watchers, quotas from server_settings`,
     )
     const row = result.rows[0]
     return {
@@ -440,6 +441,7 @@ export class PgDomainRepository implements DomainRepository {
       domainBlossomServer: row.domain_blossom_server,
       indexerRelays: row.indexer_relays,
       dnsblZones: row.dnsbl_zones,
+      requestWatchers: row.request_watchers,
       quotas: row.quotas,
     }
   }
@@ -447,7 +449,8 @@ export class PgDomainRepository implements DomainRepository {
   async updateSettings(settings: StoredSettings): Promise<void> {
     await this.pool.query(
       `update server_settings set max_message_bytes = $1, blossom_servers = $2, domain_relay = $3,
-        domain_blossom_server = $4, indexer_relays = $5, quotas = $6, max_blob_storage_bytes = $7, dnsbl_zones = $8`,
+        domain_blossom_server = $4, indexer_relays = $5, quotas = $6, max_blob_storage_bytes = $7, dnsbl_zones = $8,
+        request_watchers = $9`,
       [
         settings.maxMessageBytes,
         settings.blossomServers,
@@ -457,6 +460,7 @@ export class PgDomainRepository implements DomainRepository {
         JSON.stringify(settings.quotas),
         settings.maxBlobStorageBytes,
         settings.dnsblZones,
+        settings.requestWatchers,
       ],
     )
   }

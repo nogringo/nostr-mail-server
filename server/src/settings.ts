@@ -1,6 +1,6 @@
 import { normalizeBlossomUrl } from './blossom.js'
 import { normalizeHostname } from './domain.js'
-import { normalizeRelayUrl } from './nostr.js'
+import { normalizeRelayUrl, parsePubkey } from './nostr.js'
 import { parseQuotas } from './quotas.js'
 import type { DomainRepository, Quotas, ServerSettings, StoredSettings } from './types.js'
 
@@ -10,6 +10,7 @@ const LARGEST_SIZE_LIMIT = 1024 * 1024 * 1024
 const LARGEST_STORAGE_LIMIT = 1024 * LARGEST_SIZE_LIMIT
 const DNS_NAME = /^(?=.{1,200}$)[a-z0-9_-]+(\.[a-z0-9_-]+)+$/
 const MAX_DNSBL_ZONES = 5
+const MAX_REQUEST_WATCHERS = 10
 
 const SIZE_SETTINGS = [
   ['maxMessageBytes', LARGEST_SIZE_LIMIT, 'invalid_max_message_bytes'],
@@ -88,6 +89,11 @@ export function parseSettingsChanges(body: unknown): { changes: SettingsChanges 
     if (!zones) return { error: 'invalid_dnsbl_zones' }
     changes.dnsblZones = zones
   }
+  if ('requestWatchers' in input) {
+    const watchers = parseWatchers(input.requestWatchers)
+    if (!watchers) return { error: 'invalid_request_watchers' }
+    changes.requestWatchers = watchers
+  }
   if ('quotas' in input) {
     const quotas = parseQuotas(input.quotas)
     if (!quotas) return { error: 'invalid_quotas' }
@@ -106,4 +112,12 @@ function parseZones(value: unknown): string[] | null {
 
   const unique = [...new Set(zones)]
   return unique.length <= MAX_DNSBL_ZONES ? unique : null
+}
+
+// Each one gets its own email about every request, so they are few. None tells the admins only.
+function parseWatchers(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null
+
+  const watchers = [...new Set(value.map(parsePubkey))]
+  return watchers.length <= MAX_REQUEST_WATCHERS && !watchers.includes(null) ? (watchers as string[]) : null
 }

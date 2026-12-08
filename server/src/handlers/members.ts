@@ -5,6 +5,7 @@ import { announceRequest, welcomeMember } from '../notices.js'
 import type { PushNotifier } from '../push.js'
 import type { QuotaKeeper } from '../quotas.js'
 import type { RelayNetwork } from '../relays.js'
+import type { SettingsStore } from '../settings.js'
 import type { DomainRepository } from '../types.js'
 import { authenticate } from './auth.js'
 
@@ -24,8 +25,16 @@ export function registerMemberRoutes(
     mxHost,
     quotas,
     relays,
+    settings,
     notify,
-  }: { admins: string[]; mxHost: string; quotas: QuotaKeeper; relays: RelayNetwork; notify: PushNotifier },
+  }: {
+    admins: string[]
+    mxHost: string
+    quotas: QuotaKeeper
+    relays: RelayNetwork
+    settings: SettingsStore
+    notify: PushNotifier
+  },
 ): void {
   // The path takes an npub or a hex key.
   app.put('/members/:pubkey', async (request: MemberRequest, reply) => {
@@ -74,7 +83,7 @@ export function registerMemberRoutes(
 
     if (!(await repo.addRequest(pubkey, message))) return reply.code(409).send({ error: 'already_requested' })
     const asked = { pubkey, message, triedFrom: existing?.triedFrom ?? null }
-    void announceRequest(repo, relays, { admins, mxHost, notify }, asked, request.log)
+    void announceRequest(repo, relays, { admins, settings, mxHost, notify }, asked, request.log)
     return reply.code(201).send({ request: await repo.findRequest(pubkey) })
   })
 }

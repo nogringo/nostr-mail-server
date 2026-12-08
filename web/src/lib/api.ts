@@ -197,6 +197,8 @@ export interface ServerSettings {
   indexerRelays: string[]
   // Mail from an address these DNS blocklists list is refused.
   dnsblZones: string[]
+  // Told about each membership request besides the admins, in hex. The server takes npubs too.
+  requestWatchers: string[]
   quotas: Quotas
 }
 

@@ -5,6 +5,7 @@ import { sendServerEmail } from './inbound.js'
 import { base64Lines, rfc5322Date } from './mime.js'
 import type { PushNotifier } from './push.js'
 import type { RelayNetwork } from './relays.js'
+import type { SettingsStore } from './settings.js'
 import type { DomainRepository, MembershipRequest } from './types.js'
 
 type NewMember = Pick<MembershipRequest, 'pubkey' | 'triedFrom'>
@@ -16,12 +17,17 @@ interface NoticeLogger {
   error(details: object, message: string): void
 }
 
-// Tells each admin that a key asks to become a member. Sent once: an email that no relay takes is lost, and the request
-// still waits on the admin page.
+// Tells the admins, and the keys they set to be told too, that a key asks to become a member. Sent once: an email that
+// no relay takes is lost, and the request still waits on the admin page.
 export async function announceRequest(
   repo: DomainRepository,
   relays: RelayNetwork,
-  { admins, mxHost, notify }: { admins: string[]; mxHost: string; notify: PushNotifier },
+  {
+    admins,
+    settings,
+    mxHost,
+    notify,
+  }: { admins: string[]; settings: SettingsStore; mxHost: string; notify: PushNotifier },
   request: NewRequest,
   log: NoticeLogger,
 ): Promise<void> {
@@ -32,10 +38,11 @@ export async function announceRequest(
 
     const address = found && `${found.localPart}@${found.domain}`
     const email = requestEmail(domain.domain, request, address, mxHost)
+    const told = [...new Set([...admins, ...settings.current.requestWatchers])]
     const reached = await Promise.all(
-      admins.map(async (admin) => {
+      told.map(async (pubkey) => {
         try {
-          return (await sendServerEmail(relays, domain, admin, email, notify)).length > 0
+          return (await sendServerEmail(relays, domain, pubkey, email, notify)).length > 0
         } catch (error) {
           log.error({ error }, 'The email about a membership request could not be sent')
           return false
@@ -43,11 +50,11 @@ export async function announceRequest(
       }),
     )
     log.info(
-      { domain: domain.domain, admins: admins.length, reached: reached.filter(Boolean).length },
-      'Told the admins about a membership request',
+      { domain: domain.domain, keys: told.length, reached: reached.filter(Boolean).length },
+      'Sent the emails about a membership request',
     )
   } catch (error) {
-    log.error({ error }, 'The admins could not be told about a membership request')
+    log.error({ error }, 'The emails about a membership request could not be written')
   }
 }
 
@@ -62,7 +69,7 @@ function requestEmail(domain: string, { pubkey, message }: NewRequest, address: 
       'This key asks to become a member of this server:',
       npub,
       '',
-      'Accept or refuse it:',
+      'An admin accepts or refuses it here:',
       // In deploy/, the site answers on the MX host.
       `https://${mxHost}/admin#requests`,
       '',

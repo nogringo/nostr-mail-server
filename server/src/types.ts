@@ -141,6 +141,8 @@ export interface ServerSettings {
   indexerRelays: string[]
   // RFC 5782 blocklists: mail from an address they list is refused, complaints to abuse@ excepted.
   dnsblZones: string[]
+  // Told about each membership request besides the admins.
+  requestWatchers: string[]
   quotas: Quotas
 }
 

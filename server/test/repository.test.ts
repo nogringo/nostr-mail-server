@@ -91,6 +91,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '039_add_min_name_length.sql',
       '040_drop_outbound_refusals.sql',
       '041_add_sending_attempts.sql',
+      '042_add_request_watchers.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -417,6 +418,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       domainBlossomServer: null,
       indexerRelays: ['wss://purplepag.es/', 'wss://user.kindpag.es/', 'wss://indexer.coracle.social/'],
       dnsblZones: [],
+      requestWatchers: [],
       quotas: {
         minNameLength: 6,
         addressesPerHour: null,
@@ -437,6 +439,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       domainBlossomServer: 'https://mx.example.com',
       indexerRelays: ['wss://indexer.example.com/'],
       dnsblZones: ['zen.dq.spamhaus.net'],
+      requestWatchers: [ALICE],
       quotas: {
         minNameLength: 3,
         addressesPerHour: 5,

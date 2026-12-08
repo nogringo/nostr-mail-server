@@ -1,6 +1,7 @@
+import { npubEncode } from 'nostr-tools/nip19'
 import { expect, test } from 'vitest'
 import { parseSettingsChanges } from '../src/settings.js'
-import { apiConfig, MemoryDomainRepository, settingsStore } from './helpers.js'
+import { apiConfig, MemoryDomainRepository, settingsStore, signer } from './helpers.js'
 
 const RELAY = apiConfig.relayUrl
 const BLOSSOM = apiConfig.blossomUrl
@@ -31,7 +32,8 @@ test('changing a setting keeps the relay and Blossom server announced, and retur
   expect(repo.storedSettings.domainBlossomServer).toBe(BLOSSOM)
 })
 
-test('parses the settings an admin changes, URLs normalized and once each', () => {
+test('parses the settings an admin changes, URLs and keys normalized and once each', () => {
+  const [alice, bob] = [signer().pubkey, signer().pubkey]
   expect(
     parseSettingsChanges({
       maxMessageBytes: 10 * 1024 * 1024,
@@ -39,6 +41,7 @@ test('parses the settings an admin changes, URLs normalized and once each', () =
       blossomServers: ['https://Blossom.Example.com/', 'https://blossom.example.com'],
       indexerRelays: [' wss://indexer.example.com/ '],
       dnsblZones: ['Zen.Spamhaus.org.', 'zen.spamhaus.org', 'bl.spamcop.net'],
+      requestWatchers: [` ${npubEncode(alice)} `, alice.toUpperCase(), bob],
       quotas: { addressesPerHour: 0, recipientsPerDay: null },
     }),
   ).toEqual({
@@ -48,10 +51,13 @@ test('parses the settings an admin changes, URLs normalized and once each', () =
       blossomServers: ['https://blossom.example.com'],
       indexerRelays: ['wss://indexer.example.com/'],
       dnsblZones: ['zen.spamhaus.org', 'bl.spamcop.net'],
+      requestWatchers: [alice, bob],
       quotas: { addressesPerHour: 0, recipientsPerDay: null },
     },
   })
-  expect(parseSettingsChanges({ dnsblZones: [] })).toEqual({ changes: { dnsblZones: [] } })
+  expect(parseSettingsChanges({ dnsblZones: [], requestWatchers: [] })).toEqual({
+    changes: { dnsblZones: [], requestWatchers: [] },
+  })
   expect(parseSettingsChanges({})).toEqual({ changes: {} })
   expect(parseSettingsChanges({ domainRelay: 'wss://relay.example.com/' })).toEqual({ changes: {} })
 })
@@ -73,6 +79,9 @@ test.each([
     { dnsblZones: ['a.example', 'b.example', 'c.example', 'd.example', 'e.example', 'f.example'] },
     'invalid_dnsbl_zones',
   ],
+  [{ requestWatchers: 'a'.repeat(64) }, 'invalid_request_watchers'],
+  [{ requestWatchers: ['a'.repeat(64), 'alice'] }, 'invalid_request_watchers'],
+  [{ requestWatchers: Array.from({ length: 11 }, (_, i) => i.toString(16).repeat(64)) }, 'invalid_request_watchers'],
   [{ quotas: null }, 'invalid_quotas'],
   [{ quotas: { addressesPerHour: -1 } }, 'invalid_quotas'],
   [{ quotas: { addressesPerHour: 1.5 } }, 'invalid_quotas'],

@@ -69,6 +69,7 @@ export const testSettings: ServerSettings = {
   blossomServers: ['https://blossom.example.org'],
   indexerRelays: ['wss://indexer.example.org/'],
   dnsblZones: [],
+  requestWatchers: [],
   quotas: NO_QUOTAS,
 }
 
