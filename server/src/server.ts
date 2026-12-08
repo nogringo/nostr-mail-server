@@ -96,6 +96,9 @@ process.on('SIGTERM', () => {
 })
 
 await app.listen({ host: '0.0.0.0', port: config.port })
-await new Promise<void>((resolve) => smtp.listen(config.smtpPort, '0.0.0.0', resolve))
+await new Promise<void>((resolve, reject) => {
+  smtp.server.once('error', reject)
+  smtp.listen(config.smtpPort, '0.0.0.0', resolve)
+})
 app.log.info({ port: config.smtpPort, serverPubkey: serverKey.pubkey }, 'SMTP server listening')
 outbox.start()

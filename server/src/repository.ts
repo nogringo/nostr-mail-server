@@ -147,6 +147,8 @@ export class PgDomainRepository implements DomainRepository {
 
   constructor(databaseUrl: string) {
     this.pool = new pg.Pool({ connectionString: databaseUrl })
+    // Unheard, the end of an idle connection would stop the process. The next query opens another.
+    this.pool.on('error', () => {})
   }
 
   async findDomain(domain: string): Promise<Domain | null> {

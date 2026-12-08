@@ -501,6 +501,10 @@ export function createSmtpServer(
     onRcptTo: (address, session, callback) => respond(session, checkRecipient(address, session), callback),
     onData: (stream, session, callback) => respond(session, deliver(stream, session), callback),
   })
+  // A connection cut during a transaction or a failed STARTTLS ends up here, and would stop the process unheard.
+  server.on('error', (error: NodeJS.ErrnoException) => {
+    logger.info({ code: error.code }, 'An SMTP connection failed')
+  })
   return server
 }
 

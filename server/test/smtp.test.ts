@@ -5,13 +5,13 @@ import nodemailer from 'nodemailer'
 import { npubEncode } from 'nostr-tools/nip19'
 import type { NostrEvent } from 'nostr-tools/pure'
 import type { SMTPServerSession } from 'smtp-server'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { generateDkimKeyPair } from '../src/dkim.js'
 import type { DnsblCheck } from '../src/dnsbl.js'
 import { MAX_INLINE_MIME_BYTES } from '../src/inbound.js'
 import { generateKeyPair } from '../src/nostr.js'
 import type { PushNotice, PushNotifier } from '../src/push.js'
-import { createSmtpServer } from '../src/smtp.js'
+import { createSmtpServer, type SmtpLogger } from '../src/smtp.js'
 import type { SpamCheck, SpamEnvelope, SpamVerdict } from '../src/spam.js'
 import type { TlsCredentials } from '../src/tls.js'
 import {
@@ -54,6 +54,7 @@ async function setup({
   dnsbl,
   spamCheck,
   notify,
+  logger,
   network = new FakeRelayNetwork(),
 }: {
   tls?: TlsCredentials
@@ -61,6 +62,7 @@ async function setup({
   dnsbl?: DnsblCheck
   spamCheck?: SpamCheck
   notify?: PushNotifier
+  logger?: SmtpLogger
   network?: FakeRelayNetwork
 } = {}) {
   const repo = new MemoryDomainRepository()
@@ -79,7 +81,7 @@ async function setup({
       adminPubkeys: admins.map((admin) => admin.pubkey),
       serverPrivateKey: serverKey.privateKey,
     },
-    { tls, dnsbl, spamCheck, notify },
+    { tls, dnsbl, spamCheck, notify, logger },
   )
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const port = (server.server.address() as AddressInfo).port
@@ -1166,6 +1168,43 @@ test('a new size limit applies from the next connection', async () => {
   expect(replies[1]).toContain('SIZE 131072')
   expect(replies[5]).toMatch(/^552 5\.3\.4 Messages are limited to 131072 bytes/)
   expect(network.published).toHaveLength(0)
+})
+
+test('a connection cut during a transaction leaves the server running', async () => {
+  const info = vi.fn()
+  const { port, send } = await setup({ logger: { info, error() {} } })
+  const socket = connect(port, '127.0.0.1')
+  const reply = replyReader(socket)
+  await reply()
+  socket.write('EHLO client.example\r\n')
+  await reply()
+  socket.write('MAIL FROM:<alice@sender.example>\r\n')
+  await reply()
+
+  socket.resetAndDestroy()
+
+  await vi.waitFor(() => expect(info).toHaveBeenCalledWith({ code: 'ECONNRESET' }, 'An SMTP connection failed'))
+  expect((await send(['bob@example.com'])).rejected).toEqual([])
+})
+
+test('a TLS handshake that fails leaves the server running', async () => {
+  const info = vi.fn()
+  const { port, send } = await setup({ tls: await readFixtureTls('a'), logger: { info, error() {} } })
+  const socket = connect(port, '127.0.0.1')
+  const reply = replyReader(socket)
+  await reply()
+  socket.write('EHLO client.example\r\n')
+  await reply()
+  socket.write('STARTTLS\r\n')
+  await reply()
+
+  // A TLS record that holds no valid ClientHello.
+  socket.write(Buffer.from('160300000401000000', 'hex'))
+
+  const code = expect.stringMatching(/^ERR_SSL_/)
+  await vi.waitFor(() => expect(info).toHaveBeenCalledWith({ code }, 'An SMTP connection failed'))
+  expect((await send(['bob@example.com'])).rejected).toEqual([])
+  socket.destroy()
 })
 
 async function converse(port: number, commands: string[]): Promise<string[]> {
