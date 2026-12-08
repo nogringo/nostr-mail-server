@@ -8,7 +8,9 @@ import {
   parseEmailAddress,
 } from '../src/address.js'
 
-const NPUB = npubEncode('a'.repeat(64))
+const PUBKEY = 'a'.repeat(64)
+const NPUB = npubEncode(PUBKEY)
+const BASE36 = BigInt(`0x${PUBKEY}`).toString(36)
 
 test('normalizeLocalPart lowercases and keeps NIP-05 characters', () => {
   expect(normalizeLocalPart(' Alice ')).toBe('alice')
@@ -37,11 +39,11 @@ test.each(['', 'a..b', '.alice', 'a b', '"alice"', 'élodie', 'a@b', 'a'.repeat(
   },
 )
 
-test('_smtp and npub local parts are reserved', () => {
-  for (const name of ['_smtp', NPUB, 'npub1typo']) {
+test('_smtp and the local parts that write a pubkey are reserved', () => {
+  for (const name of ['_smtp', NPUB, 'npub1typo', PUBKEY, BASE36]) {
     expect(isReservedLocalPart(name), name).toBe(true)
   }
-  for (const name of ['alice', '_', 'smtp', 'a'.repeat(64)]) {
+  for (const name of ['alice', '_', 'smtp', 'a'.repeat(63), 'a'.repeat(47), 'z'.repeat(50), `0${'a'.repeat(48)}`]) {
     expect(isReservedLocalPart(name), name).toBe(false)
   }
 })

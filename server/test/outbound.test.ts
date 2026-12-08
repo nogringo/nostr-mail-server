@@ -150,16 +150,18 @@ test('a sender writes from the addresses that deliver to its key, even disabled'
   }
 })
 
-test('an npub address only receives, even for the key it names', async () => {
+test('an npub address only receives, in hex and base36 too, even for the key it names', async () => {
   const { repo, domain, alice } = await setup()
-  const address = `${npubEncode(alice.pubkey)}@example.com`
 
-  await expect(checkSender(repo, domain, email(alice.pubkey, address), [ADMIN])).rejects.toThrow(
-    `${address} only receives mail: send from an address created on example.com`,
-  )
-  await expect(
-    checkAuthor(repo, domain, alice.pubkey, Buffer.from(`From: ${address}\r\n\r\nHello\r\n`), [ADMIN]),
-  ).rejects.toThrow(Refusal)
+  for (const name of [npubEncode(alice.pubkey), alice.pubkey, BigInt(`0x${alice.pubkey}`).toString(36)]) {
+    const address = `${name}@example.com`
+    await expect(checkSender(repo, domain, email(alice.pubkey, address), [ADMIN])).rejects.toThrow(
+      `${address} only receives mail: send from an address created on example.com`,
+    )
+    await expect(
+      checkAuthor(repo, domain, alice.pubkey, Buffer.from(`From: ${address}\r\n\r\nHello\r\n`), [ADMIN]),
+    ).rejects.toThrow(Refusal)
+  }
 })
 
 test('a key sends from an address it created once it is a member, or an admin', async () => {

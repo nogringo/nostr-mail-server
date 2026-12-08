@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import pg from 'pg'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { importAccounts } from '../src/import.js'
 import { migrate } from '../src/migrations.js'
 import { generateKeyPair } from '../src/nostr.js'
 import { PgDomainRepository } from '../src/repository.js'
@@ -649,6 +650,63 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     await repo.setShared('shared.example', false)
     expect(await repo.listSharedDomains()).toEqual([])
     await repo.deleteDomain('shared.example')
+  })
+
+  test('imports the accounts of another server, and changes nothing it already has', async () => {
+    const [dave, erin, frank, owner] = [signer(), signer(), signer(), signer()].map(({ pubkey }) => pubkey)
+    const address = (localPart: string, pubkey: string, isPrivate = false) => ({
+      localPart,
+      pubkey,
+      private: isPrivate,
+      createdAt: '2026-06-28T10:00:00+00:00',
+    })
+    const accounts = {
+      addresses: [
+        address('dave', dave),
+        address('dave.shop', dave, true),
+        address('erin', erin),
+        address('frank', frank),
+        address('gone', dave),
+        address('_smtp', dave),
+        address(dave, dave),
+      ],
+      members: [dave, owner],
+      disabledKeys: [erin],
+    }
+    const client = new pg.Client({ connectionString: url })
+    await client.connect()
+    try {
+      const run = () => importAccounts(client, 'import.example', accounts, [owner])
+      await expect(run()).rejects.toThrow('import.example is not connected')
+      await repo.createDomain(newDomain('import.example'))
+      const held = { domain: 'import.example', localPart: 'frank', pubkeys: [BOB], createdBy: BOB }
+      await repo.putAddress(held)
+      await repo.putAddress({ ...held, localPart: 'gone' })
+      await repo.deleteAddress('import.example', 'gone')
+
+      const left = { reserved: ['_smtp', dave], deleted: ['gone'], taken: ['frank'] }
+      expect(await run()).toEqual({ addresses: 3, members: 1, blockedKeys: 1, ...left })
+      await repo.putAddress({
+        domain: 'import.example',
+        localPart: 'dave',
+        pubkeys: [dave],
+        createdBy: dave,
+        private: true,
+      })
+      expect(await run()).toEqual({ addresses: 0, members: 0, blockedKeys: 0, ...left })
+    } finally {
+      await client.end()
+    }
+
+    const imported = { createdBy: dave, private: true, enabled: true, createdAt: '2026-06-28T10:00:00.000Z' }
+    expect(await repo.findAddress('import.example', 'dave')).toMatchObject(imported)
+    expect(await repo.findAddress('import.example', 'dave.shop')).toMatchObject({ ...imported, pubkeys: [dave] })
+    expect(await repo.findAddress('import.example', 'erin')).toMatchObject({ pubkeys: [erin], enabled: false })
+    expect(await repo.findAddress('import.example', 'frank')).toMatchObject({ pubkeys: [BOB] })
+    expect(await repo.findMember(dave)).toMatchObject({ invitedBy: owner })
+    expect(await repo.findMember(owner)).toBeNull()
+    expect(await repo.isBlockedKey(erin)).toBe(true)
+    await repo.deleteDomain('import.example')
   })
 
   test('creates the server key once and keeps it', async () => {

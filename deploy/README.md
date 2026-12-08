@@ -49,3 +49,25 @@ The server sends mail itself, from `PUBLIC_IPV4`: Docker gives the container no 
 | PTR | `PUBLIC_IPV4`, at the hosting provider | `SITE_HOST` |
 
 The connected domains include `SITE_HOST` in their own SPF record, so this one has to list the machine's address. The admin page, `https://SITE_HOST/admin`, checks both along with the A records of `SITE_HOST`, which should have no AAAA, and of `nostr.SITE_HOST`. No AAAA for `SITE_HOST`, because Docker hands the server the connections it gets over IPv6 from its own gateway address, so SPF would be checked against the wrong address.
+
+## Moving from nmail-api
+
+A domain that [nmail-api](https://github.com/nogringo/nmail-api) serves moves here with its accounts:
+
+1. Connect the domain on the admin page, and open it to everyone, so that every npub keeps receiving there. Its DNS records can wait.
+2. Export its accounts from the database of nmail-api, on its machine:
+
+```sh
+sudo docker exec -i <postgres container> psql -U nmail -d nmail -At -v domain=example.com < nmail-api-export.sql > accounts.json
+```
+
+3. Import them here. Without `--apply`, the command only prints what it would do:
+
+```sh
+sudo docker compose exec -T server node dist/import.js example.com < accounts.json
+sudo docker compose exec -T server node dist/import.js example.com --apply < accounts.json
+```
+
+Every address keeps its key, its privacy and its date, and its key manages it. The keys that sent mail through nmail-api, at least once and from any domain, become [members](../server/README.md#members), brought in by the first key of `ADMIN_PUBKEYS`: look at how many there are before `--apply`. The other keys receive until someone invites them. The keys nmail-api disabled are [blocked](../server/README.md#blocked-keys) and their addresses disabled, but mail to their npub address reaches them again. The command lists the addresses it leaves out: `reserved` ones, like `_smtp` or a name that is a pubkey, those `deleted` here, and those `taken` by another key here.
+
+The import only adds what is missing, so run both commands again right before the DNS records change, to catch the addresses created meanwhile. An address released on nmail-api in between stays here. The plans are not imported: set the [quotas](../server/README.md#quotas) instead, `recipientsPerDay` first.

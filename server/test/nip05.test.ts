@@ -70,14 +70,14 @@ test('_smtp resolves to the own key of each domain', async () => {
   await app.close()
 })
 
-test('any npub resolves on a shared domain, without a stored address', async () => {
+test('any npub resolves on a shared domain, in hex and base36 too, without a stored address', async () => {
   const { repo, app } = await setup()
   await repo.setShared('example.com', true)
-  const name = npubEncode(STRANGER)
 
-  const response = await lookup(app, 'example.com', `?name=${name}`)
-
-  expect(response.json()).toEqual({ names: { [name]: STRANGER } })
+  for (const name of [npubEncode(STRANGER), STRANGER, BigInt(`0x${STRANGER}`).toString(36)]) {
+    const response = await lookup(app, 'example.com', `?name=${name}`)
+    expect(response.json(), name).toEqual({ names: { [name]: STRANGER } })
+  }
 
   await app.close()
 })
@@ -121,7 +121,7 @@ test.each([{ private: true }, { enabled: false }])('an address with %j does not 
 test('an unknown name returns no names', async () => {
   const { app } = await setup()
 
-  for (const name of ['bob', 'a..b', 'npub1typo', PUBKEY]) {
+  for (const name of ['bob', 'a..b', 'npub1typo', STRANGER]) {
     const response = await lookup(app, 'example.com', `?name=${name}`)
     expect(response.statusCode, name).toBe(200)
     expect(response.json(), name).toEqual({ names: {} })

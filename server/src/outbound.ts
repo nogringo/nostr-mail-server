@@ -5,7 +5,7 @@ import { normalizeRecipient, parseEmailAddress } from './address.js'
 import type { EncryptedBlob } from './blossom.js'
 import { EMAIL_KIND } from './inbound.js'
 import { fieldValues } from './mime.js'
-import { decodeNpub, findTagValue } from './nostr.js'
+import { decodeKeyLocalPart, findTagValue } from './nostr.js'
 import { sendsMail } from './records.js'
 import type { Domain, DomainRepository } from './types.js'
 
@@ -95,7 +95,7 @@ async function checkAddress(
 ): Promise<void> {
   const parsed = parseEmailAddress(address)
   if (parsed?.domain === domain.domain) {
-    if (decodeNpub(parsed.localPart)) {
+    if (decodeKeyLocalPart(parsed.localPart)) {
       throw new Refusal(`${address} only receives mail: send from an address created on ${domain.domain}`)
     }
     const stored = await repo.findAddress(domain.domain, parsed.localPart)

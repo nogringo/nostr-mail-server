@@ -5,6 +5,8 @@ import { isPublicHostname } from './domain.js'
 import type { KeyPair } from './types.js'
 
 const HEX_PUBKEY = /^[0-9a-f]{64}$/
+// Without leading zeros. Only a key mined for them is shorter.
+const BASE36_PUBKEY = /^[1-9a-z][0-9a-z]{47,49}$/
 
 export function asNostrEvent(value: unknown): NostrEvent | null {
   if (!value || typeof value !== 'object') return null
@@ -46,6 +48,20 @@ export function decodeNpub(value: string): string | null {
   } catch {
     return null
   }
+}
+
+// The pubkey a local part stands for, in the three forms Nostr Mail clients write it: npub, hex or base36.
+export function decodeKeyLocalPart(localPart: string): string | null {
+  return HEX_PUBKEY.test(localPart) ? localPart : (decodeNpub(localPart) ?? decodeBase36(localPart))
+}
+
+function decodeBase36(value: string): string | null {
+  if (!BASE36_PUBKEY.test(value)) return null
+
+  let key = 0n
+  for (const digit of value) key = key * 36n + BigInt(Number.parseInt(digit, 36))
+  const hex = key.toString(16).padStart(64, '0')
+  return HEX_PUBKEY.test(hex) ? hex : null
 }
 
 // Reads a secret key given as an nsec, and returns it with its pubkey in hex.
