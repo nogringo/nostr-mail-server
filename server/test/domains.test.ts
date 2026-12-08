@@ -295,7 +295,14 @@ test('the domain key cannot become a bad nsec, the key of an admin or of another
 test('giving the current key again changes nothing', async () => {
   const { repo, network, app, admin } = setup()
   const domain = await connectDomain(repo, 'example.com')
-  await repo.addOutboundMessage({ wrapId: 'refused', bridgePubkey: domain.bridgePubkey, refusal: 'No' })
+  const wrap = outboundWrap(signer(), domain.bridgePubkey)
+  await repo.addOutboundMessage({
+    wrapId: wrap.id,
+    bridgePubkey: domain.bridgePubkey,
+    wrap,
+    senderPubkey: admin.pubkey,
+    recipients: ['bob@remote.example'],
+  })
 
   const same = await request(app, admin, 'PUT', '/domains/example.com/key', {
     nsec: nsecEncode(hexToBytes(domain.bridgePrivateKey)),
@@ -303,7 +310,7 @@ test('giving the current key again changes nothing', async () => {
 
   expect(same.statusCode).toBe(200)
   expect(same.json().domain.bridgePubkey).toBe(domain.bridgePubkey)
-  expect(repo.outbound.has('refused')).toBe(true)
+  expect(repo.outbound.has(wrap.id)).toBe(true)
   expect(network.published).toEqual([])
   expect(await repo.findDomain('example.com')).toEqual(domain)
 

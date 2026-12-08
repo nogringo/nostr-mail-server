@@ -180,7 +180,7 @@ test('a member sends from no npub address but its own, and only where that one r
     checkSender(repo, { ...domain, shared }, email(pubkey, `${npubEncode(named)}@example.com`), [ADMIN])
 
   await expect(check(bob, alice.pubkey, true)).rejects.toThrow('is not an address of the sender')
-  await expect(check(bob, bob, false)).rejects.toThrow('is not an address of the sender')
+  await expect(check(bob, bob, false)).rejects.toThrow('does not exist: example.com is not open to everyone')
   // Alice has a public address there.
   await expect(check(alice.pubkey, alice.pubkey, false)).resolves.toBeUndefined()
 })

@@ -88,7 +88,6 @@ export interface StoredOutboundMessage {
   bridgePubkey: string
   wrap: NostrEvent | null
   senderPubkey: string | null
-  refusal: string | null
   blobSha256: string | null
   receivedAt: string
   recipients: Map<string, StoredRecipient>
@@ -455,16 +454,14 @@ export class MemoryDomainRepository implements DomainRepository {
     this.assertAvailable()
     if (this.outbound.has(input.wrapId)) return
 
-    const queued = 'wrap' in input
     this.outbound.set(input.wrapId, {
       bridgePubkey: input.bridgePubkey,
-      wrap: queued ? input.wrap : null,
-      senderPubkey: queued ? input.senderPubkey : null,
-      refusal: queued ? null : input.refusal,
-      blobSha256: queued ? (input.blobSha256 ?? null) : null,
+      wrap: input.wrap,
+      senderPubkey: input.senderPubkey,
+      blobSha256: input.blobSha256 ?? null,
       receivedAt: new Date().toISOString(),
       recipients: new Map(
-        (queued ? input.recipients : []).map((address) => [
+        input.recipients.map((address) => [
           address,
           { status: 'pending', attempts: 0, nextAttemptAt: new Date(), response: null },
         ]),

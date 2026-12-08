@@ -76,7 +76,7 @@ test('a wrap the server refuses is answered with the reason', async () => {
     false,
     'blocked: bob@example.com is not an address of the sender',
   ])
-  expect(repo.outbound.get(wrap.id)?.refusal).toBe('bob@example.com is not an address of the sender')
+  expect(repo.outbound.has(wrap.id)).toBe(false)
   socket.terminate()
   await app.close()
 })

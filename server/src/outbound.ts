@@ -5,15 +5,14 @@ import { findNpubPubkey, normalizeRecipient, parseEmailAddress } from './address
 import type { EncryptedBlob } from './blossom.js'
 import { EMAIL_KIND } from './inbound.js'
 import { fieldValues } from './mime.js'
-import { findTagValue } from './nostr.js'
+import { decodeKeyLocalPart, findTagValue } from './nostr.js'
 import { sendsMail } from './records.js'
 import type { Domain, DomainRepository } from './types.js'
 
 export const MAX_OUTBOUND_RECIPIENTS = 50
 const SHA256 = /^[0-9a-f]{64}$/
 
-// Why a wrap addressed to a domain key is not sent. It is final: sending the
-// same wrap again gets the same answer.
+// Why a wrap addressed to a domain key is not sent. It is checked anew when it comes again.
 export class Refusal extends Error {}
 
 // The MIME inline, or in a blob that a public email may leave in the clear.
@@ -102,6 +101,11 @@ async function checkAddress(
       const given = stored && (stored.createdBy !== pubkey || domain.catchAllPubkey === pubkey)
       if (given || admins.includes(pubkey) || (await repo.findMember(pubkey))) return
       throw new Refusal(`${address} only receives mail until a member of this server invites its key`)
+    }
+    if (decodeKeyLocalPart(parsed.localPart) === pubkey) {
+      throw new Refusal(
+        `${address} does not exist: ${domain.domain} is not open to everyone, and its key has no public address there`,
+      )
     }
   }
   throw new Refusal(`${address} is not an address of the sender`)

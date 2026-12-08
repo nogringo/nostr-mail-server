@@ -493,13 +493,13 @@ A wrap is refused, and never sent, when:
 | The wrap opens with the domain key, its seal is signed by the rumor's author, and the rumor is a kind 1301 | The wrap does not hold an email |
 | A blob, if the rumor points to one, is in the clear or named with `aes-gcm`, its key and its nonce | The email points to a blob it gives no way to decrypt |
 | The author is not a [blocked key](#blocked-keys) | `This key is blocked on this server` |
-| `mail-from` is a declared address of the domain that delivers to the author, private or not, or the author's own [npub address](#addresses) there | `<address> is not an address of the sender` |
+| `mail-from` is a declared address of the domain that delivers to the author, private or not, or the author's own [npub address](#addresses) there | `<address> is not an address of the sender`, or `<address> does not exist: ...` when the author has no npub address there |
 | The author is a [member](#members) or an admin, or an admin gave it the declared address | `<address> only receives mail until a member of this server invites its key` |
 | 1 to 50 `rcpt-to` tags, each `local@domain` with a dot-atom local part | Not an address mail can be relayed to |
 | The author stays within its daily [quota](#quotas), this mail's recipients included, or is an admin | `One key sends mail to <n> recipients a day at most` |
 | The mail has no more recipients than the hourly quota of its client | `One IP address sends mail to <n> recipients an hour at most` |
 
-The refusal is recorded with the wrap id and logged.
+The refusal is logged and not kept: a client that sends the wrap again has it checked anew, so a mail refused before its author became a member then goes out.
 
 ### Receiving the blobs
 

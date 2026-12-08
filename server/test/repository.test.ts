@@ -89,6 +89,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '037_create_membership_requests.sql',
       '038_add_outbound_sender.sql',
       '039_add_min_name_length.sql',
+      '040_drop_outbound_refusals.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -426,7 +427,13 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     const recipients = ['b@remote.example', 'a@remote.example']
 
     await repo.addOutboundMessage({ wrapId: wrap.id, bridgePubkey, wrap, senderPubkey: ALICE, recipients })
-    await repo.addOutboundMessage({ wrapId: wrap.id, bridgePubkey, refusal: 'Seen again' })
+    await repo.addOutboundMessage({
+      wrapId: wrap.id,
+      bridgePubkey,
+      wrap,
+      senderPubkey: BOB,
+      recipients: ['c@remote.example'],
+    })
 
     expect(await repo.hasOutboundMessage(wrap.id)).toBe(true)
     expect(await repo.listDueOutboundMessages(10)).toEqual([
@@ -473,7 +480,6 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
   test('prunes the old messages that wait for nothing', async () => {
     const bridgePubkey = (await repo.findDomain('example.com'))?.bridgePubkey ?? ''
     const waiting = outboundWrap(signer(), bridgePubkey)
-    await repo.addOutboundMessage({ wrapId: 'refused', bridgePubkey, refusal: 'Not an address of the sender' })
     await repo.addOutboundMessage({
       wrapId: waiting.id,
       bridgePubkey,
@@ -483,7 +489,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     })
 
     expect(await repo.pruneOutboundMessages(new Date(Date.now() - 60_000))).toBe(0)
-    expect(await repo.pruneOutboundMessages(new Date(Date.now() + 60_000))).toBe(2)
+    expect(await repo.pruneOutboundMessages(new Date(Date.now() + 60_000))).toBe(1)
     expect(await repo.hasOutboundMessage(waiting.id)).toBe(true)
   })
 

@@ -211,11 +211,15 @@ export interface DeletedAddress {
   deletedAt: string
 }
 
-// A gift wrap addressed to a domain key: queued with its recipients and the blob its email is in, or refused.
-export type NewOutboundMessage = { wrapId: string; bridgePubkey: string } & (
-  | { wrap: NostrEvent; senderPubkey: string; recipients: string[]; blobSha256?: string }
-  | { refusal: string }
-)
+// A gift wrap addressed to a domain key, with its recipients and the blob its email is in.
+export interface NewOutboundMessage {
+  wrapId: string
+  bridgePubkey: string
+  wrap: NostrEvent
+  senderPubkey: string
+  recipients: string[]
+  blobSha256?: string
+}
 
 // A blob a client uploaded to the server's Blossom endpoint.
 export interface StoredBlob {

@@ -89,7 +89,7 @@ export class Outbox {
     }
   }
 
-  // Returns why the wrap is refused, or null once it is queued or was handled before. A copy that comes while
+  // Returns why the wrap is refused, or null once it is queued or was queued before. A copy that comes while
   // the wrap is checked gets the same answer. The IP address is the client's.
   receive(wrap: NostrEvent, bridgePubkey: string, ip?: string): Promise<string | null> {
     const handling = this.handling.get(wrap.id)
@@ -162,7 +162,6 @@ export class Outbox {
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
 
-      await this.repo.addOutboundMessage({ wrapId: wrap.id, bridgePubkey, refusal: error.message })
       this.logger.info({ wrapId: wrap.id, domain: domain.domain, reason: error.message }, 'Refused an email')
       return error.message
     }

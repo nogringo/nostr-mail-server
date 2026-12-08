@@ -584,23 +584,15 @@ export class PgDomainRepository implements DomainRepository {
 
   async addOutboundMessage(input: NewOutboundMessage): Promise<void> {
     await this.transaction(async (client) => {
-      const queued = 'wrap' in input
       const result = await client.query(
         `
-          insert into outbound_messages (wrap_id, bridge_pubkey, wrap, refusal, blob_sha256, sender_pubkey)
-          values ($1, $2, $3, $4, $5, $6)
+          insert into outbound_messages (wrap_id, bridge_pubkey, wrap, blob_sha256, sender_pubkey)
+          values ($1, $2, $3, $4, $5)
           on conflict (wrap_id) do nothing
         `,
-        [
-          input.wrapId,
-          input.bridgePubkey,
-          queued ? JSON.stringify(input.wrap) : null,
-          queued ? null : input.refusal,
-          queued ? (input.blobSha256 ?? null) : null,
-          queued ? input.senderPubkey : null,
-        ],
+        [input.wrapId, input.bridgePubkey, JSON.stringify(input.wrap), input.blobSha256 ?? null, input.senderPubkey],
       )
-      if (!queued || result.rowCount === 0) return
+      if (result.rowCount === 0) return
 
       await client.query('insert into outbound_recipients (wrap_id, address) select $1, unnest($2::text[])', [
         input.wrapId,

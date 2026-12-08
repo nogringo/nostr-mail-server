@@ -62,7 +62,7 @@ async function setup() {
   return { repo, network, blobs, transport, logs, outbox, domain, alice, receive, settings }
 }
 
-test('receive answers why a wrap is refused, the same to a copy that comes meanwhile, and nothing after', async () => {
+test('receive answers why a wrap is refused, the same to a copy that comes meanwhile or after', async () => {
   const { outbox, domain, alice } = await setup()
   const wrap = outboundWrap(alice, domain.bridgePubkey, { mailFrom: 'bob@example.com' })
 
@@ -72,7 +72,7 @@ test('receive answers why a wrap is refused, the same to a copy that comes meanw
   ])
 
   expect(answers).toEqual(Array(2).fill('bob@example.com is not an address of the sender'))
-  expect(await outbox.receive(wrap, domain.bridgePubkey)).toBeNull()
+  expect(await outbox.receive(wrap, domain.bridgePubkey)).toBe('bob@example.com is not an address of the sender')
   expect(await outbox.receive(outboundWrap(alice, domain.bridgePubkey), domain.bridgePubkey)).toBeNull()
 })
 
@@ -131,12 +131,12 @@ test('a wrap from an address of the sender goes out DKIM signed, one transaction
 })
 
 test('a key sends to its daily quota of recipients, and refuses the mail that would go over', async () => {
-  const { repo, transport, alice, domain, receive, settings } = await setup()
+  const { transport, alice, domain, outbox, receive, settings } = await setup()
   await settings.update({ quotas: { recipientsPerDay: 3 } })
 
   await receive(outboundWrap(alice, domain.bridgePubkey, { rcptTo: ['a@remote.example', 'b@remote.example'] }))
   const over = outboundWrap(alice, domain.bridgePubkey, { rcptTo: ['c@remote.example', 'd@remote.example'] })
-  await receive(over)
+  const answer = await outbox.receive(over, domain.bridgePubkey)
   await receive(outboundWrap(alice, domain.bridgePubkey, { rcptTo: ['c@remote.example'] }))
 
   expect(transport.sent.flatMap((sent) => sent.recipients)).toEqual([
@@ -144,7 +144,7 @@ test('a key sends to its daily quota of recipients, and refuses the mail that wo
     'b@remote.example',
     'c@remote.example',
   ])
-  expect(repo.outbound.get(over.id)?.refusal).toBe('One key sends mail to 3 recipients a day at most')
+  expect(answer).toBe('One key sends mail to 3 recipients a day at most')
 })
 
 test('one IP address sends mail to so many recipients an hour, every key together, and the rest waits', async () => {
@@ -308,16 +308,20 @@ test('an address counts the mail it sends, once each', async () => {
   expect((await repo.findAddress('example.com', 'alice'))?.sentCount).toBe(1)
 })
 
-test('a wrap from a key mail-from does not deliver to is refused once and for all', async () => {
+test('a refused wrap goes out when it comes again once its sender may send it', async () => {
   const { repo, transport, logs, domain, receive } = await setup()
-  const wrap = outboundWrap(signer(), domain.bridgePubkey)
+  const bob = signer()
+  const wrap = outboundWrap(bob, domain.bridgePubkey, { mailFrom: 'bob@example.com' })
 
   await receive(wrap)
   await receive(wrap)
-
   expect(transport.sent).toEqual([])
-  expect(repo.outbound.get(wrap.id)?.refusal).toMatch(/is not an address of the sender$/)
-  expect(logs).toEqual(['Refused an email'])
+  expect(logs).toEqual(['Refused an email', 'Refused an email'])
+
+  await repo.putAddress({ domain: 'example.com', localPart: 'bob', pubkeys: [bob.pubkey], createdBy: 'f'.repeat(64) })
+  await receive(wrap)
+  await receive(wrap)
+  expect(transport.sent).toHaveLength(1)
 })
 
 test('a domain without SPF and DKIM refuses to send', async () => {
@@ -329,11 +333,11 @@ test('a domain without SPF and DKIM refuses to send', async () => {
   })
   const wrap = outboundWrap(alice, domain.bridgePubkey, { mailFrom: 'alice@quiet.example' })
 
-  await outbox.receive(wrap, domain.bridgePubkey)
+  const answer = await outbox.receive(wrap, domain.bridgePubkey)
   await outbox.deliverDue()
 
   expect(transport.sent).toEqual([])
-  expect(repo.outbound.get(wrap.id)?.refusal).toContain('does not send mail until its SPF and DKIM records are found')
+  expect(answer).toContain('does not send mail until its SPF and DKIM records are found')
 })
 
 test('an email whose From is not the sender fails without being sent', async () => {
