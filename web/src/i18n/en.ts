@@ -157,7 +157,7 @@ const en = {
     label: 'Or ask here, once you created an address: tell the admins who you are and whom you want to write to.',
     submit: 'Send request',
     submitting: 'Sending',
-    waiting: (when: string) => `You asked the admins ${when}. Come back here for their answer.`,
+    waiting: (when: string) => `You asked the admins ${when}. You will get an email if they accept.`,
     refused: 'The admins refused your request. A member can still invite you.',
   },
 

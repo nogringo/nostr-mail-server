@@ -67,7 +67,7 @@ A key that created an address asks the admins to become a member, once, with a m
 
 `followers` counts the admins and the members, blocked ones left out, whose follow list (kind 3) on the indexer relays names the key, or is `null` when none of their lists was found. The most followed keys come first, then those with the oldest address they created (`addressSince`, `null` once they deleted them all), then the oldest requests: keys made by a robot end up last.
 
-Bringing the key in with `PUT /members/{key}` accepts its request, which goes away, whoever invites it. Refusing it drops the message and keeps the key from asking again, while an admin or a member can still bring it in.
+Bringing the key in with `PUT /members/{key}` accepts its request, which goes away, whoever invites it. A key that asked, refused since or not, then gets an email from `postmaster@<domain>`, written by the key of the domain of an address it created, or of the first shared domain once it deleted them all. It has an empty `mail-from` and is sent once, like a [bounce](#delivery). Refusing it drops the message and keeps the key from asking again, while an admin or a member can still bring it in.
 
 ## Domains
 

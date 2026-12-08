@@ -2,7 +2,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { invitesFrom } from '../members.js'
 import { parsePubkey } from '../nostr.js'
 import type { QuotaKeeper } from '../quotas.js'
+import type { RelayNetwork } from '../relays.js'
 import type { DomainRepository } from '../types.js'
+import { welcomeMember } from '../welcome.js'
 import { authenticate } from './auth.js'
 
 const MAX_MESSAGE_LENGTH = 500
@@ -16,7 +18,7 @@ type JoinRequest = FastifyRequest<{ Body: { message?: unknown } | undefined }>
 export function registerMemberRoutes(
   app: FastifyInstance,
   repo: DomainRepository,
-  { admins, quotas }: { admins: string[]; quotas: QuotaKeeper },
+  { admins, quotas, relays }: { admins: string[]; quotas: QuotaKeeper; relays: RelayNetwork },
 ): void {
   // The path takes an npub or a hex key.
   app.put('/members/:pubkey', async (request: MemberRequest, reply) => {
@@ -36,9 +38,12 @@ export function registerMemberRoutes(
     if (admins.includes(pubkey)) return reply.code(400).send({ error: 'admin_key' })
     if (await repo.isBlockedKey(pubkey)) return reply.code(403).send({ error: 'key_blocked' })
 
+    const asked = await repo.findRequest(pubkey)
     const member = await repo.addMember(pubkey, caller, limits.invitations)
     if (member === 'already_member') return reply.code(409).send({ error: member })
     if (member === 'invitation_limit') return reply.code(403).send({ error: member })
+    // The relays may take seconds to answer.
+    if (asked) void welcomeMember(repo, relays, pubkey, request.log)
     return reply.code(201).send({ member })
   })
 

@@ -5,7 +5,7 @@ import { AUTH_TAG_BYTES, type BlobStore, decryptBlob } from './blossom.js'
 import { deliveryReport, type FailedRecipient } from './bounce.js'
 import type { DeliveryResult, MailTransport } from './delivery.js'
 import { signMessage } from './dkim.js'
-import { emailIdOf, MAX_INLINE_MIME_BYTES, wrapInboundEmail } from './inbound.js'
+import { MAX_INLINE_MIME_BYTES, sendServerEmail } from './inbound.js'
 import { checkAuthor, checkBlocked, checkSender, type OutboundEmail, openOutboundWrap, Refusal } from './outbound.js'
 import { QuotaKeeper } from './quotas.js'
 import type { RelayNetwork } from './relays.js'
@@ -254,7 +254,6 @@ export class Outbox {
     { failed, original, arrivalDate }: { failed: FailedRecipient[]; original?: Buffer; arrivalDate: Date },
   ): Promise<void> {
     try {
-      const domainKey = hexToBytes(domain.bridgePrivateKey)
       const report = deliveryReport({
         domain: domain.domain,
         reportingMta: this.mxHost,
@@ -264,14 +263,7 @@ export class Outbox {
         original,
         maxBytes: MAX_INLINE_MIME_BYTES,
       })
-      // RFC 5321 4.5.5: a report has a null reverse-path.
-      const wrap = wrapInboundEmail(
-        { mailFrom: '', emailId: emailIdOf(report), body: { mime: report.toString('utf8') } },
-        domainKey,
-        email.senderPubkey,
-      )
-      const { relays } = await this.relays.findInbox(email.senderPubkey)
-      const accepted = await this.relays.publish(relays, wrap, domainKey)
+      const accepted = await sendServerEmail(this.relays, domain, email.senderPubkey, report)
       this.logger.info(
         { domain: domain.domain, recipients: failed.length, relays: accepted.length },
         accepted.length ? 'Returned a delivery report to the sender' : 'No relay took the delivery report',

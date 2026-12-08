@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { fieldValues, splitHeader } from './mime.js'
+import { fieldValues, rfc5322Date, splitHeader } from './mime.js'
 
 const MAX_RESPONSE_CHARS = 200
 const ENHANCED_STATUS = /\b[245]\.\d{1,3}\.\d{1,3}\b/
@@ -109,8 +109,4 @@ function clean(response: string): string {
     .replace(/[^\x20-\x7e]/g, '?')
     .trim()
     .slice(0, MAX_RESPONSE_CHARS)
-}
-
-function rfc5322Date(date: Date): string {
-  return date.toUTCString().replace('GMT', '+0000')
 }

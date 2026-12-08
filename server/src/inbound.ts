@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto'
 import { wrapEvent } from 'nostr-tools/nip59'
 import type { NostrEvent } from 'nostr-tools/pure'
+import { hexToBytes } from 'nostr-tools/utils'
 import type { EncryptedBlob } from './blossom.js'
+import type { RelayNetwork } from './relays.js'
+import type { Domain } from './types.js'
 
 export const EMAIL_KIND = 1301
 // NIP-44 caps a plaintext at 65535 bytes and NIP-59 encrypts twice, so Nostr
@@ -30,6 +33,21 @@ export function wrapInboundEmail(email: InboundEmail, writerKey: Uint8Array, rec
     writerKey,
     recipientPubkey,
   )
+}
+
+// Sends a key an email the server writes itself, small enough to go inline, with the null reverse-path of automatic
+// mail (RFC 5321 4.5.5). Returns the relays that took it.
+export async function sendServerEmail(
+  network: RelayNetwork,
+  domain: Domain,
+  recipientPubkey: string,
+  message: Buffer,
+): Promise<string[]> {
+  const domainKey = hexToBytes(domain.bridgePrivateKey)
+  const email = { mailFrom: '', emailId: emailIdOf(message), body: { mime: message.toString('utf8') } }
+  const wrap = wrapInboundEmail(email, domainKey, recipientPubkey)
+  const { relays } = await network.findInbox(recipientPubkey)
+  return network.publish(relays, wrap, domainKey)
 }
 
 // Nostr Mail large MIME: an empty content and these tags point to the blob.

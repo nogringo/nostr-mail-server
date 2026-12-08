@@ -115,3 +115,7 @@ function partsToUtf8(body: Buffer, boundary: string, depth: number): Buffer {
 function textToUtf8(bytes: Buffer): Buffer {
   return isUtf8(bytes) ? bytes : Buffer.from(windows1252.decode(bytes))
 }
+
+export function rfc5322Date(date: Date): string {
+  return date.toUTCString().replace('GMT', '+0000')
+}

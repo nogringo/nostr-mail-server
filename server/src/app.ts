@@ -48,7 +48,7 @@ export function buildApp(
   registerDomainRoutes(app, repo, { config, dns, nip05Lookup, relays, settings })
   registerAccountRoutes(app, repo, { admins: config.adminPubkeys, quotas })
   registerAddressRoutes(app, repo, { admins: config.adminPubkeys, quotas })
-  registerMemberRoutes(app, repo, { admins: config.adminPubkeys, quotas })
+  registerMemberRoutes(app, repo, { admins: config.adminPubkeys, quotas, relays })
   registerNip05Routes(app, repo)
   registerCertificateRoutes(app, repo)
   registerAdminRoutes(app, repo, { config, dns, relays, settings })

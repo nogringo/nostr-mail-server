@@ -165,7 +165,7 @@ const fr: Messages = {
       'Ou faites une demande ici, une fois une adresse créée : dites aux admins qui vous êtes et à qui vous voulez écrire.',
     submit: 'Envoyer la demande',
     submitting: 'Envoi',
-    waiting: (when: string) => `Demande envoyée aux admins ${when}. Revenez ici pour voir leur réponse.`,
+    waiting: (when: string) => `Demande envoyée aux admins ${when}. Vous recevrez un e-mail s'ils l'acceptent.`,
     refused: 'Les admins ont refusé votre demande. Un membre peut toujours vous inviter.',
   },
 
