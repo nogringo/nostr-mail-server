@@ -2,6 +2,7 @@ import { npubEncode } from 'nostr-tools/nip19'
 import { expect, test, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { rankRequests } from '../src/members.js'
+import type { PushNotice } from '../src/push.js'
 import { NO_QUOTAS } from '../src/quotas.js'
 import type { Quotas } from '../src/types.js'
 import {
@@ -21,8 +22,15 @@ async function setup(quotas: Partial<Quotas> = {}) {
   const repo = new MemoryDomainRepository()
   const network = new FakeRelayNetwork()
   const admin = signer()
+  const otherAdmin = signer()
   const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, ...quotas } })
-  const app = buildApp(repo, { ...apiConfig, adminPubkeys: [admin.pubkey] }, new FakeDns(), network, settings)
+  const config = { ...apiConfig, adminPubkeys: [admin.pubkey, otherAdmin.pubkey] }
+  // Each with how many wraps were published before it.
+  const pushed: (PushNotice & { published: number })[] = []
+  const notify = async (notice: PushNotice) => {
+    pushed.push({ ...notice, published: network.published.length })
+  }
+  const app = buildApp(repo, config, new FakeDns(), network, settings, { notify })
   await connectDomain(repo, 'example.com')
 
   // A key with an address it created.
@@ -33,7 +41,11 @@ async function setup(quotas: Partial<Quotas> = {}) {
     return created
   }
   const ask = (from: Signer, message: unknown = 'Hello') => request(app, from, 'POST', '/members/requests', { message })
-  return { repo, app, network, admin, user, ask }
+  const emailsTo = ({ pubkey, sk }: Signer) =>
+    network.published
+      .filter(({ event }) => event.tags.some(([name, value]) => name === 'p' && value === pubkey))
+      .map(({ event, ...sent }) => ({ ...sent, event, ...openWrap(event, sk) }))
+  return { repo, app, network, admin, otherAdmin, user, ask, emailsTo, pushed }
 }
 
 test('a key asks once, and sees its request until an admin accepts it', async () => {
@@ -74,8 +86,73 @@ test('a key asks once, and sees its request until an admin accepts it', async ()
   await app.close()
 })
 
+test('each admin gets an email about a request, pushed to their phones, and answers it to the key', async () => {
+  const { repo, app, network, admin, otherAdmin, user, ask, emailsTo, pushed } = await setup()
+  const alice = await user()
+  const address = `${alice.pubkey}@example.com`
+  network.inboxRelays.set(admin.pubkey, ['wss://admin.example/'])
+  const message = `Je suis Alice,\nenchant\u00e9e ${'\u20ac'.repeat(400)}`
+
+  await ask(alice, message)
+  await ask(alice, 'Again')
+  await vi.waitFor(() => expect([emailsTo(admin).length, emailsTo(otherAdmin).length]).toEqual([1, 1]))
+
+  const [{ relays, seal, rumor, event }] = emailsTo(admin)
+  const [header, body] = rumor.content.split('\r\n\r\n')
+  const text = Buffer.from(body, 'base64').toString()
+  const subject = `Membership request from ${address}`
+  expect([relays, seal.pubkey]).toEqual([['wss://admin.example/'], repo.domains.get('example.com')?.bridgePubkey])
+  expect(header.split('\r\n')).toEqual(
+    expect.arrayContaining([`To: <postmaster@example.com>`, `Reply-To: <${address}>`, `Subject: ${subject}`]),
+  )
+  expect(Math.max(...body.split('\r\n').map((line) => line.length))).toBe(76)
+  expect(text).toContain(`\r\n${npubEncode(alice.pubkey)}\r\n`)
+  expect(text).toContain(`\r\nhttps://${apiConfig.mxHost}/admin#requests\r\n`)
+  expect(text.endsWith(`\r\n\r\n${message.replace('\n', '\r\n')}\r\n`)).toBe(true)
+  // An admin without inbox relays has no phone to ring.
+  expect(pushed).toMatchObject([
+    {
+      recipientPubkey: admin.pubkey,
+      relays: ['wss://admin.example/'],
+      wrap: { id: event.id },
+      email: { from: { address: 'postmaster@example.com' }, subject },
+    },
+  ])
+  expect(pushed[0].published).toBeLessThanOrEqual(network.published.findIndex((sent) => sent.event.id === event.id))
+
+  await app.close()
+})
+
+test('the admins hear of a key that has no address left through the first domain', async () => {
+  const { repo, app, admin, ask, emailsTo } = await setup()
+  const alice = signer()
+  await repo.addAttempt(alice.pubkey, 'deleted@example.com')
+
+  await ask(alice)
+  await vi.waitFor(() => expect(emailsTo(admin)).toHaveLength(1))
+
+  const [{ rumor }] = emailsTo(admin)
+  expect(rumor.content).toContain(`\r\nSubject: Membership request from ${npubEncode(alice.pubkey)}\r\n`)
+  expect(rumor.content).not.toContain('Reply-To')
+
+  await app.close()
+})
+
+test('a request is taken when the email to the admins fails', async () => {
+  const { app, network, admin, otherAdmin, user, ask, emailsTo } = await setup()
+  vi.spyOn(network, 'findInbox').mockRejectedValueOnce(new Error('The relays are down'))
+
+  const asked = await ask(await user())
+  await vi.waitFor(() => expect(emailsTo(otherAdmin)).toHaveLength(1))
+
+  expect(asked.statusCode).toBe(201)
+  expect(emailsTo(admin)).toEqual([])
+
+  await app.close()
+})
+
 test('a key that asked gets an email from its domain once it is a member, refused before or not', async () => {
-  const { repo, app, network, admin, user, ask } = await setup()
+  const { repo, app, network, admin, user, ask, emailsTo } = await setup()
   const [alice, refused, member] = [await user(), await user(), signer()]
   await repo.addMember(member.pubkey, admin.pubkey, null)
   for (const from of [alice, refused]) {
@@ -86,16 +163,15 @@ test('a key that asked gets an email from its domain once it is a member, refuse
 
   await request(app, admin, 'PUT', `/members/${alice.pubkey}`)
   await request(app, admin, 'PUT', `/members/${alice.pubkey}`)
-  await vi.waitFor(() => expect(network.published).toHaveLength(1))
   await request(app, member, 'PUT', `/members/${refused.pubkey}`)
-  await vi.waitFor(() => expect(network.published).toHaveLength(2))
+  await vi.waitFor(() => expect([emailsTo(alice).length, emailsTo(refused).length]).toEqual([1, 1]))
 
   const bridgePubkey = repo.domains.get('example.com')?.bridgePubkey
-  expect(network.published.map(({ relays, authPubkey }) => [relays, authPubkey])).toEqual([
+  expect([...emailsTo(alice), ...emailsTo(refused)].map(({ relays, authPubkey }) => [relays, authPubkey])).toEqual([
     [[`wss://${alice.pubkey}.example/`], bridgePubkey],
     [[`wss://${refused.pubkey}.example/`], bridgePubkey],
   ])
-  const { seal, rumor } = openWrap(network.published[0].event, alice.sk)
+  const [{ seal, rumor }] = emailsTo(alice)
   expect([seal.pubkey, rumor.kind]).toEqual([bridgePubkey, 1301])
   expect(rumor.tags).toContainEqual(['mail-from', ''])
   expect(rumor.content).toMatch(/^From: example\.com <postmaster@example\.com>\r\n/)
@@ -105,7 +181,7 @@ test('a key that asked gets an email from its domain once it is a member, refuse
 })
 
 test('a key that deleted its addresses is told at its npub address, where a domain is shared', async () => {
-  const { repo, app, network, admin, user, ask } = await setup()
+  const { repo, app, admin, user, ask, emailsTo } = await setup()
   const [unreachable, alice] = [await user(), await user()]
   for (const from of [unreachable, alice]) {
     await ask(from)
@@ -115,10 +191,10 @@ test('a key that deleted its addresses is told at its npub address, where a doma
   await request(app, admin, 'PUT', `/members/${unreachable.pubkey}`)
   await repo.setShared('example.com', true)
   await request(app, admin, 'PUT', `/members/${alice.pubkey}`)
-  await vi.waitFor(() => expect(network.published).toHaveLength(1))
+  await vi.waitFor(() => expect(emailsTo(alice)).toHaveLength(1))
 
-  const { rumor } = openWrap(network.published[0].event, alice.sk)
-  expect(rumor.content).toContain(`\r\nTo: <${npubEncode(alice.pubkey)}@example.com>\r\n`)
+  expect(emailsTo(unreachable)).toEqual([])
+  expect(emailsTo(alice)[0].rumor.content).toContain(`\r\nTo: <${npubEncode(alice.pubkey)}@example.com>\r\n`)
 
   await app.close()
 })
@@ -164,15 +240,16 @@ test('a key that tried to send is told at the address it used, unless that one i
 })
 
 test('a key invited without asking gets no email', async () => {
-  const { app, network, admin, user, ask } = await setup()
+  const { app, admin, user, ask, emailsTo } = await setup()
   const [invited, alice] = [await user(), await user()]
   await ask(alice)
 
   await request(app, admin, 'PUT', `/members/${invited.pubkey}`)
   await request(app, admin, 'PUT', `/members/${alice.pubkey}`)
-  await vi.waitFor(() => expect(network.published).toHaveLength(1))
+  await vi.waitFor(() => expect(emailsTo(alice)).toHaveLength(1))
 
-  expect(openWrap(network.published[0].event, alice.sk).rumor.content).toContain('You can now send email')
+  expect(emailsTo(alice)[0].rumor.content).toContain('You can now send email')
+  expect(emailsTo(invited)).toEqual([])
 
   await app.close()
 })

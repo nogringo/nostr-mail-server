@@ -6,6 +6,7 @@ import { deliveryReport, type FailedRecipient } from './bounce.js'
 import type { DeliveryResult, MailTransport } from './delivery.js'
 import { signMessage } from './dkim.js'
 import { MAX_INLINE_MIME_BYTES, sendServerEmail } from './inbound.js'
+import { announceRequest } from './notices.js'
 import {
   checkAuthor,
   checkBlocked,
@@ -15,6 +16,7 @@ import {
   openOutboundWrap,
   Refusal,
 } from './outbound.js'
+import { NO_PUSH, type PushNotifier } from './push.js'
 import { QuotaKeeper } from './quotas.js'
 import type { RelayNetwork } from './relays.js'
 import type { SettingsStore } from './settings.js'
@@ -71,6 +73,7 @@ export class Outbox {
     private readonly logger: OutboxLogger,
     private readonly admins: string[] = [],
     private readonly quotas = new QuotaKeeper(repo, settings, admins),
+    private readonly notify: PushNotifier = NO_PUSH,
   ) {}
 
   start(): void {
@@ -184,7 +187,11 @@ export class Outbox {
   private async askAdmins({ message, pubkey, address }: NotMember, ip: string | undefined): Promise<string> {
     let request = await this.repo.findRequest(pubkey)
     if (!request && ip && this.quotas.takeRequest(pubkey, ip)) {
-      await this.repo.addAttempt(pubkey, address)
+      if (await this.repo.addAttempt(pubkey, address)) {
+        const { admins, mxHost, notify } = this
+        const asked = { pubkey, message: null, triedFrom: address }
+        void announceRequest(this.repo, this.relays, { admins, mxHost, notify }, asked, this.logger)
+      }
       request = await this.repo.findRequest(pubkey)
     }
     if (!request || request.refused) return message

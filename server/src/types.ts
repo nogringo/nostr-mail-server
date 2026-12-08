@@ -310,8 +310,8 @@ export interface DomainRepository {
   findRequest(pubkey: string): Promise<RequestState | null>
   // Returns false when the key already wrote to the admins. An attempt to send becomes this request, refused or not.
   addRequest(pubkey: string, message: string): Promise<boolean>
-  // Asks for a key that tried to send from this address. Does nothing when it has a request, refused or not.
-  addAttempt(pubkey: string, triedFrom: string): Promise<void>
+  // Asks for a key that tried to send from this address. Returns false when it has a request already, refused or not.
+  addAttempt(pubkey: string, triedFrom: string): Promise<boolean>
   // Drops the message, and keeps the key from writing another. Returns whether its request was waiting.
   refuseRequest(pubkey: string): Promise<boolean>
   addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void>

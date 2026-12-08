@@ -82,8 +82,7 @@ export function toUtf8(message: Buffer, depth = 0): Buffer {
   if (!unencoded || unknownCharset || isUtf8(body)) return join(fields, textToUtf8(body))
 
   const kept = fields.filter((field) => !/^content-transfer-encoding[ \t]*:/i.test(field))
-  const lines = body.toString('base64').replace(/.{76}(?=.)/g, '$&\r\n')
-  return join([...kept, 'Content-Transfer-Encoding: base64\r\n'], Buffer.from(lines))
+  return join([...kept, 'Content-Transfer-Encoding: base64\r\n'], Buffer.from(base64Lines(body)))
 }
 
 function partsToUtf8(body: Buffer, boundary: string, depth: number): Buffer {
@@ -114,6 +113,11 @@ function partsToUtf8(body: Buffer, boundary: string, depth: number): Buffer {
 
 function textToUtf8(bytes: Buffer): Buffer {
   return isUtf8(bytes) ? bytes : Buffer.from(windows1252.decode(bytes))
+}
+
+// RFC 2045 6.8: lines of 76 characters at most.
+export function base64Lines(bytes: Buffer): string {
+  return bytes.toString('base64').replace(/.{76}(?=.)/g, '$&\r\n')
 }
 
 export function rfc5322Date(date: Date): string {

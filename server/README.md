@@ -50,6 +50,8 @@ A key that created an address asks the admins to become a member, once, with a m
 
 An email [refused](#receiving-the-wraps) because its sender is no member asks too, once, within the same quota: such a request has no message (`written` is `false`) and keeps the address the key tried to send from in `triedFrom`, and nothing else of the email, which is not sent once the key is accepted unless the client sends it again. The key can then write its message, once, even after the admins refused the attempt, which makes the request wait again. Another attempt never does.
 
+Each request, and the message a key writes after an attempt, sends every admin an email from `postmaster@<domain>`, [pushed to their phones](#push-notifications). It gives the npub, the message and the link to answer, `https://<MX_HOST>/admin#requests`. Its `Reply-To` is the address the key tried to send from, or else one it created, or else its npub address on the first shared domain, so that answering the email writes to the key. The key of the domain of that address writes it, or that of the first domain when the key has no address left. It is sent once, like a [bounce](#delivery): when no relay takes it, the request still waits on the admin page.
+
 `GET /admin/requests` lists those that wait, the 100 first out of `total`:
 
 ```json
@@ -401,7 +403,7 @@ With `INBOUND_NOTIFICATION_URL` and `INBOUND_NOTIFICATION_TOKEN` set, the server
 }
 ```
 
-`relays` are the recipient's inbox relays the wrap goes to, and `event` is the wrap without its content and signature. `email` holds the first address of the From field with its decoded name, and the decoded subject cut at 300 characters: never the body. The request goes before the wrap is published, because nmail-api pushes once per wrap and a relay that notifies on its own would otherwise come first, saying only that a message came. Mail marked as spam, dropped for a disabled address or blocked by its sender is not announced. Neither is a message the sender retries, announced on its first attempt. A notification that fails or takes more than 5 seconds is logged and changes nothing for the mail.
+`relays` are the recipient's inbox relays the wrap goes to, and `event` is the wrap without its content and signature. `email` holds the first address of the From field with its decoded name, and the decoded subject cut at 300 characters: never the body. The request goes before the wrap is published, because nmail-api pushes once per wrap and a relay that notifies on its own would otherwise come first, saying only that a message came. Mail marked as spam, dropped for a disabled address or blocked by its sender is not announced. Neither is a message the sender retries, announced on its first attempt. Of the emails the server writes itself, only those that tell the admins about a [request](#requests) are announced. A notification that fails or takes more than 5 seconds is logged and changes nothing for the mail.
 
 ### Abuse reports
 
@@ -556,7 +558,7 @@ cp .env.example .env
 | `MX_HOST` | yes | | SMTP host that connected domains point their MX at, and the name the server greets with when it sends. The server's relay and Blossom server answer at `nostr.MX_HOST` |
 | `SPF_INCLUDE` | yes | | Domain whose SPF record lists the address the server sends from |
 | `PUBLIC_IPV4` | yes | | IPv4 address that connected domains point their A record at, so that their HTTPS reaches this server |
-| `ADMIN_PUBKEYS` | no | nobody | Comma-separated npubs or hex public keys of the admins, the only ones to connect [domains](#domains) and call the [admin routes](#admin). They also receive the mail to [`abuse@`](#abuse-reports) and [`postmaster@`](#postmaster) |
+| `ADMIN_PUBKEYS` | no | nobody | Comma-separated npubs or hex public keys of the admins, the only ones to connect [domains](#domains) and call the [admin routes](#admin). They also receive the mail to [`abuse@`](#abuse-reports) and [`postmaster@`](#postmaster), and an email about each [request](#requests) to become a member |
 | `DKIM_SELECTOR` | no | `nostrmail` | Selector given to new domains; connected domains keep theirs |
 | `DNS_SERVERS` | no | system resolver | Comma-separated IP addresses used for the record checks, SPF, DKIM, DMARC and the [blocklists](#blocklists) |
 | `RSPAMD_URL` | no | no filter | `http://` URL of the Rspamd worker that [filters spam](#spam-filter), like `http://rspamd:11333` |

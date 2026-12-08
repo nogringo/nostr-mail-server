@@ -1,10 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { invitesFrom } from '../members.js'
 import { parsePubkey } from '../nostr.js'
+import { announceRequest, welcomeMember } from '../notices.js'
+import type { PushNotifier } from '../push.js'
 import type { QuotaKeeper } from '../quotas.js'
 import type { RelayNetwork } from '../relays.js'
 import type { DomainRepository } from '../types.js'
-import { welcomeMember } from '../welcome.js'
 import { authenticate } from './auth.js'
 
 const MAX_MESSAGE_LENGTH = 500
@@ -18,7 +19,13 @@ type JoinRequest = FastifyRequest<{ Body: { message?: unknown } | undefined }>
 export function registerMemberRoutes(
   app: FastifyInstance,
   repo: DomainRepository,
-  { admins, quotas, relays }: { admins: string[]; quotas: QuotaKeeper; relays: RelayNetwork },
+  {
+    admins,
+    mxHost,
+    quotas,
+    relays,
+    notify,
+  }: { admins: string[]; mxHost: string; quotas: QuotaKeeper; relays: RelayNetwork; notify: PushNotifier },
 ): void {
   // The path takes an npub or a hex key.
   app.put('/members/:pubkey', async (request: MemberRequest, reply) => {
@@ -66,6 +73,8 @@ export function registerMemberRoutes(
     if (!quotas.takeRequest(pubkey, request.ip)) return reply.code(429).send({ error: 'request_ip_quota' })
 
     if (!(await repo.addRequest(pubkey, message))) return reply.code(409).send({ error: 'already_requested' })
+    const asked = { pubkey, message, triedFrom: existing?.triedFrom ?? null }
+    void announceRequest(repo, relays, { admins, mxHost, notify }, asked, request.log)
     return reply.code(201).send({ request: await repo.findRequest(pubkey) })
   })
 }

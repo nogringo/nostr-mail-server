@@ -334,14 +334,14 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
   test('an attempt to send asks without a message, which the key then writes once, refused or not', async () => {
     const trent = signer().pubkey
     const triedFrom = 'trent@example.com'
-    await repo.addAttempt(trent, triedFrom)
-    await repo.addAttempt(trent, 'other@example.com')
+    expect(await repo.addAttempt(trent, triedFrom)).toBe(true)
+    expect(await repo.addAttempt(trent, 'other@example.com')).toBe(false)
     expect(await repo.listRequests()).toEqual([
       { pubkey: trent, message: null, triedFrom, requestedAt: expect.any(String), addressSince: null },
     ])
 
     expect(await repo.refuseRequest(trent)).toBe(true)
-    await repo.addAttempt(trent, triedFrom)
+    expect(await repo.addAttempt(trent, triedFrom)).toBe(false)
     expect(await repo.findRequest(trent)).toMatchObject({ triedFrom, refused: true, written: false })
 
     expect(await repo.addRequest(trent, 'I am Trent')).toBe(true)

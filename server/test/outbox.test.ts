@@ -103,6 +103,26 @@ test('an email refused because its sender is no member asks the admins, once, an
   expect(await send()).toBeNull()
 })
 
+test('the admins get one email about a key that tries to send, however many emails it sends at once', async () => {
+  const { repo, network, blobs, transport, domain, settings } = await setup()
+  await repo.setShared('example.com', true)
+  const [admin, bob] = [signer(), signer()]
+  const logger = { info: () => {}, error: () => {} }
+  const { mxHost } = domainConfig
+  const outbox = new Outbox(repo, network, blobs, transport, settings, mxHost, logger, [admin.pubkey])
+  const mailFrom = `${npubEncode(bob.pubkey)}@example.com`
+  const send = () =>
+    outbox.receive(outboundWrap(bob, domain.bridgePubkey, { mailFrom }), domain.bridgePubkey, '192.0.2.1')
+
+  await Promise.all([send(), send()])
+  await send()
+  await vi.waitFor(() => expect(network.published).toHaveLength(1))
+
+  const { content } = openWrap(network.published[0].event, admin.sk).rumor
+  expect(content).toContain(`\r\nReply-To: <${mailFrom}>\r\n`)
+  expect(Buffer.from(content.split('\r\n\r\n')[1], 'base64').toString()).toContain('wrote no message')
+})
+
 test('trying to send counts in the requests of the IP address, and the other refusals ask nothing', async () => {
   const { repo, outbox, domain, settings } = await setup()
   await repo.setShared('example.com', true)

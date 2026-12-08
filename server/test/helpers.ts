@@ -287,11 +287,12 @@ export class MemoryDomainRepository implements DomainRepository {
     return true
   }
 
-  async addAttempt(pubkey: string, triedFrom: string): Promise<void> {
+  async addAttempt(pubkey: string, triedFrom: string): Promise<boolean> {
     this.assertAvailable()
-    if (this.requests.has(pubkey)) return
+    if (this.requests.has(pubkey)) return false
 
     this.requests.set(pubkey, { message: null, triedFrom, requestedAt: new Date().toISOString(), refused: false })
+    return true
   }
 
   async refuseRequest(pubkey: string): Promise<boolean> {

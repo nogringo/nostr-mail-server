@@ -9,6 +9,7 @@ import { registerDomainRoutes } from './handlers/domains.js'
 import { registerMemberRoutes } from './handlers/members.js'
 import { registerNip05Routes } from './handlers/nip05.js'
 import { fetchNip05 } from './nip05.js'
+import { NO_PUSH, type PushNotifier } from './push.js'
 import { QuotaKeeper } from './quotas.js'
 import type { RelayNetwork } from './relays.js'
 import type { SettingsStore } from './settings.js'
@@ -28,7 +29,8 @@ export function buildApp(
     logger = false,
     nip05Lookup = fetchNip05,
     quotas = new QuotaKeeper(repo, settings, config.adminPubkeys),
-  }: { logger?: boolean; nip05Lookup?: Nip05Lookup; quotas?: QuotaKeeper } = {},
+    notify = NO_PUSH,
+  }: { logger?: boolean; nip05Lookup?: Nip05Lookup; quotas?: QuotaKeeper; notify?: PushNotifier } = {},
 ) {
   const app = Fastify({
     // No client IP address in the logs, which would keep a history of who used the server.
@@ -48,7 +50,7 @@ export function buildApp(
   registerDomainRoutes(app, repo, { config, dns, nip05Lookup, relays, settings })
   registerAccountRoutes(app, repo, { admins: config.adminPubkeys, quotas })
   registerAddressRoutes(app, repo, { admins: config.adminPubkeys, quotas })
-  registerMemberRoutes(app, repo, { admins: config.adminPubkeys, quotas, relays })
+  registerMemberRoutes(app, repo, { admins: config.adminPubkeys, mxHost: config.mxHost, quotas, relays, notify })
   registerNip05Routes(app, repo)
   registerCertificateRoutes(app, repo)
   registerAdminRoutes(app, repo, { config, dns, relays, settings })

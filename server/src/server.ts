@@ -10,7 +10,7 @@ import { listsTargets, publishEveryDomainLists } from './lists.js'
 import { migrate } from './migrations.js'
 import { generateKeyPair } from './nostr.js'
 import { Outbox } from './outbox.js'
-import { createPushNotifier, NO_PUSH } from './push.js'
+import { createPushNotifier, NO_PUSH, type PushNotifier } from './push.js'
 import { QuotaKeeper } from './quotas.js'
 import { NostrRelayNetwork } from './relays.js'
 import { PgDomainRepository } from './repository.js'
@@ -26,9 +26,13 @@ const serverKey = await repo.findOrCreateServerKey(generateKeyPair())
 const settings = await SettingsStore.load(repo)
 const relays = new NostrRelayNetwork(() => settings.current.indexerRelays)
 const quotas = new QuotaKeeper(repo, settings, config.adminPubkeys)
+const notify: PushNotifier = config.inboundNotifications
+  ? createPushNotifier(config.inboundNotifications, { info: (details, message) => app.log.info(details, message) })
+  : NO_PUSH
 const app = buildApp(repo, config, createDnsLookup(config.dnsServers), relays, settings, {
   logger: true,
   quotas,
+  notify,
 })
 const smtpLogger = app.log.child({ component: 'smtp' })
 // Without the certificate files the server does not start: an orchestrator retries until they exist.
@@ -46,7 +50,7 @@ const smtp = createSmtpServer(
     quotas,
     dnsbl: createDnsblCheck(config.dnsServers, smtpLogger),
     spamCheck: config.rspamdUrl ? createRspamdCheck(config.rspamdUrl, smtpLogger) : NO_SPAM_CHECK,
-    notify: config.inboundNotifications ? createPushNotifier(config.inboundNotifications, smtpLogger) : NO_PUSH,
+    notify,
   },
 )
 const tlsReload = config.tls && tls ? reloadTls(smtp, config.tls, tls, smtpLogger) : null
@@ -65,6 +69,7 @@ const outbox = new Outbox(
   app.log.child({ component: 'outbox' }),
   config.adminPubkeys,
   quotas,
+  notify,
 )
 registerRelayRoutes(app, repo, outbox)
 registerBlossomRoutes(app, repo, { config, settings, outbox })

@@ -385,11 +385,12 @@ export class PgDomainRepository implements DomainRepository {
     return (result.rowCount ?? 0) > 0
   }
 
-  async addAttempt(pubkey: string, triedFrom: string): Promise<void> {
-    await this.pool.query(
+  async addAttempt(pubkey: string, triedFrom: string): Promise<boolean> {
+    const result = await this.pool.query(
       'insert into membership_requests (pubkey, tried_from) values ($1, $2) on conflict (pubkey) do nothing',
       [pubkey, triedFrom],
     )
+    return (result.rowCount ?? 0) > 0
   }
 
   async refuseRequest(pubkey: string): Promise<boolean> {

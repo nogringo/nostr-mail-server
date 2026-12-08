@@ -3,6 +3,7 @@ import { wrapEvent } from 'nostr-tools/nip59'
 import type { NostrEvent } from 'nostr-tools/pure'
 import { hexToBytes } from 'nostr-tools/utils'
 import type { EncryptedBlob } from './blossom.js'
+import { NO_PUSH, type PushNotifier, summarizeEmail } from './push.js'
 import type { RelayNetwork } from './relays.js'
 import type { Domain } from './types.js'
 
@@ -42,11 +43,14 @@ export async function sendServerEmail(
   domain: Domain,
   recipientPubkey: string,
   message: Buffer,
+  notify: PushNotifier = NO_PUSH,
 ): Promise<string[]> {
   const domainKey = hexToBytes(domain.bridgePrivateKey)
   const email = { mailFrom: '', emailId: emailIdOf(message), body: { mime: message.toString('utf8') } }
   const wrap = wrapInboundEmail(email, domainKey, recipientPubkey)
   const { relays } = await network.findInbox(recipientPubkey)
+  // Before publishing, as for the mail received over SMTP.
+  if (relays.length) await notify({ recipientPubkey, relays, wrap, email: summarizeEmail(message) })
   return network.publish(relays, wrap, domainKey)
 }
 
