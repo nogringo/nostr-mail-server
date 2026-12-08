@@ -50,15 +50,58 @@ The server sends mail itself, from `PUBLIC_IPV4`: Docker gives the container no 
 
 The connected domains include `SITE_HOST` in their own SPF record, so this one has to list the machine's address. The admin page, `https://SITE_HOST/admin`, checks both along with the A records of `SITE_HOST`, which should have no AAAA, and of `nostr.SITE_HOST`. No AAAA for `SITE_HOST`, because Docker hands the server the connections it gets over IPv6 from its own gateway address, so SPF would be checked against the wrong address.
 
+## Backups
+
+The database holds the key and DKIM key of every domain, the addresses and the members: without it, every domain has to be connected again. Another machine fetches it every day, encrypted to a key neither machine holds. It connects with an SSH key that can do nothing but ask for a backup, and the mail server has no access to it: whoever breaks into the mail server cannot delete the backups, and whoever breaks into the backup machine cannot read them.
+
+1. On your own computer, create the key that opens the backups, and keep `backup-key.txt` in a password manager: no backup opens without it. `-pq=false` is for the age 1.2 of Ubuntu, which does not know the post-quantum keys newer versions create by default (leave it out if your `age-keygen` refuses it).
+
+```sh
+age-keygen -pq=false -o backup-key.txt
+```
+
+2. On the backup machine, create its SSH key, and copy [`pull-backup.sh`](pull-backup.sh) there:
+
+```sh
+ssh-keygen -t ed25519 -N '' -C nostr-mail-backup -f ~/.ssh/nostr-mail-backup
+```
+
+3. On the mail server, run `sudo apt install age`, set `BACKUP_RECIPIENT` in `.env` to the public key of step 1 (`age1...`), and add the SSH public key of step 2 to `~/.ssh/authorized_keys`, held to [`backup.sh`](backup.sh). The user needs `sudo` without a password:
+
+```
+restrict,command="/home/ubuntu/nostr-mail-server/deploy/backup.sh" ssh-ed25519 AAAA... nostr-mail-backup
+```
+
+4. On the backup machine, connect once by hand to accept the host key of the mail server, then run the script every day with `crontab -e`:
+
+```sh
+ssh -i ~/.ssh/nostr-mail-backup ubuntu@mail.example.com > /dev/null
+```
+
+```
+17 3 * * * $HOME/pull-backup.sh ubuntu@mail.example.com $HOME/backups/nostr-mail >> $HOME/nostr-mail-backup.log 2>&1
+```
+
+Backups are kept 30 days, and the old ones only go after a new one succeeds. Nothing warns of a failure yet: look at the date of the last file now and then. The mail waiting to be sent and its blobs are left out, as a restored queue would send again what already went out. `.env`, the certificates and what Rspamd learned are not backed up either.
+
+To restore, start Postgres alone on the machine (`sudo docker compose up -d --wait postgres`, after `sudo docker compose stop server` if it runs), then from the computer that has the key:
+
+```sh
+age -d -i backup-key.txt nostrmail-<date>.dump.age | ssh ubuntu@mail.example.com \
+  'cd nostr-mail-server/deploy && sudo docker compose exec -T postgres pg_restore -U nostrmail -d nostrmail --clean --if-exists --single-transaction'
+```
+
+It replaces the database or, if anything fails, changes nothing. `sudo docker compose up -d` then starts the rest, and applies the migrations the backup lacks.
+
 ## Moving from nmail-api
 
 A domain that [nmail-api](https://github.com/nogringo/nmail-api) serves moves here with its accounts:
 
 1. Connect the domain on the admin page, and open it to everyone, so that every npub keeps receiving there. Its DNS records can wait.
-2. Export its accounts from the database of nmail-api, on its machine:
+2. Export its accounts from the database of nmail-api, on its machine, with the user its `DATABASE_URL` names:
 
 ```sh
-sudo docker exec -i <postgres container> psql -U nmail -d nmail -At -v domain=example.com < nmail-api-export.sql > accounts.json
+sudo docker exec -i <postgres container> psql -U <user> -d nmail -At -v domain=example.com < nmail-api-export.sql > accounts.json
 ```
 
 3. Import them here. Without `--apply`, the command only prints what it would do:
