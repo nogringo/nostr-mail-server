@@ -458,15 +458,21 @@ const en = {
   },
 
   settings: {
-    size: {
-      title: 'Largest message',
-      note: 'Mail over this size is refused when it arrives, and is not sent when a client hands it over.',
-      label: 'Largest message, in MB',
+    receivedSize: {
+      title: 'Largest message received',
+      note: 'Mail from other servers over this size is refused when it arrives. Attachments grow by a third once encoded: Gmail and Outlook send messages of about 35 MB.',
+      label: 'Largest message received, in MB',
+      unit: 'MB',
+    },
+    sentSize: {
+      title: 'Largest message sent',
+      note: 'Mail over this size is not sent when a client hands it over. The servers of the recipients have their own limit, often around 25 MB.',
+      label: 'Largest message sent, in MB',
       unit: 'MB',
     },
     blobStorage: {
       title: 'Blob storage',
-      note: "Uploads to the server's built-in Blossom server are refused once the blobs it holds reach this size together. A blob goes soon after its email is sent, or a day after its upload. Keep it well above the largest message.",
+      note: "Uploads to the server's built-in Blossom server are refused once the blobs it holds reach this size together. A blob goes soon after its email is sent, or a day after its upload. Keep it well above the largest message sent.",
       label: 'Blob storage, in MB',
       unit: 'MB',
     },
@@ -524,7 +530,8 @@ const en = {
       request_not_found: 'This request was already answered. Reload the page.',
       blocked_key_not_found: 'This key is no longer blocked. Reload the page.',
       abuse_report_not_found: 'This report no longer exists. Reload the page.',
-      invalid_max_message_bytes: 'Enter a size between 1 and 1024 MB.',
+      invalid_max_received_message_bytes: 'Enter a size between 1 and 1024 MB.',
+      invalid_max_sent_message_bytes: 'Enter a size between 1 and 1024 MB.',
       invalid_max_blob_storage_bytes: 'Enter a size between 1 MB and 1 TB.',
       invalid_blossom_servers: 'Enter at least one https:// URL of a public server, one per line.',
       invalid_indexer_relays: 'Enter at least one wss:// URL of a public relay, one per line.',

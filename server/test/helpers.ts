@@ -64,7 +64,8 @@ export const apiConfig: ApiConfig = {
 }
 
 export const testSettings: ServerSettings = {
-  maxMessageBytes: 1024 * 1024,
+  maxReceivedMessageBytes: 2 * 1024 * 1024,
+  maxSentMessageBytes: 1024 * 1024,
   maxBlobStorageBytes: 16 * 1024 * 1024,
   blossomServers: ['https://blossom.example.org'],
   indexerRelays: ['wss://indexer.example.org/'],

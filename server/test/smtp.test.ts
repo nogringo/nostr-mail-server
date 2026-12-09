@@ -28,7 +28,7 @@ import {
   signer,
 } from './helpers.js'
 
-const MAX_MESSAGE_BYTES = 256 * 1024
+const MAX_RECEIVED_MESSAGE_BYTES = 256 * 1024
 const DOMAIN_SERVER = 'https://blossom.example.org'
 const SERVER_BLOSSOM = 'https://blossom.server.example'
 
@@ -69,7 +69,10 @@ async function setup({
   const blobs = new FakeBlobStore()
   const authDns = new FakeAuthDns()
   const serverKey = generateKeyPair()
-  const settings = settingsStore(repo, { maxMessageBytes: MAX_MESSAGE_BYTES, blossomServers: [SERVER_BLOSSOM] })
+  const settings = settingsStore(repo, {
+    maxReceivedMessageBytes: MAX_RECEIVED_MESSAGE_BYTES,
+    blossomServers: [SERVER_BLOSSOM],
+  })
   const server = createSmtpServer(
     repo,
     network,
@@ -819,7 +822,7 @@ test('the message is deferred with 451 when no Blossom server stores it', async 
 test('a message over the size limit is refused with 552 after DATA', async () => {
   const { network, blobs, port } = await setup()
   const line = 'x'.repeat(76)
-  const body = Array.from({ length: Math.ceil(MAX_MESSAGE_BYTES / line.length) + 1 }, () => line).join('\r\n')
+  const body = Array.from({ length: Math.ceil(MAX_RECEIVED_MESSAGE_BYTES / line.length) + 1 }, () => line).join('\r\n')
 
   const replies = await converse(port, [
     'EHLO client.example',
@@ -1155,7 +1158,7 @@ test('a public address opens twenty connections at once at most, a private one h
 
 test('a new size limit applies from the next connection', async () => {
   const { network, port, settings } = await setup()
-  await settings.update({ maxMessageBytes: 128 * 1024 })
+  await settings.update({ maxReceivedMessageBytes: 128 * 1024 })
   const body = 'x'
     .repeat(76)
     .concat('\r\n')

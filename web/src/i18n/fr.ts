@@ -473,15 +473,21 @@ const fr: Messages = {
   },
 
   settings: {
-    size: {
-      title: 'Taille maximale des messages',
-      note: "Les e-mails au-delà de cette taille sont refusés à l'arrivée, et ne sont pas envoyés quand un client les transmet.",
-      label: 'Taille maximale des messages, en Mo',
+    receivedSize: {
+      title: 'Taille maximale des messages reçus',
+      note: "Les e-mails venus d'autres serveurs au-delà de cette taille sont refusés à l'arrivée. Une pièce jointe grossit d'un tiers une fois encodée : Gmail et Outlook envoient des messages d'environ 35 Mo.",
+      label: 'Taille maximale des messages reçus, en Mo',
+      unit: 'Mo',
+    },
+    sentSize: {
+      title: 'Taille maximale des messages envoyés',
+      note: 'Les e-mails au-delà de cette taille ne sont pas envoyés quand un client les transmet. Les serveurs des destinataires ont leur propre limite, souvent autour de 25 Mo.',
+      label: 'Taille maximale des messages envoyés, en Mo',
       unit: 'Mo',
     },
     blobStorage: {
       title: 'Stockage des blobs',
-      note: "Les dépôts sur le Blossom intégré au serveur sont refusés une fois que les blobs qu'il garde atteignent ensemble cette taille. Un blob part peu après l'envoi de son e-mail, ou un jour après son dépôt. Gardez-la bien au-dessus de la taille maximale des messages.",
+      note: "Les dépôts sur le Blossom intégré au serveur sont refusés une fois que les blobs qu'il garde atteignent ensemble cette taille. Un blob part peu après l'envoi de son e-mail, ou un jour après son dépôt. Gardez-la bien au-dessus de la taille maximale des messages envoyés.",
       label: 'Stockage des blobs, en Mo',
       unit: 'Mo',
     },
@@ -540,7 +546,8 @@ const fr: Messages = {
       request_not_found: 'Cette demande a déjà reçu une réponse. Rechargez la page.',
       blocked_key_not_found: "Cette clé n'est plus bloquée. Rechargez la page.",
       abuse_report_not_found: "Ce signalement n'existe plus. Rechargez la page.",
-      invalid_max_message_bytes: 'Saisissez une taille entre 1 et 1024 Mo.',
+      invalid_max_received_message_bytes: 'Saisissez une taille entre 1 et 1024 Mo.',
+      invalid_max_sent_message_bytes: 'Saisissez une taille entre 1 et 1024 Mo.',
       invalid_max_blob_storage_bytes: 'Saisissez une taille entre 1 Mo et 1 To.',
       invalid_quotas: 'Saisissez des nombres entiers, ou laissez un champ vide.',
       address_rate_quota:

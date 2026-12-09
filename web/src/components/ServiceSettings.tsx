@@ -15,17 +15,33 @@ interface Props {
 // Each setting is keyed by its value, so that a save shows what the server stored.
 export default function ServiceSettings({ settings, onSave }: Props) {
   const t = useMessages().settings
-  const { maxMessageBytes, maxBlobStorageBytes, blossomServers, indexerRelays, dnsblZones, requestWatchers } = settings
+  const {
+    maxReceivedMessageBytes,
+    maxSentMessageBytes,
+    maxBlobStorageBytes,
+    blossomServers,
+    indexerRelays,
+    dnsblZones,
+    requestWatchers,
+  } = settings
 
   return (
     <div className="space-y-10">
       <SizeSetting
-        key={`message ${maxMessageBytes}`}
-        id="max-message"
-        texts={t.size}
+        key={`received ${maxReceivedMessageBytes}`}
+        id="max-received-message"
+        texts={t.receivedSize}
         maxMegabytes={1024}
-        bytes={maxMessageBytes}
-        onSave={(bytes) => onSave({ maxMessageBytes: bytes })}
+        bytes={maxReceivedMessageBytes}
+        onSave={(bytes) => onSave({ maxReceivedMessageBytes: bytes })}
+      />
+      <SizeSetting
+        key={`sent ${maxSentMessageBytes}`}
+        id="max-sent-message"
+        texts={t.sentSize}
+        maxMegabytes={1024}
+        bytes={maxSentMessageBytes}
+        onSave={(bytes) => onSave({ maxSentMessageBytes: bytes })}
       />
       <SizeSetting
         key={`storage ${maxBlobStorageBytes}`}

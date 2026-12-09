@@ -149,7 +149,8 @@ test('loads the overview of the server for an admin', async () => {
     members: [],
     blockedKeys: [],
     settings: {
-      maxMessageBytes: 26214400,
+      maxReceivedMessageBytes: 52428800,
+      maxSentMessageBytes: 26214400,
       blossomServers: [],
       indexerRelays: [],
     },
@@ -211,16 +212,16 @@ test('asks to become a member, and refuses a request', async () => {
 
 test('sends only the settings that change', async () => {
   const settings = {
-    maxMessageBytes: 1,
+    maxSentMessageBytes: 1,
     blossomServers: [],
     indexerRelays: [],
   }
   const { api, requests } = recordingApi(() => Response.json({ settings }))
 
-  expect(await api.updateSettings({ maxMessageBytes: 1 })).toEqual(settings)
+  expect(await api.updateSettings({ maxSentMessageBytes: 1 })).toEqual(settings)
 
   expect(requests.map(({ url, init }) => [init.method, url, init.body])).toEqual([
-    ['PATCH', `${ORIGIN}/admin/settings`, '{"maxMessageBytes":1}'],
+    ['PATCH', `${ORIGIN}/admin/settings`, '{"maxSentMessageBytes":1}'],
   ])
 })
 

@@ -320,7 +320,7 @@ export function createSmtpServer(
   async function deliver(stream: SMTPServerDataStream, session: SMTPServerSession): Promise<string> {
     const message = await readMessage(stream)
     if (stream.sizeExceeded) {
-      throw smtpError(552, `5.3.4 Messages are limited to ${settings.current.maxMessageBytes} bytes`)
+      throw smtpError(552, `5.3.4 Messages are limited to ${settings.current.maxReceivedMessageBytes} bytes`)
     }
 
     const mailFrom = session.envelope.mailFrom ? session.envelope.mailFrom.address : ''
@@ -473,7 +473,7 @@ export function createSmtpServer(
   const server = new SMTPServer({
     name: mxHost,
     banner: 'Nostr Mail',
-    size: settings.current.maxMessageBytes,
+    size: settings.current.maxReceivedMessageBytes,
     // AUTH is for submission servers, and STARTTLS is offered only with a certificate.
     disabledCommands: tls ? ['AUTH'] : ['AUTH', 'STARTTLS'],
     ...tls,
@@ -481,7 +481,7 @@ export function createSmtpServer(
     logger: false,
     // The server reads its size limit on EHLO, MAIL FROM and DATA: a new limit applies from the next connection.
     onConnect: (session, callback) => {
-      server.options.size = settings.current.maxMessageBytes
+      server.options.size = settings.current.maxReceivedMessageBytes
       const address = session.remoteAddress
       if (!isPublicAddress(address)) return callback()
 

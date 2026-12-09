@@ -71,8 +71,8 @@ export function registerBlossomRoutes(
 
   // Sends the refusal when a blob of this size cannot be stored now.
   async function refuseSize(request: FastifyRequest, reply: FastifyReply, size: number): Promise<boolean> {
-    const { maxMessageBytes, maxBlobStorageBytes } = settings.current
-    const maxBytes = maxMessageBytes + AUTH_TAG_BYTES
+    const { maxSentMessageBytes, maxBlobStorageBytes } = settings.current
+    const maxBytes = maxSentMessageBytes + AUTH_TAG_BYTES
     if (size > maxBytes) {
       refuse(reply, 413, 'blob_too_large', `A blob is ${maxBytes} bytes at most`)
       return true
@@ -125,7 +125,7 @@ export function registerBlossomRoutes(
 
       const declared = Number(request.headers['content-length']) || 0
       if (await refuseSize(request, reply, declared)) return reply
-      const maxBytes = settings.current.maxMessageBytes + AUTH_TAG_BYTES
+      const maxBytes = settings.current.maxSentMessageBytes + AUTH_TAG_BYTES
       const data = await collectLimited(request.raw, maxBytes)
       if (!data) return refuse(reply, 413, 'blob_too_large', `A blob is ${maxBytes} bytes at most`)
       if (!data.length) return refuse(reply, 400, 'empty_blob', 'The blob is empty')

@@ -92,6 +92,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '040_drop_outbound_refusals.sql',
       '041_add_sending_attempts.sql',
       '042_add_request_watchers.sql',
+      '043_split_message_size.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -411,7 +412,8 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
   test('starts with the defaults the environment variables had, then stores what an admin sets', async () => {
     const defaults = await repo.findSettings()
     expect(defaults).toEqual({
-      maxMessageBytes: 25 * 1024 * 1024,
+      maxReceivedMessageBytes: 50 * 1024 * 1024,
+      maxSentMessageBytes: 25 * 1024 * 1024,
       maxBlobStorageBytes: 1024 * 1024 * 1024,
       blossomServers: ['https://blossom.nmail.li', 'https://blossom.yakihonne.com', 'https://blossom.ditto.pub'],
       domainRelay: null,
@@ -432,7 +434,8 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     })
 
     const changed = {
-      maxMessageBytes: 1024 * 1024,
+      maxReceivedMessageBytes: 3 * 1024 * 1024,
+      maxSentMessageBytes: 1024 * 1024,
       maxBlobStorageBytes: 5 * 1024 * 1024 * 1024,
       blossomServers: ['https://cdn.example.com/blossom'],
       domainRelay: 'wss://relay.example.com/',

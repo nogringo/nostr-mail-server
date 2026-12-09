@@ -13,7 +13,8 @@ const MAX_DNSBL_ZONES = 5
 const MAX_REQUEST_WATCHERS = 10
 
 const SIZE_SETTINGS = [
-  ['maxMessageBytes', LARGEST_SIZE_LIMIT, 'invalid_max_message_bytes'],
+  ['maxReceivedMessageBytes', LARGEST_SIZE_LIMIT, 'invalid_max_received_message_bytes'],
+  ['maxSentMessageBytes', LARGEST_SIZE_LIMIT, 'invalid_max_sent_message_bytes'],
   ['maxBlobStorageBytes', LARGEST_STORAGE_LIMIT, 'invalid_max_blob_storage_bytes'],
 ] as const
 

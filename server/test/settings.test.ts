@@ -23,9 +23,9 @@ test('changing a setting keeps the relay and Blossom server announced, and retur
   const repo = new MemoryDomainRepository()
   const settings = settingsStore(repo)
 
-  const updated = await settings.update({ maxMessageBytes: 2 * 1024 * 1024 })
+  const updated = await settings.update({ maxSentMessageBytes: 2 * 1024 * 1024 })
 
-  expect(updated).toEqual({ ...settings.current, maxMessageBytes: 2 * 1024 * 1024 })
+  expect(updated).toEqual({ ...settings.current, maxSentMessageBytes: 2 * 1024 * 1024 })
   expect(updated).not.toHaveProperty('domainRelay')
   expect(updated).not.toHaveProperty('domainBlossomServer')
   expect(repo.storedSettings.domainRelay).toBe(RELAY)
@@ -36,7 +36,8 @@ test('parses the settings an admin changes, URLs and keys normalized and once ea
   const [alice, bob] = [signer().pubkey, signer().pubkey]
   expect(
     parseSettingsChanges({
-      maxMessageBytes: 10 * 1024 * 1024,
+      maxReceivedMessageBytes: 50 * 1024 * 1024,
+      maxSentMessageBytes: 10 * 1024 * 1024,
       maxBlobStorageBytes: 50 * 1024 * 1024 * 1024,
       blossomServers: ['https://Blossom.Example.com/', 'https://blossom.example.com'],
       indexerRelays: [' wss://indexer.example.com/ '],
@@ -46,7 +47,8 @@ test('parses the settings an admin changes, URLs and keys normalized and once ea
     }),
   ).toEqual({
     changes: {
-      maxMessageBytes: 10 * 1024 * 1024,
+      maxReceivedMessageBytes: 50 * 1024 * 1024,
+      maxSentMessageBytes: 10 * 1024 * 1024,
       maxBlobStorageBytes: 50 * 1024 * 1024 * 1024,
       blossomServers: ['https://blossom.example.com'],
       indexerRelays: ['wss://indexer.example.com/'],
@@ -65,9 +67,11 @@ test('parses the settings an admin changes, URLs and keys normalized and once ea
 test.each([
   [null, 'invalid_settings'],
   [[], 'invalid_settings'],
-  [{ maxMessageBytes: 1024 }, 'invalid_max_message_bytes'],
-  [{ maxMessageBytes: 1.5 * 1024 * 1024 + 0.5 }, 'invalid_max_message_bytes'],
-  [{ maxMessageBytes: 2 * 1024 * 1024 * 1024 }, 'invalid_max_message_bytes'],
+  [{ maxReceivedMessageBytes: 1024 }, 'invalid_max_received_message_bytes'],
+  [{ maxReceivedMessageBytes: 2 * 1024 * 1024 * 1024 }, 'invalid_max_received_message_bytes'],
+  [{ maxSentMessageBytes: 1024 }, 'invalid_max_sent_message_bytes'],
+  [{ maxSentMessageBytes: 1.5 * 1024 * 1024 + 0.5 }, 'invalid_max_sent_message_bytes'],
+  [{ maxSentMessageBytes: 2 * 1024 * 1024 * 1024 }, 'invalid_max_sent_message_bytes'],
   [{ maxBlobStorageBytes: 1024 }, 'invalid_max_blob_storage_bytes'],
   [{ maxBlobStorageBytes: 2 * 1024 ** 4 }, 'invalid_max_blob_storage_bytes'],
   [{ blossomServers: ['http://blossom.example.com'] }, 'invalid_blossom_servers'],

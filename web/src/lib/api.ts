@@ -188,7 +188,9 @@ export interface BlockedKey {
 }
 
 export interface ServerSettings {
-  maxMessageBytes: number
+  maxReceivedMessageBytes: number
+  // Also the largest blob the server's Blossom server takes.
+  maxSentMessageBytes: number
   // Uploads to the server's Blossom server stop once its blobs reach this size together.
   maxBlobStorageBytes: number
   // Given to new domains for their large mail.

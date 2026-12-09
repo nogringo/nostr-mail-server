@@ -131,8 +131,10 @@ export type RequestState = Pick<MembershipRequest, 'triedFrom' | 'requestedAt'> 
 
 // What the admins change from the /admin page.
 export interface ServerSettings {
-  // Largest message received over SMTP, and largest blob read to send one.
-  maxMessageBytes: number
+  // Largest message received over SMTP.
+  maxReceivedMessageBytes: number
+  // Largest message a client hands over to send, as the blob it uploads.
+  maxSentMessageBytes: number
   // Largest size of the blobs the server holds together, past which uploads are refused.
   maxBlobStorageBytes: number
   // Given to new domains for their large mail, and used by the server key.

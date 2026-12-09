@@ -261,7 +261,7 @@ The routes of the server itself, for the admins. Any other key gets `403 not_adm
 | `GET` | `/admin/requests` | The [requests](#requests) to become a member |
 | `DELETE` | `/admin/requests/{npub or hex}` | Refuse the request: `204`, or `404 request_not_found` |
 | `DELETE` | `/admin/blocked-keys/{npub or hex}` | Unblock it: `204`, or `404 blocked_key_not_found` |
-| `PATCH` | `/admin/settings` | Body with any of the [settings](#settings), the others keep their value, and so do the quotas left out of `quotas`: returns them all as `{"settings": {...}}`, or `400` with `invalid_max_message_bytes`, `invalid_max_blob_storage_bytes`, `invalid_blossom_servers`, `invalid_indexer_relays`, `invalid_dnsbl_zones`, `invalid_request_watchers` or `invalid_quotas` |
+| `PATCH` | `/admin/settings` | Body with any of the [settings](#settings), the others keep their value, and so do the quotas left out of `quotas`: returns them all as `{"settings": {...}}`, or `400` with `invalid_max_received_message_bytes`, `invalid_max_sent_message_bytes`, `invalid_max_blob_storage_bytes`, `invalid_blossom_servers`, `invalid_indexer_relays`, `invalid_dnsbl_zones`, `invalid_request_watchers` or `invalid_quotas` |
 
 ### Blocked keys
 
@@ -273,7 +273,8 @@ What the admins change from the site, stored in Postgres and applied without a r
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `maxMessageBytes` | `26214400` (25 MiB) | Largest message accepted over SMTP, advertised with `SIZE` from the next connection, and largest blob read to send. Between 64 KiB and 1 GiB |
+| `maxReceivedMessageBytes` | `52428800` (50 MiB) | Largest message accepted over SMTP, advertised with `SIZE` from the next connection. Like Gmail's, it leaves room for 25 MB of attachments, which base64 grows by a third. Between 64 KiB and 1 GiB |
+| `maxSentMessageBytes` | `26214400` (25 MiB) | Largest blob the server's Blossom server takes, and largest one the outbox reads to send: past it, many servers would refuse the mail anyway. Between 64 KiB and 1 GiB |
 | `maxBlobStorageBytes` | `1073741824` (1 GiB) | Largest size of the [blobs](#receiving-the-blobs) the server holds together, past which uploads are refused. Between 64 KiB and 1 TiB |
 | `blossomServers` | `https://blossom.nmail.li`, `https://blossom.yakihonne.com`, `https://blossom.ditto.pub` | `https://` Blossom servers given to new domains for the large mail they receive, and used by the server's own key; connected domains keep theirs |
 | `indexerRelays` | `wss://purplepag.es/`, `wss://user.kindpag.es/`, `wss://indexer.coracle.social/` | `wss://` relays where the lists of other pubkeys (kinds 3, 10002, 10050, 10063 and 11708) are looked up, and where the domain keys publish their [lists](#lists-of-the-domain-key) |
@@ -357,7 +358,7 @@ The server also speaks SMTP on `SMTP_PORT`, where the `MX_HOST` of the connected
 | A message from a sender an address [blocks](#blocked-senders) | `250`, and the message is dropped for that address |
 | More than 50 recipients | `452 4.5.3` |
 | A 21st `RCPT TO` after 20 refused ones on the connection, as Postfix's `smtpd_hard_error_limit` | `421 4.7.0`, closed |
-| Message above [`maxMessageBytes`](#settings) | `552 5.3.4` |
+| Message above [`maxReceivedMessageBytes`](#settings) | `552 5.3.4` |
 | Message failing DMARC from a domain whose policy is `reject` | `550 5.7.1` |
 | The same, while the SPF or a DKIM lookup failed | `451 4.7.0` |
 | Message the [spam filter](#spam-filter) rejects, or wants to see again later, except to `abuse` | `550 5.7.1`, or `451 4.7.1` |
@@ -515,7 +516,7 @@ It is a private inbox server ([blob pinning](https://openspecs.uid.ovh/spec/npub
 
 | Method | Path | Action |
 |--------|------|--------|
-| `PUT` | `/upload` | BUD-02 upload, the blob as the body: `200` with its descriptor (`url`, `sha256`, `size`, `type`, `uploaded`), `401 missing_auth` or `invalid_auth`, `403 pin_refused` when a `p` tag names no domain key of this server, `400 empty_blob`, `413 blob_too_large` above [`maxMessageBytes`](#settings) and the 16-byte tag, or `507 blob_storage_full` when the blobs held would go past [`maxBlobStorageBytes`](#settings) |
+| `PUT` | `/upload` | BUD-02 upload, the blob as the body: `200` with its descriptor (`url`, `sha256`, `size`, `type`, `uploaded`), `401 missing_auth` or `invalid_auth`, `403 pin_refused` when a `p` tag names no domain key of this server, `400 empty_blob`, `413 blob_too_large` above [`maxSentMessageBytes`](#settings) and the 16-byte tag, or `507 blob_storage_full` when the blobs held would go past [`maxBlobStorageBytes`](#settings) |
 | `HEAD` | `/upload` | BUD-06: answers as the upload would, from `X-SHA-256` (else `400`) and `X-Content-Length` (else `411`), with an `upload` token naming the hash |
 | `GET`, `HEAD` | `/<sha256>`, an extension allowed | With a `get` token from a key that pins it: the blob, or `404 blob_not_found` |
 | `DELETE` | `/<sha256>`, an extension allowed | BUD-12 with a `delete` token naming the hash: removes the signer's pin, `204`, or `404 blob_not_found` when it pins none. The blob goes with its last pin, unless an email waits for it |

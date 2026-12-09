@@ -21,7 +21,7 @@ The page opens on DNS until the domain sends and receives mail, then on Addresse
 - Quotas: what the keys of the users may do.
 - Abuse: the mail sent to `abuse@` of every domain, each message shown or downloaded as `.eml`.
 - Server: the server's own DNS records (A, PTR, SPF, and the A of the relay and Blossom host), checked when the page loads and again with its button. The page opens on this tab while a record needs fixing.
-- Settings: the largest message, the blob storage, the Blossom servers given to new domains, the indexer relays and the DNS blocklists. Each one is saved on its own.
+- Settings: the largest message received and sent, the blob storage, the Blossom servers given to new domains, the indexer relays and the DNS blocklists. Each one is saved on its own.
 
 `/admin/*` is the API, so the tabs are URL fragments (`/admin#abuse`).
 

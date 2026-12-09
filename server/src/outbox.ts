@@ -313,7 +313,7 @@ export class Outbox {
     const { blob } = email.body
     const { sha256 } = blob
     const settings = this.settings.current
-    const maxBytes = settings.maxMessageBytes + AUTH_TAG_BYTES
+    const maxBytes = settings.maxSentMessageBytes + AUTH_TAG_BYTES
     const servers = [...new Set([...domain.blossomServers, ...settings.blossomServers])]
     let bytes = (await this.repo.findBlob(sha256))?.data ?? (await this.blobs.download(servers, sha256, maxBytes))
     if (!bytes) {

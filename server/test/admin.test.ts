@@ -200,7 +200,7 @@ test('an admin changes some settings, the others keep their value', async () => 
   const { app, admin } = setup()
 
   const changed = await request(app, admin, 'PATCH', '/admin/settings', {
-    maxMessageBytes: 10 * 1024 * 1024,
+    maxSentMessageBytes: 10 * 1024 * 1024,
     blossomServers: ['https://Cdn.Example.com/blossom/'],
   })
   const overview = await request(app, admin, 'GET', '/admin/domains')
@@ -209,7 +209,7 @@ test('an admin changes some settings, the others keep their value', async () => 
   expect(changed.json()).toEqual({
     settings: {
       ...testSettings,
-      maxMessageBytes: 10 * 1024 * 1024,
+      maxSentMessageBytes: 10 * 1024 * 1024,
       blossomServers: ['https://cdn.example.com/blossom'],
     },
   })
@@ -222,7 +222,7 @@ test('new indexers make every domain key publish its lists on them', async () =>
   const { repo, app, admin, network } = setup()
   const domain = await connectDomain(repo, 'example.com')
 
-  await request(app, admin, 'PATCH', '/admin/settings', { maxMessageBytes: 2 * 1024 * 1024 })
+  await request(app, admin, 'PATCH', '/admin/settings', { maxSentMessageBytes: 2 * 1024 * 1024 })
   expect(network.published).toEqual([])
 
   await request(app, admin, 'PATCH', '/admin/settings', { indexerRelays: ['wss://new.example.org'] })
@@ -239,13 +239,13 @@ test('an invalid setting answers 400 and changes nothing', async () => {
   const { repo, app, admin } = setup()
 
   const response = await request(app, admin, 'PATCH', '/admin/settings', {
-    maxMessageBytes: 2 * 1024 * 1024,
+    maxSentMessageBytes: 2 * 1024 * 1024,
     indexerRelays: ['https://relay.example.com'],
   })
 
   expect(response.statusCode).toBe(400)
   expect(response.json()).toEqual({ error: 'invalid_indexer_relays' })
-  expect(repo.storedSettings.maxMessageBytes).toBe(testSettings.maxMessageBytes)
+  expect(repo.storedSettings.maxSentMessageBytes).toBe(testSettings.maxSentMessageBytes)
 
   await app.close()
 })
@@ -253,10 +253,10 @@ test('an invalid setting answers 400 and changes nothing', async () => {
 test('only an admin changes the settings', async () => {
   const { repo, app } = setup()
 
-  const response = await request(app, signer(), 'PATCH', '/admin/settings', { maxMessageBytes: 2 * 1024 * 1024 })
+  const response = await request(app, signer(), 'PATCH', '/admin/settings', { maxSentMessageBytes: 2 * 1024 * 1024 })
 
   expect(response.statusCode).toBe(403)
-  expect(repo.storedSettings.maxMessageBytes).toBe(testSettings.maxMessageBytes)
+  expect(repo.storedSettings.maxSentMessageBytes).toBe(testSettings.maxSentMessageBytes)
 
   await app.close()
 })

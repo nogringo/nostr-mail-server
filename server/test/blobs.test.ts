@@ -36,7 +36,7 @@ class FakeTransport implements MailTransport {
 async function setup(maxBlobStorageBytes = 16 * 1024 * 1024) {
   const repo = new MemoryDomainRepository()
   const network = new FakeRelayNetwork()
-  const settings = settingsStore(repo, { maxMessageBytes: 64 * 1024, maxBlobStorageBytes })
+  const settings = settingsStore(repo, { maxSentMessageBytes: 64 * 1024, maxBlobStorageBytes })
   const transport = new FakeTransport()
   const logger = { info: () => {}, error: () => {} }
   const outbox = new Outbox(repo, network, new FakeBlobStore(), transport, settings, domainConfig.mxHost, logger)
@@ -309,7 +309,7 @@ test('a blob an email waits for stays once its last pin is removed', async () =>
   await app.close()
 })
 
-test('a blob larger than the largest message is refused', async () => {
+test('a blob larger than the largest message sent is refused, whatever the largest message received', async () => {
   const { repo, app } = await setup()
   const data = randomBytes(64 * 1024 + 17)
 
