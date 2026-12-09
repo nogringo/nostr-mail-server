@@ -466,7 +466,7 @@ const en = {
     },
     sentSize: {
       title: 'Largest message sent',
-      note: 'Mail over this size is not sent when a client hands it over. The servers of the recipients have their own limit, often around 25 MB.',
+      note: 'Mail over this size is not sent when a client hands it over. Gmail lets its users attach 25 MB, about 34 MB once encoded. The servers of the recipients have their own limit.',
       label: 'Largest message sent, in MB',
       unit: 'MB',
     },

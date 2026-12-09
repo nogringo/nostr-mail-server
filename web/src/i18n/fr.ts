@@ -481,7 +481,7 @@ const fr: Messages = {
     },
     sentSize: {
       title: 'Taille maximale des messages envoyés',
-      note: 'Les e-mails au-delà de cette taille ne sont pas envoyés quand un client les transmet. Les serveurs des destinataires ont leur propre limite, souvent autour de 25 Mo.',
+      note: 'Les e-mails au-delà de cette taille ne sont pas envoyés quand un client les transmet. Gmail laisse joindre 25 Mo, environ 34 Mo une fois encodés. Les serveurs des destinataires ont leur propre limite.',
       label: 'Taille maximale des messages envoyés, en Mo',
       unit: 'Mo',
     },

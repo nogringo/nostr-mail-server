@@ -274,7 +274,7 @@ What the admins change from the site, stored in Postgres and applied without a r
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `maxReceivedMessageBytes` | `52428800` (50 MiB) | Largest message accepted over SMTP, advertised with `SIZE` from the next connection. Like Gmail's, it leaves room for 25 MB of attachments, which base64 grows by a third. Between 64 KiB and 1 GiB |
-| `maxSentMessageBytes` | `26214400` (25 MiB) | Largest blob the server's Blossom server takes, and largest one the outbox reads to send: past it, many servers would refuse the mail anyway. Between 64 KiB and 1 GiB |
+| `maxSentMessageBytes` | `35651584` (34 MiB) | Largest blob the server's Blossom server takes, and largest one the outbox reads to send. Like Gmail's, it takes 25 MB of attachments once base64 grows them by a third. Between 64 KiB and 1 GiB |
 | `maxBlobStorageBytes` | `1073741824` (1 GiB) | Largest size of the [blobs](#receiving-the-blobs) the server holds together, past which uploads are refused. Between 64 KiB and 1 TiB |
 | `blossomServers` | `https://blossom.nmail.li`, `https://blossom.yakihonne.com`, `https://blossom.ditto.pub` | `https://` Blossom servers given to new domains for the large mail they receive, and used by the server's own key; connected domains keep theirs |
 | `indexerRelays` | `wss://purplepag.es/`, `wss://user.kindpag.es/`, `wss://indexer.coracle.social/` | `wss://` relays where the lists of other pubkeys (kinds 3, 10002, 10050, 10063 and 11708) are looked up, and where the domain keys publish their [lists](#lists-of-the-domain-key) |

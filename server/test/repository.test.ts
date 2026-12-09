@@ -93,6 +93,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '041_add_sending_attempts.sql',
       '042_add_request_watchers.sql',
       '043_split_message_size.sql',
+      '044_raise_sent_message_size.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -413,7 +414,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     const defaults = await repo.findSettings()
     expect(defaults).toEqual({
       maxReceivedMessageBytes: 50 * 1024 * 1024,
-      maxSentMessageBytes: 25 * 1024 * 1024,
+      maxSentMessageBytes: 34 * 1024 * 1024,
       maxBlobStorageBytes: 1024 * 1024 * 1024,
       blossomServers: ['https://blossom.nmail.li', 'https://blossom.yakihonne.com', 'https://blossom.ditto.pub'],
       domainRelay: null,
