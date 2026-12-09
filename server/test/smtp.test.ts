@@ -405,11 +405,16 @@ test('abuse@ of the server itself reaches the admins under the server key', asyn
   await expect(send(['bob@mx.example.org'])).rejects.toMatchObject({ code: 'EENVELOPE', responseCode: 550 })
 })
 
-test('a recipient without inbox relays is deferred with 450', async () => {
-  const { network, bob, send } = await setup()
+test('a recipient without inbox relays is deferred with 450, and the key is logged', async () => {
+  const info = vi.fn()
+  const { network, bob, send } = await setup({ logger: { info, error() {} } })
   network.inboxRelays.delete(bob.pubkey)
 
   await expect(send(['bob@example.com'])).rejects.toMatchObject({ code: 'EENVELOPE', responseCode: 450 })
+  expect(info).toHaveBeenCalledWith(
+    { session: expect.any(String), pubkeys: [bob.pubkey] },
+    'Deferred an email to keys without inbox relays',
+  )
 })
 
 test('a message to an address with several pubkeys is wrapped to each of them', async () => {

@@ -210,6 +210,8 @@ export function createSmtpServer(
     // A complaint is kept on the server anyway, and mail to several keys goes on to those that can get it.
     const unreachable = inboxes.filter((inbox) => !inbox.relays.length).length
     if (!abuse && unreachable && unreachable === targets.length) {
+      const pubkeys = targets.map((target) => target.pubkey)
+      logger.info({ session: session.id, pubkeys }, 'Deferred an email to keys without inbox relays')
       throw smtpError(450, '4.2.0 The recipient has no Nostr inbox relays yet')
     }
 
