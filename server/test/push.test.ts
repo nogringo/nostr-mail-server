@@ -113,9 +113,10 @@ test('the summary is the first From address with its decoded name, and the decod
   })
 })
 
-test('the summary leaves out a From without an address, and cuts a long subject', () => {
+test('the summary leaves out a From without an address or longer than an address can be, and cuts a long subject', () => {
   const summary = summarizeEmail(message(`From: undisclosed-recipients:;\r\nSubject: ${'x'.repeat(400)}`))
 
   expect(summary).toEqual({ subject: 'x'.repeat(300) })
   expect(summarizeEmail(message('X-Mailer: test'))).toEqual({})
+  expect(summarizeEmail(message(`From: ${'a'.repeat(64)}@${'b'.repeat(189)}.example`))).toEqual({})
 })

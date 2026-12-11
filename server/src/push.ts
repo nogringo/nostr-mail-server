@@ -8,6 +8,8 @@ import type { InboundNotifications } from './types.js'
 const TIMEOUT_MS = 5000
 // Longer than a notification shows, so that nmail-api cuts it with an ellipsis.
 const MAX_SUBJECT_CHARS = 300
+// RFC 5321 4.5.3.1.3. Also bounds what the tags add to an inline rumor.
+const MAX_ADDRESS_CHARS = 254
 
 export interface EmailSummary {
   from?: { address: string; name?: string }
@@ -59,14 +61,15 @@ export function createPushNotifier({ url, token }: InboundNotifications, logger:
   }
 }
 
-// What the notification shows: the first address of the From field, and the subject.
+// What the notification and the rumor's tags show: the first address of the From field, and the subject.
 export function summarizeEmail(message: Buffer): EmailSummary {
   const [field = ''] = fieldValues(message, 'from')
   const [from] = addressparser(Buffer.from(field, 'latin1').toString('utf8'), { flatten: true })
+  const address = from?.address && from.address.length <= MAX_ADDRESS_CHARS ? from.address : ''
   const name = from?.name && libmime.decodeWords(from.name).trim()
   const subject = decodedField(message, 'subject').trim().slice(0, MAX_SUBJECT_CHARS)
   return {
-    ...(from?.address ? { from: { address: from.address, ...(name ? { name } : {}) } } : {}),
+    ...(address ? { from: { address, ...(name ? { name } : {}) } } : {}),
     ...(subject ? { subject } : {}),
   }
 }

@@ -443,6 +443,8 @@ test('the sender gets a delivery report from the domain key for the recipients r
   expect(rumor.tags).toEqual([
     ['email-id', expect.stringMatching(/^[0-9a-f]{64}$/)],
     ['mail-from', ''],
+    ['from', 'MAILER-DAEMON@example.com'],
+    ['subject', 'Undelivered Mail Returned to Sender'],
   ])
   const report = rumor.content
   expect(report).toMatch(/^From: Mail Delivery System <MAILER-DAEMON@example\.com>\r\n/)

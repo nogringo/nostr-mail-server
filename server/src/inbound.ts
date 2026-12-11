@@ -3,7 +3,7 @@ import { wrapEvent } from 'nostr-tools/nip59'
 import type { NostrEvent } from 'nostr-tools/pure'
 import { hexToBytes } from 'nostr-tools/utils'
 import type { EncryptedBlob } from './blossom.js'
-import { NO_PUSH, type PushNotifier, summarizeEmail } from './push.js'
+import { type EmailSummary, NO_PUSH, type PushNotifier, summarizeEmail } from './push.js'
 import type { RelayNetwork } from './relays.js'
 import type { Domain } from './types.js'
 
@@ -18,6 +18,7 @@ export type EmailBody = { mime: string } | { blob: Pick<EncryptedBlob, 'sha256' 
 export interface InboundEmail {
   mailFrom: string
   emailId: string
+  summary: EmailSummary
   body: EmailBody
 }
 
@@ -28,7 +29,12 @@ export function wrapInboundEmail(email: InboundEmail, writerKey: Uint8Array, rec
   return wrapEvent(
     {
       kind: EMAIL_KIND,
-      tags: [['email-id', email.emailId], ['mail-from', email.mailFrom], ...blobTags(email.body)],
+      tags: [
+        ['email-id', email.emailId],
+        ['mail-from', email.mailFrom],
+        ...summaryTags(email.summary),
+        ...blobTags(email.body),
+      ],
       content: 'mime' in email.body ? email.body.mime : '',
     },
     writerKey,
@@ -46,12 +52,18 @@ export async function sendServerEmail(
   notify: PushNotifier = NO_PUSH,
 ): Promise<string[]> {
   const domainKey = hexToBytes(domain.bridgePrivateKey)
-  const email = { mailFrom: '', emailId: emailIdOf(message), body: { mime: message.toString('utf8') } }
+  const summary = summarizeEmail(message)
+  const email = { mailFrom: '', emailId: emailIdOf(message), summary, body: { mime: message.toString('utf8') } }
   const wrap = wrapInboundEmail(email, domainKey, recipientPubkey)
   const { relays } = await network.findInbox(recipientPubkey)
   // Before publishing, as for the mail received over SMTP.
-  if (relays.length) await notify({ recipientPubkey, relays, wrap, email: summarizeEmail(message) })
+  if (relays.length) await notify({ recipientPubkey, relays, wrap, email: summary })
   return network.publish(relays, wrap, domainKey)
+}
+
+// Nostr Mail large MIME: lets a client list the email without fetching its blob.
+function summaryTags({ from, subject }: EmailSummary): string[][] {
+  return [...(from ? [['from', from.address]] : []), ...(subject ? [['subject', subject]] : [])]
 }
 
 // Nostr Mail large MIME: an empty content and these tags point to the blob.

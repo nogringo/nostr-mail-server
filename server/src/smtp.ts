@@ -384,20 +384,20 @@ export function createSmtpServer(
     const email: InboundEmail = {
       mailFrom,
       emailId,
+      summary: summarizeEmail(message),
       body:
         text.length < MAX_INLINE_MIME_BYTES || !missing.length
           ? { mime: text.toString('utf8') }
           : { blob: await storeBlob(text, missing) },
     }
 
-    // Clients file spam away, so no phone rings for it.
-    const summary = spam ? null : summarizeEmail(message)
     const published = await Promise.all(
       missing.map(async ({ writer, pubkey, relays: inboxRelays }): Promise<[string, boolean]> => {
         const wrap = wrapInboundEmail(email, writer.key, pubkey)
         // Before publishing: nmail-api pushes once per wrap, and a relay that notifies too only says a message came.
-        if (summary && !earlier.has(pubkey))
-          await notify({ recipientPubkey: pubkey, relays: inboxRelays, wrap, email: summary })
+        // Clients file spam away, so no phone rings for it.
+        if (!spam && !earlier.has(pubkey))
+          await notify({ recipientPubkey: pubkey, relays: inboxRelays, wrap, email: email.summary })
         const accepted = await relays.publish(inboxRelays, wrap, writer.key)
         return [pubkey, accepted.length > 0]
       }),

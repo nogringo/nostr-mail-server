@@ -125,9 +125,11 @@ test('a message to a declared address is gift wrapped to its pubkey and publishe
   expect(rumor.tags).toEqual([
     ['email-id', expect.stringMatching(/^[0-9a-f]{64}$/)],
     ['mail-from', 'alice@sender.example'],
+    ['from', 'alice@sender.example'],
+    ['subject', 'Hello'],
   ])
   expect(rumor.content).toMatch(
-    /^Return-Path: <alice@sender\.example>\r\nReceived-SPF: [\s\S]+?\r\nAuthentication-Results: mx\.example\.org;[\s\S]+?\r\nReceived: from .+\r\n\tby mx\.example\.org with ESMTP id \w+;\r\n\t.+ \+0000\r\n/,
+    /^Return-Path: <alice@sender\.example>\r\nReceived-SPF:[\s\S]+?\r\nAuthentication-Results: mx\.example\.org;[\s\S]+?\r\nReceived: from .+\r\n\tby mx\.example\.org with ESMTP id \w+;\r\n\t.+ \+0000\r\n/,
   )
   expect(rumor.content.endsWith(MESSAGE)).toBe(true)
 })
@@ -722,10 +724,10 @@ test('a database failure defers the recipient with 451', async () => {
   await expect(send(['bob@example.com'])).rejects.toMatchObject({ code: 'EENVELOPE', responseCode: 451 })
 })
 
-test('a message above the inline limit is stored on Blossom and referenced from the rumor', async () => {
+test('a message above the inline limit is stored on Blossom and referenced from the rumor, with its From and subject', async () => {
   const { network, blobs, domain, bob, send } = await setup()
   network.blossomServers.set(bob.pubkey, ['https://blossom.bob.example', DOMAIN_SERVER])
-  const raw = largeMessage(MAX_INLINE_MIME_BYTES)
+  const raw = largeMessage(MAX_INLINE_MIME_BYTES).replace('alice@sender.example>', 'alice@header.example>')
 
   await send(['bob@example.com'], raw)
 
@@ -742,7 +744,10 @@ test('a message above the inline limit is stored on Blossom and referenced from 
 
   const { rumor } = openWrap(network.published[0].event, bob.sk)
   expect(rumor.content).toBe('')
-  expect(rumor.tags.slice(2)).toEqual([
+  expect(rumor.tags.slice(1)).toEqual([
+    ['mail-from', 'alice@sender.example'],
+    ['from', 'alice@header.example'],
+    ['subject', 'Hello'],
     ['x', blob.sha256],
     ['encryption-algorithm', 'aes-gcm'],
     ['decryption-key', blob.key],
@@ -1092,13 +1097,14 @@ test('mail marked as spam, or dropped, notifies nobody', async () => {
   const network = new FakeRelayNetwork()
   const push = pushes(network)
   const filter = spamFilter({ Suspicious: 'spam' })
-  const { repo, send } = await setup({ network, spamCheck: filter.check, notify: push.notify })
+  const { repo, bob, send } = await setup({ network, spamCheck: filter.check, notify: push.notify })
 
   await send(['bob@example.com'], withSubject('Suspicious'))
   await repo.blockSender('example.com', 'bob', 'sender.example')
   await send(['bob@example.com'])
 
   expect(network.published).toHaveLength(1)
+  expect(openWrap(network.published[0].event, bob.sk).rumor.tags).toContainEqual(['subject', 'Suspicious'])
   expect(push.notices).toEqual([])
 })
 
