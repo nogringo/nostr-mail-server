@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { byteSize, shortNpub, timeAgo } from '../src/lib/format'
+import { byteSize, findKeys, npubOf, shortNpub, timeAgo } from '../src/lib/format'
 
 test('shortens an npub to its start and end', () => {
   expect(shortNpub('npub1qy3qv9jtu7yfm0qnzv9x3n4v6pk0a8xfd7rm6ts2s0l4nx5ewjrq5p8f2k')).toBe('npub1qy3qv...8f2k')
@@ -27,4 +27,16 @@ test('writes the size of a message', () => {
   expect(byteSize(48_000, 'en')).toBe('47 kB')
   expect(byteSize(25 * 1024 * 1024, 'en')).toBe('25 MB')
   expect(byteSize(48_000, 'fr')).toBe('47 ko')
+})
+
+test('finds the keys by part of their npub or hex, whatever the case', () => {
+  const alice = { pubkey: 'a'.repeat(64) }
+  const bob = { pubkey: 'b'.repeat(64) }
+  const keys = [alice, bob]
+
+  expect(findKeys(keys, '  ')).toEqual(keys)
+  expect(findKeys(keys, 'AAAA')).toEqual([alice])
+  expect(findKeys(keys, ` ${npubOf(bob.pubkey).slice(5, 20)} `)).toEqual([bob])
+  expect(findKeys(keys, npubOf(alice.pubkey))).toEqual([alice])
+  expect(findKeys(keys, 'npub1zzz')).toEqual([])
 })

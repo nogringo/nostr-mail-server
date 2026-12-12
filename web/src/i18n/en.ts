@@ -415,6 +415,12 @@ const en = {
     submitting: 'Adding',
   },
 
+  keySearch: {
+    label: 'Search for a key',
+    notFound: 'No key matches this search.',
+    more: (n: number) => `${count(n, 'more key')} to find through the search.`,
+  },
+
   blockedKeys: {
     note: 'A blocked key sends no mail and creates no address. The addresses it has still receive.',
     empty: 'No key is blocked.',

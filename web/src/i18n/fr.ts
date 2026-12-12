@@ -429,6 +429,12 @@ const fr: Messages = {
     submitting: 'Ajout',
   },
 
+  keySearch: {
+    label: 'Chercher une clé',
+    notFound: 'Aucune clé ne correspond à cette recherche.',
+    more: (n: number) => `${count(n, 'autre clé', 'autres clés')} à trouver par la recherche.`,
+  },
+
   blockedKeys: {
     note: "Une clé bloquée n'envoie aucun e-mail et ne crée aucune adresse. Les adresses qu'elle a reçoivent toujours.",
     empty: "Aucune clé n'est bloquée.",

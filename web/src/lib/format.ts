@@ -9,6 +9,12 @@ export function shortNpub(npub: string): string {
   return `${npub.slice(0, 10)}...${npub.slice(-4)}`
 }
 
+// Keeps the keys whose npub or hex holds the query.
+export function findKeys<T extends { pubkey: string }>(keys: T[], query: string): T[] {
+  const needle = query.trim().toLowerCase()
+  return needle ? keys.filter(({ pubkey }) => pubkey.includes(needle) || npubOf(pubkey).includes(needle)) : keys
+}
+
 const UNITS = [
   ['day', 86_400],
   ['hour', 3_600],

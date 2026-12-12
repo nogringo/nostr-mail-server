@@ -4,6 +4,7 @@ import type { AdminMember, BlockedKey } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { npubOf, shortNpub, timeAgo } from '../lib/format'
 import KeyForm from './KeyForm'
+import KeySearch, { useKeySearch } from './KeySearch'
 import { Button, CopyButton, ErrorText } from './ui'
 
 interface Props {
@@ -17,28 +18,33 @@ interface Props {
 
 // The newest first, as the ones to keep an eye on.
 export default function Members({ members, blockedKeys, onAdd, onBlock, onBlockBranch }: Props) {
-  const t = useMessages().members
+  const { members: t, keySearch: searchText } = useMessages()
   const blocked = new Set(blockedKeys.map(({ pubkey }) => pubkey))
+  const search = useKeySearch(members.toReversed())
 
   return (
     <>
       <p className="max-w-xl text-muted text-sm">{t.note}</p>
-      {members.length === 0 ? (
-        <p className="mt-3 text-sm">{t.empty}</p>
-      ) : (
-        <ul className="mt-3 divide-y divide-rule rounded-lg border border-rule bg-surface">
-          {members.toReversed().map((member) => (
-            <MemberRow
-              key={member.pubkey}
-              member={member}
-              blocked={blocked.has(member.pubkey)}
-              onBlock={() => onBlock(member.pubkey)}
-              onBlockBranch={() => onBlockBranch(member.pubkey)}
-            />
-          ))}
-        </ul>
-      )}
       <KeyForm id="member-key" label={t.newKey} submit={t.submit} submitting={t.submitting} onSubmit={onAdd} />
+      <div className="mt-6 space-y-3">
+        {search.searchable && <KeySearch id="member-search" query={search.query} onChange={search.setQuery} />}
+        {members.length === 0 && <p className="text-sm">{t.empty}</p>}
+        {members.length > 0 && search.shown.length === 0 && <p className="text-sm">{searchText.notFound}</p>}
+        {search.shown.length > 0 && (
+          <ul className="divide-y divide-rule rounded-lg border border-rule bg-surface">
+            {search.shown.map((member) => (
+              <MemberRow
+                key={member.pubkey}
+                member={member}
+                blocked={blocked.has(member.pubkey)}
+                onBlock={() => onBlock(member.pubkey)}
+                onBlockBranch={() => onBlockBranch(member.pubkey)}
+              />
+            ))}
+          </ul>
+        )}
+        {search.hidden > 0 && <p className="text-muted text-sm">{searchText.more(search.hidden)}</p>}
+      </div>
     </>
   )
 }
