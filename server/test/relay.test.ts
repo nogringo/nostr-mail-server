@@ -1,3 +1,5 @@
+import { once } from 'node:events'
+import { type AddressInfo, connect } from 'node:net'
 import { finalizeEvent, type NostrEvent } from 'nostr-tools/pure'
 import { expect, test, vi } from 'vitest'
 import type { WebSocket } from 'ws'
@@ -180,4 +182,30 @@ test('a plain GET or HEAD on the relay finds nothing', async () => {
   expect((await app.inject({ method: 'GET', url: '/' })).statusCode).toBe(404)
   expect((await app.inject({ method: 'HEAD', url: '/' })).statusCode).toBe(404)
   await app.close()
+})
+
+test('a client that went away does not keep the server from stopping', async () => {
+  const { app, socket } = await setup()
+  socket.terminate()
+  await app.listen({ port: 0, host: '127.0.0.1' })
+  const gone = connect((app.server.address() as AddressInfo).port, '127.0.0.1')
+  gone.on('error', () => {})
+  gone.write(
+    [
+      'GET / HTTP/1.1',
+      'Host: localhost',
+      'Connection: Upgrade',
+      'Upgrade: websocket',
+      'Sec-WebSocket-Version: 13',
+      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+      '\r\n',
+    ].join('\r\n'),
+  )
+  const [answer] = await once(gone, 'data')
+  expect(String(answer)).toContain('101 Switching Protocols')
+
+  const start = Date.now()
+  await app.close()
+
+  expect(Date.now() - start).toBeLessThan(3000)
 })

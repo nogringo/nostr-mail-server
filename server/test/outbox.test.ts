@@ -379,6 +379,26 @@ test('stopping waits for the emails being sent, and starts no other', async () =
   expect(transport.sent).toHaveLength(3)
 })
 
+test('an outbox that stops waits 30 seconds at most for a mail server that drags on', async () => {
+  const { transport, outbox, alice, domain } = await setup()
+  const held = holdSlow(transport)
+  await outbox.receive(outboundWrap(alice, domain.bridgePubkey, { rcptTo: ['bob@slow.example'] }), domain.bridgePubkey)
+  await vi.waitFor(() => expect(held).toHaveLength(1))
+
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  try {
+    const stopped = vi.fn()
+    const stopping = outbox.stop().then(stopped)
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(stopped).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1000)
+    await stopping
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test('an email whose outcome cannot be written down is not sent again at once', async () => {
   const { repo, transport, alice, domain, receive } = await setup()
   vi.spyOn(repo, 'recordOutcomes').mockRejectedValue(new Error('The database is down'))

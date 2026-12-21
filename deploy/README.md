@@ -29,7 +29,7 @@ cp .env.example .env    # set SITE_HOST, PUBLIC_IPV4, POSTGRES_PASSWORD and ADMI
 sudo docker compose up -d --build
 ```
 
-`ADMIN_PUBKEYS` lists the npubs of the admins, who sign in at `https://SITE_HOST/admin`. Only they connect domains, and each of them manages every domain of the server. They also receive the mail sent to `abuse@` and `postmaster@` on every domain. Everyone else gets addresses: those an admin gives them, and those they create on the domains an admin opens to everyone. Caddy gets the certificate when it starts. To update, copy the new code and run `sudo docker compose up -d --build` again. Logs: `sudo docker compose logs -f server`.
+`ADMIN_PUBKEYS` lists the npubs of the admins, who sign in at `https://SITE_HOST/admin`. Only they connect domains, and each of them manages every domain of the server. They also receive the mail sent to `abuse@` and `postmaster@` on every domain. Everyone else gets addresses: those an admin gives them, and those they create on the domains an admin opens to everyone. Caddy gets the certificate when it starts. To update, copy the new code and run `sudo docker compose up -d --build` again. The old server finishes the emails it is sending first and still takes mail meanwhile, so stopping it can take up to 45 seconds. Logs: `sudo docker compose logs -f server`.
 
 The SMTP server waits for that certificate: on a first start it restarts until Caddy has it, which takes a few seconds once the A record resolves.
 

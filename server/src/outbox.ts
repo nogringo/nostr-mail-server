@@ -45,6 +45,7 @@ const KEEP_MS = 7 * 24 * 3600_000
 const UNCLAIMED_BLOB_MS = 24 * 3600_000
 // A refusal waits no longer for the profile of the sender, then goes in English. The lookup goes on for the next one.
 const LANGUAGE_WAIT_MS = 2000
+const STOP_MS = 30_000
 
 // The wrap is not taken for now: the client sends it again later.
 export class RateLimited extends Refusal {}
@@ -87,10 +88,12 @@ export class Outbox {
     void this.tick()
   }
 
+  // Waits a while for the emails being sent: one cut off before its outcome is written down may go out twice.
   async stop(): Promise<void> {
     clearInterval(this.timer)
     this.stopped = true
-    await this.deliverDue()
+    const timeout = new Promise<void>((resolve) => setTimeout(resolve, STOP_MS).unref())
+    await Promise.race([this.deliverDue(), timeout])
   }
 
   async tick(): Promise<void> {

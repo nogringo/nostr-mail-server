@@ -19,6 +19,8 @@ services:
   server:
     build: ../server
     restart: unless-stopped
+    # The server takes up to 45 seconds to finish what it is doing.
+    stop_grace_period: 1m
     depends_on:
       postgres:
         condition: service_healthy

@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises'
 import { buildApp } from './app.js'
 import { blossom } from './blossom.js'
 import { loadConfig } from './config.js'
@@ -18,6 +19,9 @@ import { SettingsStore } from './settings.js'
 import { createSmtpServer } from './smtp.js'
 import { createRspamdCheck, NO_SPAM_CHECK } from './spam.js'
 import { readTls, reloadTls } from './tls.js'
+
+// Longer than the SMTP server takes. Past it, a slow upload for instance is cut off.
+const CLOSE_TIMEOUT_MS = 15_000
 
 const config = loadConfig()
 const migrations = await migrate(config.databaseUrl)
@@ -83,11 +87,13 @@ if (await settings.announce(config.relayUrl, config.blossomUrl)) {
   )
 }
 
+// Has to fit in the stop_grace_period of deploy/compose.yml, past which Docker kills the server.
 const shutdown = async () => {
   tlsReload?.stop()
+  // First, as mail still comes in meanwhile.
   await outbox.stop()
-  await new Promise<void>((resolve) => smtp.close(resolve))
-  await app.close()
+  const closed = Promise.all([new Promise<void>((resolve) => smtp.close(resolve)), app.close()])
+  await Promise.race([closed, setTimeout(CLOSE_TIMEOUT_MS)])
   await repo.close()
   relays.close()
 }

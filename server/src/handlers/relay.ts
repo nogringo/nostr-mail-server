@@ -5,8 +5,13 @@ import { asNostrEvent, findTagValue } from '../nostr.js'
 import { checkWrapDate, GIFT_WRAP_KIND, type Outbox } from '../outbox.js'
 import type { DomainRepository } from '../types.js'
 
-// Clients move mail over 32 KB to Blossom, so a wrap stays well under this.
-const MAX_MESSAGE_BYTES = 256 * 1024
+// Apart from the call, as @types/ws does not know closeTimeout.
+const SOCKET_OPTIONS = {
+  // Clients move mail over 32 KB to Blossom, so a wrap stays well under this.
+  maxPayload: 256 * 1024,
+  // A client that went away never answers the close, and the server waits for it to stop.
+  closeTimeout: 1000,
+}
 
 type Reply = ['OK', string, boolean, string] | ['CLOSED', string, string] | ['NOTICE', string]
 
@@ -25,7 +30,7 @@ export function registerRelayRoutes(
   repo: DomainRepository,
   outbox: Pick<Outbox, 'receive'>,
 ): void {
-  app.register(websocket, { options: { maxPayload: MAX_MESSAGE_BYTES } })
+  app.register(websocket, { options: SOCKET_OPTIONS })
   app.register(async (instance) => {
     // Fastify's own HEAD route would call the handler without a socket.
     instance.get('/', { websocket: true, exposeHeadRoute: false }, (socket, request) => {

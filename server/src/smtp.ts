@@ -39,6 +39,8 @@ const MAX_REFUSED_RECIPIENTS = 20
 // RFC 5321 4.5.3.2.7: a server waits 5 minutes for the next command. The timer
 // also runs while a message is delivered after DATA, uploads included.
 const SOCKET_TIMEOUT_MS = 5 * 60 * 1000
+// How long the server that stops waits for the messages it is receiving. The senders of the others try again.
+const CLOSE_TIMEOUT_MS = 10_000
 // The From and Subject an abuse report is listed with on the site.
 const MAX_LISTED_CHARS = 300
 // Rspamd's own field, which clients file mail by: one the sender wrote is dropped once the filter checked.
@@ -478,6 +480,7 @@ export function createSmtpServer(
     disabledCommands: tls ? ['AUTH'] : ['AUTH', 'STARTTLS'],
     ...tls,
     socketTimeout: SOCKET_TIMEOUT_MS,
+    closeTimeout: CLOSE_TIMEOUT_MS,
     logger: false,
     // The server reads its size limit on EHLO, MAIL FROM and DATA: a new limit applies from the next connection.
     onConnect: (session, callback) => {

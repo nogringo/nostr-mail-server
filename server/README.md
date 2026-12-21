@@ -529,7 +529,7 @@ A pin does not keep a blob longer. A blob is kept while an email in it waits: th
 
 ### Delivery
 
-An accepted wrap is queued in Postgres, the wrap itself and the key of its sender kept until every recipient has an outcome. Ten emails are sent at once, three of them from the same key at most, so that a mail server that drags on only holds back the mail of those who write to it. Delivery then:
+An accepted wrap is queued in Postgres, the wrap itself and the key of its sender kept until every recipient has an outcome. Ten emails are sent at once, three of them from the same key at most, so that a mail server that drags on only holds back the mail of those who write to it. A server that stops finishes the emails it is sending, for 30 seconds at most, and starts no other. Delivery then:
 
 1. Reads the MIME: the rumor's `content`, or for a large email the Blossom blob its tags point to, [uploaded to the server](#receiving-the-blobs), else looked for on the domain's servers and the default ones, then on the sender's kind 10063, checked against its hash. The blob is decrypted with its `encryption-algorithm` (`aes-gcm`), `decryption-key` and `decryption-nonce` tags, or read as it is when the rumor has none of them, as a public email may leave its blob in the clear.
 2. Checks the `From` field: one address, which belongs to the sender like `mail-from`. DMARC aligns it with the DKIM signature, so it cannot name anyone else. Otherwise every recipient fails.

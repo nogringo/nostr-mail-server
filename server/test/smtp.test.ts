@@ -1237,3 +1237,21 @@ async function converse(port: number, commands: string[]): Promise<string[]> {
 function fail(): never {
   throw new Error('No wrap was published to this recipient')
 }
+
+test('a server that stops lets a client that says nothing go after 10 seconds', async () => {
+  const { server, port } = await setup()
+  const socket = connect(port, '127.0.0.1')
+  const read = replyReader(socket)
+  expect(await read()).toContain('220 ')
+
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  try {
+    const closed = new Promise<void>((resolve) => server.close(resolve))
+    await vi.advanceTimersByTimeAsync(10_000)
+    await closed
+  } finally {
+    vi.useRealTimers()
+  }
+
+  expect(await read()).toContain('421 ')
+})
