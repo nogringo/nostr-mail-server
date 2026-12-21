@@ -47,6 +47,22 @@ export function registerAddressRoutes(
     return error && { status: 429, error }
   }
 
+  // Counts the address the key creates, unless it may not create one now or its name was taken meanwhile.
+  function createWithinQuotas(
+    pubkey: string,
+    ip: string,
+    create: () => Promise<Address | null>,
+  ): Promise<{ address: Address | null } | { status: number; error: string }> {
+    return quotas.createInTurn(async () => {
+      const refusal = await refuseCreation(pubkey, ip)
+      if (refusal) return refusal
+
+      const address = await create()
+      if (address) await quotas.recordAddress(pubkey, ip)
+      return { address }
+    })
+  }
+
   // Null after sending why the caller does not manage the addresses of the domain.
   async function findAdminDomain(request: DomainRequest, reply: FastifyReply): Promise<Domain | null> {
     if (authenticateAdmin(request, reply, admins) === null) return null
@@ -118,15 +134,13 @@ export function registerAddressRoutes(
     if (!existing && (await repo.isDeletedAddress(domain.domain, localPart))) {
       return reply.code(409).send({ error: 'address_deleted' })
     }
-    const refusal = existing ? null : await refuseCreation(pubkey, request.ip)
-    if (refusal) return reply.code(refusal.status).send({ error: refusal.error })
 
     const input = { domain: domain.domain, localPart, createdBy: pubkey, ...targets, ...settings }
-    const address = isAdmin ? await repo.putAddress(input) : await repo.putCreatedAddress(input)
-    if (!address) return reply.code(409).send({ error: 'address_taken' })
-
-    if (!existing) await quotas.recordAddress(pubkey, request.ip)
-    return reply.code(existing ? 200 : 201).send({ address: presentAddress(address) })
+    const put = () => (isAdmin ? repo.putAddress(input) : repo.putCreatedAddress(input))
+    const result = existing ? { address: await put() } : await createWithinQuotas(pubkey, request.ip, put)
+    if ('error' in result) return reply.code(result.status).send({ error: result.error })
+    if (!result.address) return reply.code(409).send({ error: 'address_taken' })
+    return reply.code(existing ? 200 : 201).send({ address: presentAddress(result.address) })
   })
 
   app.post('/domains/:domain/addresses', async (request: DomainRequest, reply) => {
@@ -143,20 +157,18 @@ export function registerAddressRoutes(
     const settings = parseSettings(request.body)
     if ('error' in settings) return reply.code(400).send(settings)
 
-    const refusal = await refuseCreation(pubkey, request.ip)
-    if (refusal) return reply.code(refusal.status).send({ error: refusal.error })
-
-    const address = await repo.putCreatedAddress({
-      domain: domain.domain,
-      localPart: await freeLocalPart(repo, domain.domain),
-      createdBy: pubkey,
-      ...targets,
-      ...settings,
-    })
-    if (!address) throw new Error('A free random name was taken')
-
-    await quotas.recordAddress(pubkey, request.ip)
-    return reply.code(201).send({ address: presentAddress(address) })
+    const result = await createWithinQuotas(pubkey, request.ip, async () =>
+      repo.putCreatedAddress({
+        domain: domain.domain,
+        localPart: await freeLocalPart(repo, domain.domain),
+        createdBy: pubkey,
+        ...targets,
+        ...settings,
+      }),
+    )
+    if ('error' in result) return reply.code(result.status).send({ error: result.error })
+    if (!result.address) throw new Error('A free random name was taken')
+    return reply.code(201).send({ address: presentAddress(result.address) })
   })
 
   app.put('/domains/:domain/addresses/:localPart/blocked-senders/:sender', async (request: SenderRequest, reply) => {

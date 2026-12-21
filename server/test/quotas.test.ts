@@ -55,6 +55,16 @@ test('a key creates so many addresses an hour, deleted ones included, and an adm
   expect(later.statusCode).toBe(201)
 })
 
+test('addresses created together stay within the quota of the key', async () => {
+  const { repo, app, alice } = await setup({ addressesPerHour: 2 })
+
+  const responses = await Promise.all(Array.from({ length: 20 }, (_, i) => put(app, alice, `name${i}`)))
+
+  expect(responses.filter((response) => response.statusCode === 201)).toHaveLength(2)
+  expect(responses.filter((response) => response.statusCode === 429)).toHaveLength(18)
+  expect(await repo.listAddresses('example.com')).toHaveLength(2)
+})
+
 test('a key creates no name shorter than the minimum, but manages the one it has, and an admin gives any', async () => {
   const { repo, app, admin, alice } = await setup({ minNameLength: 6 })
   await repo.putAddress({
@@ -100,6 +110,22 @@ test('the catch-all of a domain creates so many addresses an hour, even for an a
   expect(await target('example.com')).toBeNull()
   expect(await target('other.example')).toBe(pubkey)
   expect((await repo.listAddresses('example.com')).map(({ localPart }) => localPart)).toEqual(['one'])
+})
+
+test('addresses caught together stay within the quota of the domain', async () => {
+  const { repo, admin } = await setup()
+  const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, addressesPerHour: 2 } })
+  const quotas = new QuotaKeeper(repo, settings, [admin.pubkey])
+  const { pubkey } = admin
+
+  const caught = await Promise.all(
+    Array.from({ length: 20 }, (_, i) =>
+      catchAddress(repo, quotas, { domain: 'example.com', localPart: `name${i}`, pubkey }),
+    ),
+  )
+
+  expect(caught.filter(Boolean)).toHaveLength(2)
+  expect(await repo.listAddresses('example.com')).toHaveLength(2)
 })
 
 test('a key sends to so many recipients a day, and an admin to any number', async () => {
@@ -149,6 +175,17 @@ test('every key but the admins creates so many addresses an hour from one IP add
   } finally {
     vi.useRealTimers()
   }
+})
+
+test('addresses created together stay within the quota of the IP address', async () => {
+  const { app } = await setup({ addressesPerIpPerHour: 2 })
+
+  const responses = await Promise.all(
+    Array.from({ length: 20 }, () => request(app, signer(), 'POST', '/domains/example.com/addresses')),
+  )
+
+  expect(responses.filter((response) => response.statusCode === 201)).toHaveLength(2)
+  expect(responses.filter((response) => response.statusCode === 429)).toHaveLength(18)
 })
 
 test('a client reaching the server directly cannot name another IP address', async () => {

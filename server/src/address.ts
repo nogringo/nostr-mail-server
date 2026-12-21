@@ -124,11 +124,13 @@ export async function catchAddress(
   quotas: QuotaKeeper,
   { domain, localPart, pubkey }: { domain: string; localPart: string; pubkey: string },
 ): Promise<boolean> {
-  if (await quotas.refusesCaughtAddress(domain)) return false
-  if (!(await repo.createCatchAllAddress(domain, localPart, pubkey))) return false
+  return quotas.createInTurn(async () => {
+    if (await quotas.refusesCaughtAddress(domain)) return false
+    if (!(await repo.createCatchAllAddress(domain, localPart, pubkey))) return false
 
-  await quotas.recordCaughtAddress(domain)
-  return true
+    await quotas.recordCaughtAddress(domain)
+    return true
+  })
 }
 
 // An address mail is relayed to: a dot-atom local part (RFC 5322 3.2.3) kept as

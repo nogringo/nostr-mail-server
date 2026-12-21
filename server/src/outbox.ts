@@ -23,6 +23,7 @@ import { NO_PUSH, type PushNotifier } from './push.js'
 import { QuotaKeeper } from './quotas.js'
 import type { RelayNetwork } from './relays.js'
 import type { SettingsStore } from './settings.js'
+import { inTurn } from './turn.js'
 import type { Domain, DomainRepository, OutboundMessage, RecipientOutcome } from './types.js'
 
 export const GIFT_WRAP_KIND = 1059
@@ -365,16 +366,6 @@ export class Outbox {
       [...byDomain].map(([domain, group]) => this.transport.deliver(domain, mailFrom, group, message)),
     )
     return new Map(results.flatMap((result) => [...result]))
-  }
-}
-
-// Runs the work it is given one at a time, whether the one before failed or not.
-function inTurn(): (work: () => Promise<void>) => Promise<void> {
-  let last = Promise.resolve()
-  return (work) => {
-    const result = last.then(work)
-    last = result.catch(() => {})
-    return result
   }
 }
 

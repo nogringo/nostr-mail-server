@@ -1,5 +1,6 @@
 import { isIP } from 'node:net'
 import type { SettingsStore } from './settings.js'
+import { inTurn } from './turn.js'
 import type { DomainRepository, PeriodQuota, QuotaName, Quotas } from './types.js'
 
 const HOUR_MS = 3600_000
@@ -32,6 +33,8 @@ export type AddressRefusal = 'address_rate_quota' | 'address_ip_quota'
 
 // Applies the server's quotas to every key but the admins', and to the catch-all of every domain.
 export class QuotaKeeper {
+  // Checks, creates and records one address at a time, or several created together would each fit in what is left.
+  readonly createInTurn = inTurn()
   private prunedAt = 0
   private readonly ipCreations = new IpCounter()
   private readonly ipRecipients = new IpCounter()
