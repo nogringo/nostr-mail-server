@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:24-alpine AS build
+# The site is the same everywhere: it is built once, not under emulation.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -15,3 +16,4 @@ FROM caddy:2-alpine
 RUN chown -R 10001:10001 /data /config
 USER 10001:10001
 COPY --from=build /app/dist /srv
+COPY Caddyfile /etc/caddy/Caddyfile

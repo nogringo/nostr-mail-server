@@ -18,8 +18,8 @@ SimpleLogin for Nostr: an email address for your npub. Create addresses for your
 | Path | What |
 |------|------|
 | [`server/`](server/) | The API, SMTP and relay (TypeScript, Fastify, Postgres), [documented here](server/README.md) |
-| [`web/`](web/) | The website (Astro, React, Tailwind) |
-| [`deploy/`](deploy/) | Docker Compose and Caddy for one machine, [with the steps](deploy/README.md) |
+| [`web/`](web/) | The website (Astro, React, Tailwind) and the Caddy that serves it |
+| [`deploy/`](deploy/) | Docker Compose for one machine, [with the steps](deploy/README.md) |
 
 ## How mail flows
 
@@ -42,7 +42,7 @@ The server is a bridge between SMTP and Nostr, so it reads the mail that goes th
 
 ## Development
 
-Each package has its own `npm` scripts: `check` (Biome), `typecheck`, `test` and `build`. The [CI](.github/workflows/ci.yml) runs them on every push and pull request, the server's repository tests against a real Postgres. See [`server/README.md`](server/README.md#development) to run the server locally.
+Each package has its own `npm` scripts: `check` (Biome), `typecheck`, `test` and `build`. The [CI](.github/workflows/ci.yml) runs them on every push and pull request, the server's repository tests against a real Postgres, and publishes the images the deployment runs on every push to `main`. See [`server/README.md`](server/README.md#development) to run the server locally.
 
 ## License
 

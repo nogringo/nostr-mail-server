@@ -1,3 +1,5 @@
+# Alone in a directory with its .env, this file runs the published images. In a clone of the repository,
+# `docker compose up -d --build` builds them from the sources instead.
 name: nostr-mail-server
 
 services:
@@ -17,6 +19,7 @@ services:
       - postgres:/var/lib/postgresql
 
   server:
+    image: ghcr.io/nogringo/nostr-mail-server:latest
     build: ../server
     restart: unless-stopped
     # The server takes up to 45 seconds to finish what it is doing.
@@ -49,13 +52,13 @@ services:
       - resolver
 
   rspamd:
-    image: rspamd/rspamd:4.3.1
+    image: ghcr.io/nogringo/nostr-mail-server-rspamd:latest
+    build: ./rspamd
     restart: unless-stopped
     depends_on:
       - redis
       - unbound
     volumes:
-      - ./rspamd:/etc/rspamd/local.d:ro
       - rspamd-data:/var/lib/rspamd
     networks:
       - default
@@ -74,16 +77,16 @@ services:
       - redis
 
   unbound:
-    image: alpinelinux/unbound:latest
+    image: ghcr.io/nogringo/nostr-mail-server-unbound:latest
+    build: ./unbound
     restart: unless-stopped
-    volumes:
-      - ./unbound.conf:/etc/unbound/unbound.conf:ro
     networks:
       resolver:
         # Rspamd and the server name their resolver by address.
         ipv4_address: 192.0.2.254
 
   web:
+    image: ghcr.io/nogringo/nostr-mail-server-web:latest
     build: ../web
     restart: unless-stopped
     environment:
@@ -93,7 +96,6 @@ services:
       - "443:443"
       - "443:443/udp"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
 

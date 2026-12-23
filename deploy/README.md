@@ -21,21 +21,41 @@ The connected domains point their A record at `PUBLIC_IPV4`, this machine. For a
 ## Setup
 
 1. Point an A record for `SITE_HOST` at the machine, and `nostr.SITE_HOST` too, with an A record or a CNAME to `SITE_HOST`. Open ports 25, 80 and 443. Outbound port 25 has to be open too.
-2. Copy the repository to the machine, then:
+2. On the machine, download [`compose.yml`](compose.yml) and [`.env.example`](.env.example):
 
 ```sh
-cd deploy
-cp .env.example .env    # set SITE_HOST, PUBLIC_IPV4, POSTGRES_PASSWORD and ADMIN_PUBKEYS
-sudo docker compose up -d --build
+mkdir nostr-mail-server && cd nostr-mail-server
+curl -fLO https://raw.githubusercontent.com/nogringo/nostr-mail-server/main/deploy/compose.yml
+curl -fL -o .env https://raw.githubusercontent.com/nogringo/nostr-mail-server/main/deploy/.env.example
 ```
 
-`ADMIN_PUBKEYS` lists the npubs of the admins, who sign in at `https://SITE_HOST/admin`. Only they connect domains, and each of them manages every domain of the server. They also receive the mail sent to `abuse@` and `postmaster@` on every domain. Everyone else gets addresses: those an admin gives them, and those they create on the domains an admin opens to everyone. Caddy gets the certificate when it starts. To update, copy the new code and run `sudo docker compose up -d --build` again. The old server finishes the emails it is sending first and still takes mail meanwhile, so stopping it can take up to 45 seconds. Logs: `sudo docker compose logs -f server`.
+3. Set `SITE_HOST`, `PUBLIC_IPV4`, `POSTGRES_PASSWORD` and `ADMIN_PUBKEYS` in `.env`, then start everything:
+
+```sh
+sudo docker compose up -d
+```
+
+`ADMIN_PUBKEYS` lists the npubs of the admins, who sign in at `https://SITE_HOST/admin`. Only they connect domains, and each of them manages every domain of the server. They also receive the mail sent to `abuse@` and `postmaster@` on every domain. Everyone else gets addresses: those an admin gives them, and those they create on the domains an admin opens to everyone. Caddy gets the certificate when it starts. Logs: `sudo docker compose logs -f server`.
 
 The SMTP server waits for that certificate: on a first start it restarts until Caddy has it, which takes a few seconds once the A record resolves.
 
+## Updating
+
+The [CI](../.github/workflows/ci.yml) publishes the images of `server`, `web`, `rspamd` and `unbound` on every push to `main`, for amd64 and arm64. `compose.yml` changes with them, so download it again too, and keep your own changes in `compose.override.yml`:
+
+```sh
+curl -fLO https://raw.githubusercontent.com/nogringo/nostr-mail-server/main/deploy/compose.yml
+sudo docker compose pull
+sudo docker compose up -d
+```
+
+The old server finishes the emails it is sending first and still takes mail meanwhile, so stopping it can take up to 45 seconds.
+
+To run your own code, clone the repository and work from `deploy/`, where `sudo docker compose up -d --build` builds the four images from the sources. The files this page places next to `compose.yml` then go there.
+
 ## Next to other services
 
-Caddy takes ports 80 and 443, so on a machine that serves other sites, it serves them too. Two things only that machine holds, which git ignores: `deploy/sites/`, whose `.caddy` files are added to the [Caddyfile](Caddyfile), and `deploy/compose.override.yml`, which Compose reads along with `compose.yml`. It gives Caddy those files and the Docker network of the other services:
+Caddy takes ports 80 and 443, so on a machine that serves other sites, it serves them too. Two things only that machine holds go next to `compose.yml`: `sites/`, whose `.caddy` files are added to the [Caddyfile](../web/Caddyfile), and `compose.override.yml`, which Compose reads along with `compose.yml`. It gives Caddy those files and the Docker network of the other services:
 
 ```yaml
 services:
@@ -70,7 +90,7 @@ Caddy reads a changed file after `sudo docker compose up -d --force-recreate --n
 
 ## Spam
 
-`server` hands every message it receives to `rspamd`, which scores it with its default rules: `server` refuses what Rspamd rejects and marks as spam what it flags. While `rspamd` is down, mail goes through unchecked. `redis` keeps what Rspamd needs between messages. Greylisting answers `451` to a new sender of a message that scores as suspicious, and lets it through when the sender retries after five minutes, remembering it a day. Bayes learns as spam the mail Rspamd rejects and as ham the mail scoring below zero, and scores mail once it learned 200 of each. The neural network, on by default with Redis, trains on the rule results of the messages, never their content. Redis is capped at 256 MB, saved to its volume, and reachable from `rspamd` alone. Rspamd sets no rate limit by default. `rspamd/` holds its settings: no log line per message and no scan history, every message scanned whatever the size limit set on the admin page, Redis and Bayes learning, and Unbound as its resolver.
+`server` hands every message it receives to `rspamd`, which scores it with its default rules: `server` refuses what Rspamd rejects and marks as spam what it flags. While `rspamd` is down, mail goes through unchecked. `redis` keeps what Rspamd needs between messages. Greylisting answers `451` to a new sender of a message that scores as suspicious, and lets it through when the sender retries after five minutes, remembering it a day. Bayes learns as spam the mail Rspamd rejects and as ham the mail scoring below zero, and scores mail once it learned 200 of each. The neural network, on by default with Redis, trains on the rule results of the messages, never their content. Redis is capped at 256 MB, saved to its volume, and reachable from `rspamd` alone. Rspamd sets no rate limit by default. [`rspamd/`](rspamd/) holds the settings its image carries: no log line per message and no scan history, every message scanned whatever the size limit set on the admin page, Redis and Bayes learning, and Unbound as its resolver.
 
 DNS blocklists refuse the queries of public resolvers, the ones Docker would forward to otherwise, so `unbound` resolves from this machine, on its own network at `192.0.2.254`. `server` uses it too, for its record checks and the [blocklists](../server/README.md#blocklists) set on the admin page, with Docker's resolver behind it while `unbound` does not answer. Spamhaus, which Rspamd queries by default, is free for non-commercial use only: a paid service takes a [DQS key](https://github.com/spamhaus/rspamd-dqs).
 
@@ -101,10 +121,16 @@ age-keygen -pq=false -o backup-key.txt
 ssh-keygen -t ed25519 -N '' -C nostr-mail-backup -f ~/.ssh/nostr-mail-backup
 ```
 
-3. On the mail server, run `sudo apt install age`, set `BACKUP_RECIPIENT` in `.env` to the public key of step 1 (`age1...`), and add the SSH public key of step 2 to `~/.ssh/authorized_keys`, held to [`backup.sh`](backup.sh). The user needs `sudo` without a password:
+3. On the mail server, run `sudo apt install age`, set `BACKUP_RECIPIENT` in `.env` to the public key of step 1 (`age1...`), and download [`backup.sh`](backup.sh) next to `compose.yml`:
+
+```sh
+curl -fLO https://raw.githubusercontent.com/nogringo/nostr-mail-server/main/deploy/backup.sh && chmod +x backup.sh
+```
+
+Then add the SSH public key of step 2 to `~/.ssh/authorized_keys`, held to this script. The user needs `sudo` without a password:
 
 ```
-restrict,command="/home/ubuntu/nostr-mail-server/deploy/backup.sh" ssh-ed25519 AAAA... nostr-mail-backup
+restrict,command="/home/ubuntu/nostr-mail-server/backup.sh" ssh-ed25519 AAAA... nostr-mail-backup
 ```
 
 4. On the backup machine, connect once by hand to accept the host key of the mail server, then run the script every day with `crontab -e`:
@@ -123,7 +149,7 @@ To restore, start Postgres alone on the machine (`sudo docker compose up -d --wa
 
 ```sh
 age -d -i backup-key.txt nostrmail-<date>.dump.age | ssh ubuntu@mail.example.com \
-  'cd nostr-mail-server/deploy && sudo docker compose exec -T postgres pg_restore -U nostrmail -d nostrmail --clean --if-exists --single-transaction'
+  'cd nostr-mail-server && sudo docker compose exec -T postgres pg_restore -U nostrmail -d nostrmail --clean --if-exists --single-transaction'
 ```
 
 It replaces the database or, if anything fails, changes nothing. `sudo docker compose up -d` then starts the rest, and applies the migrations the backup lacks.
@@ -133,7 +159,7 @@ It replaces the database or, if anything fails, changes nothing. `sudo docker co
 A domain that [nmail-api](https://github.com/nogringo/nmail-api) serves moves here with its accounts:
 
 1. Connect the domain on the admin page, and open it to everyone, so that every npub keeps receiving there. Its DNS records can wait.
-2. Export its accounts from the database of nmail-api, on its machine, with the user its `DATABASE_URL` names:
+2. Export its accounts from the database of nmail-api with [`nmail-api-export.sql`](nmail-api-export.sql), on its machine, with the user its `DATABASE_URL` names:
 
 ```sh
 sudo docker exec -i <postgres container> psql -U <user> -d nmail -At -v domain=example.com < nmail-api-export.sql > accounts.json
