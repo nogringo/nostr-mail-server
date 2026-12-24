@@ -1,4 +1,4 @@
-import Fastify, { type FastifyError, type FastifyRequest } from 'fastify'
+import Fastify, { type FastifyError } from 'fastify'
 import { type AllowlistReader, fetchAllowlist } from './allowlist.js'
 import { registerAbuseRoutes } from './handlers/abuse.js'
 import { registerAccountRoutes } from './handlers/account.js'
@@ -9,6 +9,7 @@ import { registerCertificateRoutes } from './handlers/certificates.js'
 import { registerDomainRoutes } from './handlers/domains.js'
 import { registerMemberRoutes } from './handlers/members.js'
 import { registerNip05Routes } from './handlers/nip05.js'
+import { LOG_OPTIONS } from './logs.js'
 import { fetchNip05 } from './nip05.js'
 import { NO_PUSH, type PushNotifier } from './push.js'
 import { QuotaKeeper } from './quotas.js'
@@ -41,8 +42,7 @@ export function buildApp(
   } = {},
 ) {
   const app = Fastify({
-    // No client IP address in the logs, which would keep a history of who used the server.
-    logger: logger && { serializers: { req: ({ method, url, host }: FastifyRequest) => ({ method, url, host }) } },
+    logger: logger && LOG_OPTIONS,
     trustProxy: TRUSTED_PROXIES,
   })
 
