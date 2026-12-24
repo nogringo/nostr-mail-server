@@ -40,9 +40,8 @@ export default function Dashboard({ signer }: { signer: Signer }) {
   // The addresses an admin gave a key send without it being a member.
   const onlyReceives =
     account &&
-    !account.admin &&
+    !account.sends &&
     !account.blocked &&
-    !account.membership &&
     (account.sharedDomains.length > 0 || account.addresses.length > 0 || account.request !== null)
 
   return (

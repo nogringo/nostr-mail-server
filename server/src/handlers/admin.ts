@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { AllowlistReader } from '../allowlist.js'
 import { listsTargets, publishEveryDomainLists } from '../lists.js'
 import { branchLookup, rankRequests } from '../members.js'
 import { parsePubkey } from '../nostr.js'
@@ -25,7 +26,14 @@ export function registerAdminRoutes(
     dns,
     relays,
     settings,
-  }: { config: ApiConfig; dns: DnsLookup; relays: RelayNetwork; settings: SettingsStore },
+    readAllowlist,
+  }: {
+    config: ApiConfig
+    dns: DnsLookup
+    relays: RelayNetwork
+    settings: SettingsStore
+    readAllowlist: AllowlistReader
+  },
 ): void {
   const admins = config.adminPubkeys
 
@@ -85,7 +93,8 @@ export function registerAdminRoutes(
     return reply.code(204).send()
   })
 
-  // Takes any of the settings; the others keep their value.
+  // Takes any of the settings; the others keep their value. An allowlist is read first, so that a wrong URL changes
+  // nothing.
   app.patch('/admin/settings', async (request: SettingsRequest, reply) => {
     const admin = authenticateAdmin(request, reply, admins)
     if (admin === null) return reply
@@ -93,8 +102,13 @@ export function registerAdminRoutes(
     const parsed = parseSettingsChanges(request.body)
     if ('error' in parsed) return reply.code(400).send({ error: parsed.error })
 
+    const { allowlistUrl } = parsed.changes
+    const listedKeys = allowlistUrl ? await readAllowlist(allowlistUrl).catch(() => null) : []
+    if (!listedKeys) return reply.code(400).send({ error: 'unreadable_allowlist' })
+
     const before = settings.current
     const after = await settings.update(parsed.changes)
+    if (allowlistUrl) await repo.replaceListedKeys(allowlistUrl, listedKeys)
     request.log.info({ changes: parsed.changes, admin }, 'Changed the settings of the server')
 
     if (!sameUrls(before.indexerRelays, after.indexerRelays)) {

@@ -39,6 +39,7 @@ test('a key sees the shared domains, the addresses it created and its quotas', a
   expect(response.json()).toEqual({
     admin: false,
     blocked: false,
+    sends: false,
     membership: null,
     request: null,
     sharedDomains: ['example.com'],
@@ -76,6 +77,22 @@ test('an admin manages every address that delivers to it, whoever created it, wi
 
   expect(account).toMatchObject({ admin: true, givenAddresses: [], quotas: NO_QUOTAS })
   expect(names(account.addresses)).toEqual(['team@example.com'])
+
+  await app.close()
+})
+
+test('an admin, a member and a key of the allowlist see that they send, until they are blocked', async () => {
+  const { repo, app, admin, alice } = await setup()
+  const bob = signer()
+  await repo.addMember(alice.pubkey, admin.pubkey, null)
+  repo.listedKeys.add(bob.pubkey)
+  const account = async (key: typeof alice) => (await request(app, key, 'GET', '/account')).json()
+
+  expect(await account(admin)).toMatchObject({ sends: true })
+  expect(await account(alice)).toMatchObject({ sends: true, membership: { invited: [] } })
+  expect(await account(bob)).toMatchObject({ sends: true, membership: null })
+  await repo.blockKey(bob.pubkey)
+  expect(await account(bob)).toMatchObject({ sends: false, blocked: true })
 
   await app.close()
 })

@@ -14,13 +14,22 @@ import {
   testSettings,
 } from './helpers.js'
 
+const LIST_URL = 'https://lists.example.com/keys.txt'
+
 function setup() {
   const repo = new MemoryDomainRepository()
   const admin = signer()
   const dns = new FakeDns()
   const network = new FakeRelayNetwork()
-  const app = buildApp(repo, { ...apiConfig, adminPubkeys: [admin.pubkey] }, dns, network, settingsStore(repo))
-  return { repo, app, admin, dns, network }
+  const lists = new Map<string, string[]>()
+  const readAllowlist = async (url: string) => {
+    const pubkeys = lists.get(url)
+    if (!pubkeys) throw new Error('HTTP 404')
+    return pubkeys
+  }
+  const config = { ...apiConfig, adminPubkeys: [admin.pubkey] }
+  const app = buildApp(repo, config, dns, network, settingsStore(repo), { readAllowlist })
+  return { repo, app, admin, dns, network, lists }
 }
 
 test('GET /admin/domains lists every domain with its records and its address count', async () => {
@@ -246,6 +255,43 @@ test('an invalid setting answers 400 and changes nothing', async () => {
   expect(response.statusCode).toBe(400)
   expect(response.json()).toEqual({ error: 'invalid_indexer_relays' })
   expect(repo.storedSettings.maxSentMessageBytes).toBe(testSettings.maxSentMessageBytes)
+
+  await app.close()
+})
+
+test('the keys of an allowlist count as soon as an admin sets it, until it is turned off', async () => {
+  const { repo, app, admin, lists } = setup()
+  const alice = signer().pubkey
+  lists.set(LIST_URL, [alice])
+
+  const set = await request(app, admin, 'PATCH', '/admin/settings', { allowlistUrl: LIST_URL })
+  expect(set.json().settings).toEqual({ ...testSettings, allowlistUrl: LIST_URL })
+  expect(await repo.isListedKey(alice)).toBe(true)
+
+  await request(app, admin, 'PATCH', '/admin/settings', { maxSentMessageBytes: 2 * 1024 * 1024 })
+  expect(await repo.isListedKey(alice)).toBe(true)
+
+  const off = await request(app, admin, 'PATCH', '/admin/settings', { allowlistUrl: null })
+  expect(off.json().settings.allowlistUrl).toBeNull()
+  expect(await repo.isListedKey(alice)).toBe(false)
+
+  await app.close()
+})
+
+test('an allowlist that cannot be read answers 400 and changes nothing', async () => {
+  const { repo, app, admin, lists } = setup()
+  const alice = signer().pubkey
+  lists.set(LIST_URL, [alice])
+  await request(app, admin, 'PATCH', '/admin/settings', { allowlistUrl: LIST_URL })
+
+  const response = await request(app, admin, 'PATCH', '/admin/settings', {
+    allowlistUrl: 'https://lists.example.com/gone.txt',
+    maxSentMessageBytes: 2 * 1024 * 1024,
+  })
+
+  expect([response.statusCode, response.json()]).toEqual([400, { error: 'unreadable_allowlist' }])
+  expect(repo.storedSettings).toMatchObject({ ...testSettings, allowlistUrl: LIST_URL })
+  expect(await repo.isListedKey(alice)).toBe(true)
 
   await app.close()
 })

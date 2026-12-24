@@ -5,6 +5,7 @@ import { findNpubPubkey, normalizeRecipient, parseEmailAddress } from './address
 import type { EncryptedBlob } from './blossom.js'
 import { EMAIL_KIND } from './inbound.js'
 import { MESSAGES, type Phrase } from './language.js'
+import { isVouchedFor } from './members.js'
 import { fieldValues } from './mime.js'
 import { decodeKeyLocalPart, findTagValue } from './nostr.js'
 import { sendsMail } from './records.js'
@@ -20,7 +21,7 @@ export class Refusal extends Error {
   }
 }
 
-// The sender writes from its own address, and would send if it were a member.
+// The sender writes from its own address, and would send if somebody vouched for it.
 export class NotMember extends Refusal {
   constructor(
     text: Phrase,
@@ -110,8 +111,7 @@ export async function checkAuthor(
 }
 
 // A sender writes from the addresses that deliver to its key, private and disabled ones included: those an admin gave
-// it, and, for a member or an admin, those it created and its npub address, where it has one. A new key costs nothing,
-// so one nobody vouches for only receives.
+// it, and, for a key somebody vouches for, those it created and its npub address, where it has one.
 async function checkAddress(
   repo: DomainRepository,
   domain: Domain,
@@ -126,7 +126,7 @@ async function checkAddress(
     if (isNpub || stored?.pubkeys.includes(pubkey)) {
       // Only an admin creates addresses for another key, and picks the key of a catch-all.
       const given = stored && (stored.createdBy !== pubkey || domain.catchAllPubkey === pubkey)
-      if (given || admins.includes(pubkey) || (await repo.findMember(pubkey))) return
+      if (given || (await isVouchedFor(repo, admins, pubkey))) return
       throw new NotMember((t) => t.refusals.notMember(address), pubkey, `${parsed.localPart}@${parsed.domain}`)
     }
     if (decodeKeyLocalPart(parsed.localPart) === pubkey) {

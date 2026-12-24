@@ -145,6 +145,8 @@ export interface ServerSettings {
   dnsblZones: string[]
   // Told about each membership request besides the admins.
   requestWatchers: string[]
+  // Where the list of keys that send without being members is read, or null for none.
+  allowlistUrl: string | null
   quotas: Quotas
 }
 
@@ -318,11 +320,17 @@ export interface DomainRepository {
   addAttempt(pubkey: string, triedFrom: string): Promise<boolean>
   // Drops the message, and keeps the key from writing another. Returns whether its request was waiting.
   refuseRequest(pubkey: string): Promise<boolean>
+  // Whether the allowlist names the key. An admin who refused its request, even one it made again since, has the last
+  // word: the list is no use to it then.
+  isListedKey(pubkey: string): Promise<boolean>
+  // Takes these keys as those of the allowlist, unless the admins chose another one meanwhile.
+  replaceListedKeys(allowlistUrl: string, pubkeys: string[]): Promise<void>
   addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void>
   // What the subject used of the quota since then.
   countQuotaUsage(quota: PeriodQuota, subject: string, since: Date): Promise<number>
   pruneQuotaUsage(before: Date): Promise<number>
   findSettings(): Promise<StoredSettings>
+  // Another allowlist drops the keys of the one before.
   updateSettings(settings: StoredSettings): Promise<void>
   listAddresses(domain: string): Promise<Address[]>
   findAddress(domain: string, localPart: string): Promise<Address | null>

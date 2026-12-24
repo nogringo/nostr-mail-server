@@ -404,7 +404,7 @@ const it: Messages = {
   },
 
   members: {
-    note: 'Un membro invia email dal suo indirizzo npub e dagli indirizzi che crea, e invita altre persone entro le quote. Le altre chiavi inviano solo dagli indirizzi che assegni loro. Un membro bloccato torna membro quando sblocchi la sua chiave.',
+    note: "Un membro invia email dal suo indirizzo npub e dagli indirizzi che crea, e invita altre persone entro le quote. Le altre chiavi inviano solo dagli indirizzi che assegni loro, tranne quelle dell'elenco scelto nelle impostazioni. Un membro bloccato torna membro quando sblocchi la sua chiave.",
     empty: 'Ancora nessun membro.',
     invitedBy: (npub: string, when: string) => `Invitato da ${npub} ${when}`,
     broughtIn: (n: number) => `Ha fatto entrare ${count(n, 'membro', 'membri')}`,
@@ -502,6 +502,10 @@ const it: Messages = {
       title: 'Chiavi avvisate delle richieste di adesione',
       note: "Gli amministratori ricevono un'email, e una notifica in Nmail, per ogni richiesta di diventare membro. Aggiungi gli npub di altre chiavi per avvisare anche loro, dieci al massimo: vedono l'npub, un indirizzo e il messaggio della chiave che chiede, e non diventano amministratori. Lascia vuoto per avvisare solo gli amministratori.",
     },
+    allowlist: {
+      title: 'Elenco di chiavi autorizzate',
+      note: "Le chiavi di questo elenco inviano email come i membri, senza invito, ma non invitano nessuno. Inserisci l'indirizzo https:// di un file di testo con un npub o una chiave pubblica esadecimale per riga. Il server lo legge quando salvi, poi ogni ora, e conserva l'ultima copia quando non ci riesce. Una chiave che blocchi, o di cui hai rifiutato la richiesta, non invia. Lascia vuoto per non usare nessun elenco.",
+    },
     onePerLine: (title: string) => `${title}, uno per riga`,
   },
 
@@ -548,6 +552,9 @@ const it: Messages = {
       invalid_indexer_relays: 'Inserisci almeno una URL wss:// di un relay pubblico, una per riga.',
       invalid_dnsbl_zones: 'Inserisci al massimo cinque nomi di zona, come zen.spamhaus.org, uno per riga.',
       invalid_request_watchers: 'Inserisci al massimo dieci npub o chiavi pubbliche esadecimali, uno per riga.',
+      invalid_allowlist_url: "Inserisci l'indirizzo https:// di un file pubblico.",
+      unreadable_allowlist:
+        'Nessuna chiave trovata a questo indirizzo. Deve essere un file di testo con un npub o una chiave pubblica esadecimale per riga.',
       invalid_quotas: 'Inserisci numeri interi, oppure lascia vuoto un campo.',
       address_rate_quota: "Hai creato tutti gli indirizzi che questo server permette in un'ora. Riprova più tardi.",
       address_ip_quota:

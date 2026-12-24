@@ -71,6 +71,7 @@ export const testSettings: ServerSettings = {
   indexerRelays: ['wss://indexer.example.org/'],
   dnsblZones: [],
   requestWatchers: [],
+  allowlistUrl: null,
   quotas: NO_QUOTAS,
 }
 
@@ -117,6 +118,9 @@ export class MemoryDomainRepository implements DomainRepository {
     string,
     Pick<MembershipRequest, 'message' | 'triedFrom' | 'requestedAt'> & { refused: boolean }
   >()
+  // Those whose request was ever refused.
+  readonly refusedKeys = new Set<string>()
+  listedKeys = new Set<string>()
   quotaUsage: { quota: PeriodQuota; subject: string; amount: number; usedAt: Date }[] = []
   storedSettings: StoredSettings = {
     ...testSettings,
@@ -303,7 +307,18 @@ export class MemoryDomainRepository implements DomainRepository {
     if (!request || request.refused) return false
 
     this.requests.set(pubkey, { ...request, message: request.message === null ? null : '', refused: true })
+    this.refusedKeys.add(pubkey)
     return true
+  }
+
+  async isListedKey(pubkey: string): Promise<boolean> {
+    this.assertAvailable()
+    return this.listedKeys.has(pubkey) && !this.refusedKeys.has(pubkey)
+  }
+
+  async replaceListedKeys(allowlistUrl: string, pubkeys: string[]): Promise<void> {
+    this.assertAvailable()
+    if (this.storedSettings.allowlistUrl === allowlistUrl) this.listedKeys = new Set(pubkeys)
   }
 
   async addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void> {
@@ -333,6 +348,7 @@ export class MemoryDomainRepository implements DomainRepository {
 
   async updateSettings(settings: StoredSettings): Promise<void> {
     this.assertAvailable()
+    if (settings.allowlistUrl !== this.storedSettings.allowlistUrl) this.listedKeys.clear()
     this.storedSettings = settings
   }
 

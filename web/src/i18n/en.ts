@@ -392,7 +392,7 @@ const en = {
   },
 
   members: {
-    note: 'A member sends mail from its npub address and the addresses it creates, and invites others within the quotas. The other keys only send from the addresses you give them. A blocked member comes back once you unblock its key.',
+    note: 'A member sends mail from its npub address and the addresses it creates, and invites others within the quotas. The other keys only send from the addresses you give them, except those of the list chosen in the settings. A blocked member comes back once you unblock its key.',
     empty: 'No member yet.',
     invitedBy: (npub: string, when: string) => `Invited by ${npub} ${when}`,
     broughtIn: (n: number) => `Brought in ${count(n, 'member')}`,
@@ -486,6 +486,10 @@ const en = {
       title: 'Keys told about membership requests',
       note: 'The admins get an email, and a notification in Nmail, about each request to become a member. Add the npubs of other keys to tell them too, ten at most: they see the npub, an address and the message of the key that asks, and do not become admins. Leave it empty to tell the admins only.',
     },
+    allowlist: {
+      title: 'Allowlist',
+      note: 'The keys on this list send mail like members do, without an invitation, but invite nobody. Enter the https:// address of a text file with one npub or hex key per line. The server reads it when you save, then every hour, and keeps its last copy when it cannot. A key you block, or whose request you refused, does not send. Leave it empty to use no list.',
+    },
     onePerLine: (title: string) => `${title}, one per line`,
   },
 
@@ -531,6 +535,9 @@ const en = {
       invalid_indexer_relays: 'Enter at least one wss:// URL of a public relay, one per line.',
       invalid_dnsbl_zones: 'Enter at most five zone names, like zen.spamhaus.org, one per line.',
       invalid_request_watchers: 'Enter at most ten npubs or hex public keys, one per line.',
+      invalid_allowlist_url: 'Enter the https:// address of a public file.',
+      unreadable_allowlist:
+        'No key was found at this address. It must be a text file with one npub or hex key per line.',
       invalid_quotas: 'Enter whole numbers, or leave a field empty.',
       address_rate_quota: 'You created as many addresses as this server allows in an hour. Try again later.',
       address_ip_quota:

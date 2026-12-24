@@ -404,7 +404,7 @@ const ptBR: Messages = {
   },
 
   members: {
-    note: 'Um membro envia e-mails do seu endereço npub e dos endereços que cria, e convida outras pessoas dentro das cotas. As outras chaves só enviam a partir dos endereços que você der a elas. Um membro bloqueado volta assim que você desbloquear a chave dele.',
+    note: 'Um membro envia e-mails do seu endereço npub e dos endereços que cria, e convida outras pessoas dentro das cotas. As outras chaves só enviam a partir dos endereços que você der a elas, exceto as da lista escolhida nas configurações. Um membro bloqueado volta assim que você desbloquear a chave dele.',
     empty: 'Nenhum membro ainda.',
     invitedBy: (npub: string, when: string) => `Convidado por ${npub} ${when}`,
     broughtIn: (n: number) => `Trouxe ${count(n, 'membro', 'membros')}`,
@@ -502,6 +502,10 @@ const ptBR: Messages = {
       title: 'Chaves avisadas das solicitações de adesão',
       note: 'Os administradores recebem um e-mail, e uma notificação no Nmail, a cada solicitação para se tornar membro. Adicione os npubs de outras chaves para avisá-las também, dez no máximo: elas veem o npub, um endereço e a mensagem da chave que faz a solicitação, mas não ganham acesso de administrador. Deixe vazio para avisar só os administradores.',
     },
+    allowlist: {
+      title: 'Lista de chaves autorizadas',
+      note: 'As chaves desta lista enviam e-mails como os membros, sem convite, mas não convidam ninguém. Digite o endereço https:// de um arquivo de texto com um npub ou uma chave pública hex por linha. O servidor lê o arquivo ao salvar e depois a cada hora, e mantém a última cópia quando não consegue. Uma chave que você bloqueia, ou cuja solicitação você recusou, não envia. Deixe vazio para não usar nenhuma lista.',
+    },
     onePerLine: (title: string) => `${title}, um por linha`,
   },
 
@@ -549,6 +553,9 @@ const ptBR: Messages = {
       invalid_indexer_relays: 'Digite pelo menos uma URL wss:// de um relay público, uma por linha.',
       invalid_dnsbl_zones: 'Digite no máximo cinco nomes de zona, como zen.spamhaus.org, um por linha.',
       invalid_request_watchers: 'Digite no máximo dez npubs ou chaves públicas hex, um por linha.',
+      invalid_allowlist_url: 'Digite o endereço https:// de um arquivo público.',
+      unreadable_allowlist:
+        'Nenhuma chave encontrada neste endereço. Precisa ser um arquivo de texto com um npub ou uma chave pública hex por linha.',
       invalid_quotas: 'Digite números inteiros, ou deixe um campo vazio.',
       address_rate_quota:
         'Você já criou o máximo de endereços que este servidor permite em uma hora. Tente novamente mais tarde.',

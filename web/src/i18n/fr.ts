@@ -403,7 +403,7 @@ const fr: Messages = {
   },
 
   members: {
-    note: "Un membre envoie des e-mails depuis son adresse npub et les adresses qu'il crée, et invite d'autres personnes dans la limite des quotas. Les autres clés n'envoient que depuis les adresses que vous leur donnez. Un membre bloqué retrouve ses droits une fois sa clé débloquée.",
+    note: "Un membre envoie des e-mails depuis son adresse npub et les adresses qu'il crée, et invite d'autres personnes dans la limite des quotas. Les autres clés n'envoient que depuis les adresses que vous leur donnez, sauf celles de la liste choisie dans les paramètres. Un membre bloqué retrouve ses droits une fois sa clé débloquée.",
     empty: "Aucun membre pour l'instant.",
     invitedBy: (npub: string, when: string) => `Invité par ${npub} ${when}`,
     broughtIn: (n: number) => `A fait entrer ${count(n, 'membre', 'membres')}`,
@@ -501,6 +501,10 @@ const fr: Messages = {
       title: "Clés prévenues des demandes d'adhésion",
       note: "Les admins reçoivent un e-mail, et une notification dans Nmail, pour chaque demande à devenir membre. Ajoutez les npubs d'autres clés pour les prévenir aussi, dix au plus : elles voient le npub, une adresse et le message de la clé qui demande, sans devenir admins. Laissez vide pour ne prévenir que les admins.",
     },
+    allowlist: {
+      title: 'Liste de clés autorisées',
+      note: "Les clés de cette liste envoient des e-mails comme les membres, sans invitation, mais n'invitent personne. Saisissez l'adresse https:// d'un fichier texte avec une clé par ligne, npub ou hexadécimale. Le serveur le lit à l'enregistrement, puis toutes les heures, et garde sa dernière copie quand il n'y arrive pas. Une clé que vous bloquez, ou dont vous avez refusé la demande, n'envoie pas. Laissez vide pour n'utiliser aucune liste.",
+    },
     onePerLine: (title: string) => `${title}, un par ligne`,
   },
 
@@ -556,6 +560,9 @@ const fr: Messages = {
       invalid_indexer_relays: "Saisissez au moins une URL wss:// d'un relais public, une par ligne.",
       invalid_dnsbl_zones: 'Saisissez au plus cinq noms de zone, comme zen.spamhaus.org, un par ligne.',
       invalid_request_watchers: 'Saisissez au plus dix npubs ou clés publiques hexadécimales, un par ligne.',
+      invalid_allowlist_url: "Saisissez l'adresse https:// d'un fichier public.",
+      unreadable_allowlist:
+        'Aucune clé trouvée à cette adresse. Il faut un fichier texte avec une clé par ligne, npub ou hexadécimale.',
       no_extension: 'Aucune extension Nostr trouvée dans ce navigateur.',
       invalid_bunker: 'Saisissez un lien bunker://, le nom@domaine de votre bunker, un nsec ou un ncryptsec.',
       bunker_timeout: "Votre bunker n'a pas répondu à temps.",

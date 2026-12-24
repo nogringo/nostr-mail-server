@@ -1,3 +1,4 @@
+import { normalizeAllowlistUrl } from './allowlist.js'
 import { normalizeBlossomUrl } from './blossom.js'
 import { normalizeHostname } from './domain.js'
 import { normalizeRelayUrl, parsePubkey } from './nostr.js'
@@ -94,6 +95,12 @@ export function parseSettingsChanges(body: unknown): { changes: SettingsChanges 
     const watchers = parseWatchers(input.requestWatchers)
     if (!watchers) return { error: 'invalid_request_watchers' }
     changes.requestWatchers = watchers
+  }
+  if ('allowlistUrl' in input) {
+    const { allowlistUrl } = input
+    const url = typeof allowlistUrl === 'string' ? normalizeAllowlistUrl(allowlistUrl) : null
+    if (!url && allowlistUrl !== null) return { error: 'invalid_allowlist_url' }
+    changes.allowlistUrl = url
   }
   if ('quotas' in input) {
     const quotas = parseQuotas(input.quotas)

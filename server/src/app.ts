@@ -1,4 +1,5 @@
 import Fastify, { type FastifyError, type FastifyRequest } from 'fastify'
+import { type AllowlistReader, fetchAllowlist } from './allowlist.js'
 import { registerAbuseRoutes } from './handlers/abuse.js'
 import { registerAccountRoutes } from './handlers/account.js'
 import { registerAddressRoutes } from './handlers/addresses.js'
@@ -30,7 +31,14 @@ export function buildApp(
     nip05Lookup = fetchNip05,
     quotas = new QuotaKeeper(repo, settings, config.adminPubkeys),
     notify = NO_PUSH,
-  }: { logger?: boolean; nip05Lookup?: Nip05Lookup; quotas?: QuotaKeeper; notify?: PushNotifier } = {},
+    readAllowlist = fetchAllowlist,
+  }: {
+    logger?: boolean
+    nip05Lookup?: Nip05Lookup
+    quotas?: QuotaKeeper
+    notify?: PushNotifier
+    readAllowlist?: AllowlistReader
+  } = {},
 ) {
   const app = Fastify({
     // No client IP address in the logs, which would keep a history of who used the server.
@@ -54,7 +62,7 @@ export function buildApp(
   registerMemberRoutes(app, repo, { admins, mxHost, quotas, relays, settings, notify })
   registerNip05Routes(app, repo)
   registerCertificateRoutes(app, repo)
-  registerAdminRoutes(app, repo, { config, dns, relays, settings })
+  registerAdminRoutes(app, repo, { config, dns, relays, settings, readAllowlist })
   registerAbuseRoutes(app, repo, config.adminPubkeys)
 
   return app

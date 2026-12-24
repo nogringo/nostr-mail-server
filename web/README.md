@@ -2,7 +2,7 @@
 
 `/` is the home page: what the service does and how it works, rendered at build time. The other pages ask for a Nostr key first.
 
-`/dashboard` is for everyone: the addresses that deliver to the key. It creates addresses on the domains open to everyone and manages them, lists those an admin gave the key, and shows the limits of the server. A key that is no member sees that the addresses it creates and its npub address only receive, with its npub to send to a member and a form to ask the admins, and a member invites others there. On a server without any open domain, a key without addresses sees that the server is private, with its npub to send to the admin.
+`/dashboard` is for everyone: the addresses that deliver to the key. It creates addresses on the domains open to everyone and manages them, lists those an admin gave the key, and shows the limits of the server. A key that is neither a member nor on the server's allowlist sees that the addresses it creates and its npub address only receive, with its npub to send to a member and a form to ask the admins, and a member invites others there. On a server without any open domain, a key without addresses sees that the server is private, with its npub to send to the admin.
 
 The other pages are for the keys of the server's `ADMIN_PUBKEYS`. `/connect` connects a new domain and opens its page. `/domain?name=<domain>` is the page of one domain, in tabs:
 
@@ -21,7 +21,7 @@ The page opens on DNS until the domain sends and receives mail, then on Addresse
 - Quotas: what the keys of the users may do.
 - Abuse: the mail sent to `abuse@` of every domain, each message shown or downloaded as `.eml`.
 - Server: the server's own DNS records (A, PTR, SPF, and the A of the relay and Blossom host), checked when the page loads and again with its button. The page opens on this tab while a record needs fixing.
-- Settings: the largest message received and sent, the blob storage, the Blossom servers given to new domains, the indexer relays and the DNS blocklists. Each one is saved on its own.
+- Settings: the largest message received and sent, the blob storage, the Blossom servers given to new domains, the indexer relays, the DNS blocklists, the keys told about membership requests and the allowlist. Each one is saved on its own.
 
 `/admin/*` is the API, so the tabs are URL fragments (`/admin#abuse`).
 

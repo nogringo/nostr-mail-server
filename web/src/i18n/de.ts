@@ -405,7 +405,7 @@ const de: Messages = {
   },
 
   members: {
-    note: 'Ein Mitglied sendet E-Mails von seiner npub-Adresse und den Adressen, die es erstellt, und lädt im Rahmen der Kontingente andere ein. Die übrigen Schlüssel senden nur von den Adressen, die du ihnen gibst. Ein blockiertes Mitglied ist wieder Mitglied, sobald du seinen Schlüssel entsperrst.',
+    note: 'Ein Mitglied sendet E-Mails von seiner npub-Adresse und den Adressen, die es erstellt, und lädt im Rahmen der Kontingente andere ein. Die übrigen Schlüssel senden nur von den Adressen, die du ihnen gibst, außer denen auf der Liste aus den Einstellungen. Ein blockiertes Mitglied ist wieder Mitglied, sobald du seinen Schlüssel entsperrst.',
     empty: 'Noch kein Mitglied.',
     invitedBy: (npub: string, when: string) => `${capitalize(when)} von ${npub} eingeladen`,
     broughtIn: (n: number) => `Hat ${count(n, 'Mitglied', 'Mitglieder')} dazugeholt`,
@@ -503,6 +503,10 @@ const de: Messages = {
       title: 'Schlüssel, die von Mitgliedsanträgen erfahren',
       note: 'Die Admins bekommen zu jedem Antrag auf Mitgliedschaft eine E-Mail und eine Benachrichtigung in Nmail. Füge die npubs anderer Schlüssel hinzu, um sie ebenfalls zu informieren, höchstens zehn: Sie sehen den npub, eine Adresse und die Nachricht des Schlüssels, der den Antrag stellt, und werden nicht zu Admins. Lass das Feld leer, um nur die Admins zu informieren.',
     },
+    allowlist: {
+      title: 'Liste zugelassener Schlüssel',
+      note: 'Die Schlüssel auf dieser Liste senden E-Mails wie Mitglieder, ohne Einladung, laden aber niemanden ein. Gib die https://-Adresse einer Textdatei mit einem npub oder Hex-Pubkey pro Zeile ein. Der Server liest sie beim Speichern, danach stündlich, und behält seine letzte Kopie, wenn das nicht gelingt. Ein Schlüssel, den du blockierst oder dessen Antrag du abgelehnt hast, sendet nicht. Lass das Feld leer, um keine Liste zu verwenden.',
+    },
     onePerLine: (title: string) => `${title}, ein Eintrag pro Zeile`,
   },
 
@@ -551,6 +555,9 @@ const de: Messages = {
       invalid_indexer_relays: 'Gib mindestens eine wss://-URL eines öffentlichen Relays ein, eine pro Zeile.',
       invalid_dnsbl_zones: 'Gib höchstens fünf Zonennamen ein, wie zen.spamhaus.org, einen pro Zeile.',
       invalid_request_watchers: 'Gib höchstens zehn npubs oder Hex-Pubkeys ein, einen pro Zeile.',
+      invalid_allowlist_url: 'Gib die https://-Adresse einer öffentlichen Datei ein.',
+      unreadable_allowlist:
+        'Unter dieser Adresse wurde kein Schlüssel gefunden. Es muss eine Textdatei mit einem npub oder Hex-Pubkey pro Zeile sein.',
       invalid_quotas: 'Gib ganze Zahlen ein, oder lass ein Feld leer.',
       address_rate_quota:
         'Du hast so viele Adressen erstellt, wie dieser Server pro Stunde erlaubt. Versuche es später erneut.',

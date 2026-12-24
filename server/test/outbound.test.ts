@@ -202,6 +202,31 @@ test('a key sends from an address it created once it is a member, or an admin', 
   await expect(check([ADMIN])).resolves.toBeUndefined()
 })
 
+test('a key of the allowlist sends like a member, unless the admins refused or blocked it', async () => {
+  const { repo, domain } = await setup()
+  const bob = signer().pubkey
+  const shared = { ...domain, shared: true }
+  repo.listedKeys.add(bob)
+  await repo.putCreatedAddress({ domain: 'example.com', localPart: 'bob', pubkeys: [bob], createdBy: bob })
+  const check = (address: string) => checkSender(repo, shared, email(bob, address), [ADMIN])
+  const refusal = 'bob@example.com only receives mail until a member of this server invites its key'
+
+  await expect(check('bob@example.com')).resolves.toBeUndefined()
+  await expect(check(`${npubEncode(bob)}@example.com`)).resolves.toBeUndefined()
+
+  await repo.addAttempt(bob, 'bob@example.com')
+  await expect(check('bob@example.com')).resolves.toBeUndefined()
+  await repo.refuseRequest(bob)
+  await expect(check('bob@example.com')).rejects.toThrow(refusal)
+  await repo.addRequest(bob, 'I am Bob')
+  await expect(check('bob@example.com')).rejects.toThrow(refusal)
+
+  await repo.addMember(bob, ADMIN, null)
+  await expect(check('bob@example.com')).resolves.toBeUndefined()
+  await repo.blockKey(bob)
+  await expect(check('bob@example.com')).rejects.toThrow('This key is blocked on this server')
+})
+
 test('a blocked key sends nothing, whatever the address', async () => {
   const { repo, domain, alice } = await setup()
   await repo.blockKey(alice.pubkey)

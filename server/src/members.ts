@@ -1,8 +1,14 @@
-import type { Member, MembershipRequest, Quotas } from './types.js'
+import type { DomainRepository, Member, MembershipRequest, Quotas } from './types.js'
 
 const DAY_MS = 24 * 3600_000
 // The last date JavaScript holds, for a delay an admin sets past it.
 const MAX_DATE_MS = 8.64e15
+
+// Whether the key sends from its npub address and the addresses it creates. A new key costs nothing, so one nobody
+// vouches for only receives.
+export async function isVouchedFor(repo: DomainRepository, admins: string[], pubkey: string): Promise<boolean> {
+  return admins.includes(pubkey) || (await repo.findMember(pubkey)) !== null || (await repo.isListedKey(pubkey))
+}
 
 export function invitesFrom({ joinedAt }: Pick<Member, 'joinedAt'>, { daysBeforeInviting }: Quotas): Date {
   return new Date(Math.min(Date.parse(joinedAt) + (daysBeforeInviting ?? 0) * DAY_MS, MAX_DATE_MS))

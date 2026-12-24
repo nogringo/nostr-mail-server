@@ -383,7 +383,7 @@ const zh: Messages = {
   },
 
   members: {
-    note: '成员可以从其 npub 地址和自己创建的地址发送邮件，并可在配额内邀请他人。其他密钥只能从您分配给它们的地址发送邮件。取消屏蔽其密钥后，被屏蔽的成员会恢复成员身份。',
+    note: '成员可以从其 npub 地址和自己创建的地址发送邮件，并可在配额内邀请他人。其他密钥只能从您分配给它们的地址发送邮件，设置中所选名单里的密钥除外。取消屏蔽其密钥后，被屏蔽的成员会恢复成员身份。',
     empty: '还没有成员。',
     invitedBy: (npub: string, when: string) => `${when}由 ${npub} 邀请`,
     broughtIn: (n: number) => `带入了 ${n} 位成员`,
@@ -475,6 +475,10 @@ const zh: Messages = {
       title: '接收成员申请通知的密钥',
       note: '每当有人申请成为成员，管理员都会收到一封邮件和一条 Nmail 通知。添加其他密钥的 npub 也可以通知它们，最多十个：它们会看到申请者密钥的 npub、一个地址和留言，但不会成为管理员。留空则只通知管理员。',
     },
+    allowlist: {
+      title: '允许名单',
+      note: '此名单中的密钥无需邀请即可像成员一样发送邮件，但不能邀请他人。请输入一个文本文件的 https:// 地址，文件中每行一个 npub 或 hex 公钥。服务器会在保存时读取该文件，之后每小时读取一次；无法读取时，保留最后一次的副本。被您屏蔽或申请被您拒绝的密钥不能发送。留空则不使用名单。',
+    },
     onePerLine: (title: string) => `${title}，每行一个`,
   },
 
@@ -519,6 +523,8 @@ const zh: Messages = {
       invalid_indexer_relays: '请至少输入一个公共中继的 wss:// URL，每行一个。',
       invalid_dnsbl_zones: '请最多输入五个区域名称，例如 zen.spamhaus.org，每行一个。',
       invalid_request_watchers: '请最多输入十个 npub 或 hex 公钥，每行一个。',
+      invalid_allowlist_url: '请输入一个公开文件的 https:// 地址。',
+      unreadable_allowlist: '在此地址没有找到任何密钥。它必须是一个文本文件，每行一个 npub 或 hex 公钥。',
       invalid_quotas: '请输入整数，或将字段留空。',
       address_rate_quota: '您在一小时内创建的地址已达到本服务器的上限。请稍后重试。',
       address_ip_quota: '最近一小时内从您的 IP 地址创建的地址已达到本服务器的上限。请稍后重试。',

@@ -43,6 +43,7 @@ test('parses the settings an admin changes, URLs and keys normalized and once ea
       indexerRelays: [' wss://indexer.example.com/ '],
       dnsblZones: ['Zen.Spamhaus.org.', 'zen.spamhaus.org', 'bl.spamcop.net'],
       requestWatchers: [` ${npubEncode(alice)} `, alice.toUpperCase(), bob],
+      allowlistUrl: ' https://Lists.example.com/keys.txt?raw=1 ',
       quotas: { addressesPerHour: 0, recipientsPerDay: null },
     }),
   ).toEqual({
@@ -54,11 +55,12 @@ test('parses the settings an admin changes, URLs and keys normalized and once ea
       indexerRelays: ['wss://indexer.example.com/'],
       dnsblZones: ['zen.spamhaus.org', 'bl.spamcop.net'],
       requestWatchers: [alice, bob],
+      allowlistUrl: 'https://lists.example.com/keys.txt?raw=1',
       quotas: { addressesPerHour: 0, recipientsPerDay: null },
     },
   })
-  expect(parseSettingsChanges({ dnsblZones: [], requestWatchers: [] })).toEqual({
-    changes: { dnsblZones: [], requestWatchers: [] },
+  expect(parseSettingsChanges({ dnsblZones: [], requestWatchers: [], allowlistUrl: null })).toEqual({
+    changes: { dnsblZones: [], requestWatchers: [], allowlistUrl: null },
   })
   expect(parseSettingsChanges({})).toEqual({ changes: {} })
   expect(parseSettingsChanges({ domainRelay: 'wss://relay.example.com/' })).toEqual({ changes: {} })
@@ -86,6 +88,10 @@ test.each([
   [{ requestWatchers: 'a'.repeat(64) }, 'invalid_request_watchers'],
   [{ requestWatchers: ['a'.repeat(64), 'alice'] }, 'invalid_request_watchers'],
   [{ requestWatchers: Array.from({ length: 11 }, (_, i) => i.toString(16).repeat(64)) }, 'invalid_request_watchers'],
+  [{ allowlistUrl: 'http://lists.example.com/keys.txt' }, 'invalid_allowlist_url'],
+  [{ allowlistUrl: 'https://localhost/keys.txt' }, 'invalid_allowlist_url'],
+  [{ allowlistUrl: '' }, 'invalid_allowlist_url'],
+  [{ allowlistUrl: ['https://lists.example.com/keys.txt'] }, 'invalid_allowlist_url'],
   [{ quotas: null }, 'invalid_quotas'],
   [{ quotas: { addressesPerHour: -1 } }, 'invalid_quotas'],
   [{ quotas: { addressesPerHour: 1.5 } }, 'invalid_quotas'],

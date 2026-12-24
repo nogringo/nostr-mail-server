@@ -1,4 +1,5 @@
 import { setTimeout } from 'node:timers/promises'
+import { refreshAllowlist } from './allowlist.js'
 import { buildApp } from './app.js'
 import { blossom } from './blossom.js'
 import { loadConfig } from './config.js'
@@ -22,6 +23,7 @@ import { readTls, reloadTls } from './tls.js'
 
 // Longer than the SMTP server takes. Past it, a slow upload for instance is cut off.
 const CLOSE_TIMEOUT_MS = 15_000
+const ALLOWLIST_REFRESH_MS = 60 * 60_000
 
 const config = loadConfig()
 const migrations = await migrate(config.databaseUrl)
@@ -87,9 +89,14 @@ if (await settings.announce(config.relayUrl, config.blossomUrl)) {
   )
 }
 
+const readAllowlist = () => void refreshAllowlist(repo, settings, app.log.child({ component: 'allowlist' }))
+const allowlistTimer = setInterval(readAllowlist, ALLOWLIST_REFRESH_MS)
+readAllowlist()
+
 // Has to fit in the stop_grace_period of deploy/compose.yml, past which Docker kills the server.
 const shutdown = async () => {
   tlsReload?.stop()
+  clearInterval(allowlistTimer)
   // First, as mail still comes in meanwhile.
   await outbox.stop()
   const closed = Promise.all([new Promise<void>((resolve) => smtp.close(resolve)), app.close()])

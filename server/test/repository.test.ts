@@ -94,6 +94,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '042_add_request_watchers.sql',
       '043_split_message_size.sql',
       '044_raise_sent_message_size.sql',
+      '045_add_allowlist.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -394,6 +395,48 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     await repo.allowDeletedAddresses('example.com', 'eve')
   })
 
+  test('holds the keys of the allowlist the admins chose, and of no other', async () => {
+    const settings = await repo.findSettings()
+    const url = 'https://lists.example.com/keys.txt'
+    const listed = async () => [await repo.isListedKey(ALICE), await repo.isListedKey(BOB)]
+
+    await repo.replaceListedKeys(url, [ALICE])
+    expect(await listed()).toEqual([false, false])
+
+    await repo.updateSettings({ ...settings, allowlistUrl: url })
+    await repo.replaceListedKeys(url, [ALICE])
+    expect(await listed()).toEqual([true, false])
+    await repo.replaceListedKeys(url, [ALICE, BOB])
+    await repo.updateSettings({ ...settings, allowlistUrl: url, dnsblZones: ['zen.dq.spamhaus.net'] })
+    expect(await listed()).toEqual([true, true])
+    await repo.replaceListedKeys(url, [BOB])
+    expect(await listed()).toEqual([false, true])
+
+    await repo.updateSettings({ ...settings, allowlistUrl: 'https://lists.example.com/others.txt' })
+    await repo.replaceListedKeys(url, [ALICE, BOB])
+    expect(await listed()).toEqual([false, false])
+    await repo.updateSettings(settings)
+  })
+
+  test('a refused key is listed no more, even once it wrote to the admins', async () => {
+    const settings = await repo.findSettings()
+    const url = 'https://lists.example.com/keys.txt'
+    const heidi = signer().pubkey
+    await repo.updateSettings({ ...settings, allowlistUrl: url })
+    await repo.replaceListedKeys(url, [heidi])
+
+    await repo.addAttempt(heidi, 'heidi@example.com')
+    expect(await repo.isListedKey(heidi)).toBe(true)
+    await repo.refuseRequest(heidi)
+    expect(await repo.isListedKey(heidi)).toBe(false)
+    await repo.addRequest(heidi, 'I am Heidi')
+    expect(await repo.findRequest(heidi)).toMatchObject({ refused: false })
+    expect(await repo.isListedKey(heidi)).toBe(false)
+
+    await repo.updateSettings(settings)
+    await repo.addMember(heidi, ALICE, null)
+  })
+
   test('sums the usage of a quota since a date, and prunes the old one', async () => {
     const hourAgo = new Date(Date.now() - 3600_000)
     await repo.addQuotaUsage('recipientsPerDay', 'example.com', 3)
@@ -422,6 +465,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       indexerRelays: ['wss://purplepag.es/', 'wss://user.kindpag.es/', 'wss://indexer.coracle.social/'],
       dnsblZones: [],
       requestWatchers: [],
+      allowlistUrl: null,
       quotas: {
         minNameLength: 6,
         addressesPerHour: null,
@@ -444,6 +488,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       indexerRelays: ['wss://indexer.example.com/'],
       dnsblZones: ['zen.dq.spamhaus.net'],
       requestWatchers: [ALICE],
+      allowlistUrl: 'https://lists.example.com/keys.txt',
       quotas: {
         minNameLength: 3,
         addressesPerHour: 5,

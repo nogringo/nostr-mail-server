@@ -68,6 +68,8 @@ export interface Account {
   admin: boolean
   // It sends no mail and creates no address.
   blocked: boolean
+  // It sends from the addresses it creates: an admin, a member, or a key of the server's allowlist.
+  sends: boolean
   // Null for a key that is no member, and for an admin, who needs not be one.
   membership: Membership | null
   // What it asked the admins, until it is a member.
@@ -201,6 +203,8 @@ export interface ServerSettings {
   dnsblZones: string[]
   // Told about each membership request besides the admins, in hex. The server takes npubs too.
   requestWatchers: string[]
+  // A text file of keys that send without being members, or null for none.
+  allowlistUrl: string | null
   quotas: Quotas
 }
 

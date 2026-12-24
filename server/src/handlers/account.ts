@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { invitesFrom } from '../members.js'
+import { invitesFrom, isVouchedFor } from '../members.js'
 import type { QuotaKeeper } from '../quotas.js'
 import type { DomainRepository, Member, Quotas } from '../types.js'
 import { presentAddress } from './addresses.js'
@@ -15,10 +15,11 @@ export function registerAccountRoutes(
     const pubkey = authenticate(request, reply)
     if (pubkey === null) return reply
 
-    const [sharedDomains, addresses, blocked, member, joinRequest] = await Promise.all([
+    const [sharedDomains, addresses, blocked, vouchedFor, member, joinRequest] = await Promise.all([
       repo.listSharedDomains(),
       repo.listKeyAddresses(pubkey),
       repo.isBlockedKey(pubkey),
+      isVouchedFor(repo, admins, pubkey),
       repo.findMember(pubkey),
       repo.findRequest(pubkey),
     ])
@@ -28,6 +29,7 @@ export function registerAccountRoutes(
     return reply.send({
       admin,
       blocked,
+      sends: vouchedFor && !blocked,
       membership: member && !admin ? await presentMembership(repo, member, limits) : null,
       request: joinRequest,
       sharedDomains,

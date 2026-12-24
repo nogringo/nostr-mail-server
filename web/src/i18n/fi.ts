@@ -401,7 +401,7 @@ const fi: Messages = {
   },
 
   members: {
-    note: 'Jäsen lähettää postia npub-osoitteestaan ja luomistaan osoitteista ja kutsuu muita kiintiöiden rajoissa. Muut avaimet lähettävät vain osoitteista, jotka annat niille. Estetty jäsen palaa jäseneksi, kun poistat sen avaimen eston.',
+    note: 'Jäsen lähettää postia npub-osoitteestaan ja luomistaan osoitteista ja kutsuu muita kiintiöiden rajoissa. Muut avaimet lähettävät vain osoitteista, jotka annat niille, paitsi asetuksissa valitun luettelon avaimet. Estetty jäsen palaa jäseneksi, kun poistat sen avaimen eston.',
     empty: 'Ei vielä jäseniä.',
     invitedBy: (npub: string, when: string) => `${npub} kutsui ${when}`,
     broughtIn: (n: number) => `Toi mukaan ${count(n, 'jäsenen', 'jäsentä')}`,
@@ -499,6 +499,10 @@ const fi: Messages = {
       title: 'Jäsenyyspyynnöistä kerrottavat avaimet',
       note: 'Ylläpitäjät saavat sähköpostin ja Nmail-ilmoituksen jokaisesta jäsenyyspyynnöstä. Lisää muiden avainten npubit, enintään kymmenen, niin nekin saavat tiedon: ne näkevät pyytävän avaimen npubin, osoitteen ja viestin, mutta niistä ei tule ylläpitäjiä. Jätä tyhjäksi, jos haluat kertoa vain ylläpitäjille.',
     },
+    allowlist: {
+      title: 'Sallittujen avainten luettelo',
+      note: 'Tämän luettelon avaimet lähettävät sähköpostia kuten jäsenet, ilman kutsua, mutta eivät kutsu ketään. Anna https://-osoite tekstitiedostoon, jossa on yksi npub tai heksamuotoinen julkinen avain riviä kohden. Palvelin lukee sen tallennettaessa ja sen jälkeen tunnin välein, ja säilyttää viimeisimmän kopion, jos lukeminen ei onnistu. Avain, jonka estät tai jonka pyynnön olet hylännyt, ei lähetä. Jätä tyhjäksi, jos et halua käyttää luetteloa.',
+    },
     onePerLine: (title: string) => `${title}, yksi riviä kohden`,
   },
 
@@ -546,6 +550,9 @@ const fi: Messages = {
       invalid_indexer_relays: 'Anna vähintään yhden julkisen releen wss://-URL, yksi riviä kohden.',
       invalid_dnsbl_zones: 'Anna enintään viisi vyöhykkeen nimeä, kuten zen.spamhaus.org, yksi riviä kohden.',
       invalid_request_watchers: 'Anna enintään kymmenen npubia tai heksamuotoista julkista avainta, yksi riviä kohden.',
+      invalid_allowlist_url: 'Anna julkisen tiedoston https://-osoite.',
+      unreadable_allowlist:
+        'Tästä osoitteesta ei löytynyt yhtään avainta. Sen on oltava tekstitiedosto, jossa on yksi npub tai heksamuotoinen julkinen avain riviä kohden.',
       invalid_quotas: 'Anna kokonaislukuja tai jätä kenttä tyhjäksi.',
       address_rate_quota:
         'Olet luonut niin monta osoitetta kuin tämä palvelin sallii tunnissa. Yritä myöhemmin uudelleen.',

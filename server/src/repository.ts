@@ -44,6 +44,8 @@ const ADDRESS_COLUMNS = `
   ) as blocked_senders
 `
 
+// A key may write once after a refused attempt, which makes its request wait again.
+const UNREFUSED = '(refused_at is null or refused_at < requested_at)'
 const COUNT_COLUMNS: Record<MailCount, string> = {
   received: 'received_count',
   blocked: 'blocked_count',
@@ -118,6 +120,7 @@ interface SettingsRow {
   indexer_relays: string[]
   dnsbl_zones: string[]
   request_watchers: string[]
+  allowlist_url: string | null
   quotas: Quotas
 }
 
@@ -342,7 +345,7 @@ export class PgDomainRepository implements DomainRepository {
         select pubkey, message, tried_from, requested_at,
                (select min(created_at) from addresses a where a.created_by = r.pubkey) as address_since
         from membership_requests r
-        where refused_at is null and not exists (select 1 from blocked_keys b where b.pubkey = r.pubkey)
+        where ${UNREFUSED} and not exists (select 1 from blocked_keys b where b.pubkey = r.pubkey)
         order by requested_at asc, pubkey asc
       `,
     )
@@ -363,7 +366,7 @@ export class PgDomainRepository implements DomainRepository {
       written: boolean
     }>(
       `
-        select tried_from, requested_at, refused_at is not null as refused, message is not null as written
+        select tried_from, requested_at, not ${UNREFUSED} as refused, message is not null as written
         from membership_requests where pubkey = $1
       `,
       [pubkey],
@@ -379,7 +382,7 @@ export class PgDomainRepository implements DomainRepository {
     const result = await this.pool.query(
       `
         insert into membership_requests (pubkey, message) values ($1, $2)
-        on conflict (pubkey) do update set message = excluded.message, requested_at = now(), refused_at = null
+        on conflict (pubkey) do update set message = excluded.message, requested_at = now()
         where membership_requests.message is null
       `,
       [pubkey, message],
@@ -398,10 +401,43 @@ export class PgDomainRepository implements DomainRepository {
   async refuseRequest(pubkey: string): Promise<boolean> {
     const result = await this.pool.query(
       // A null message stays null: the key has not written yet.
-      'update membership_requests set refused_at = now(), message = left(message, 0) where pubkey = $1 and refused_at is null',
+      `update membership_requests set refused_at = now(), message = left(message, 0) where pubkey = $1 and ${UNREFUSED}`,
       [pubkey],
     )
     return (result.rowCount ?? 0) > 0
+  }
+
+  async isListedKey(pubkey: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `
+        select 1 from listed_keys l
+        where pubkey = $1 and not exists (
+          select 1 from membership_requests r where r.pubkey = l.pubkey and r.refused_at is not null
+        )
+      `,
+      [pubkey],
+    )
+    return (result.rowCount ?? 0) > 0
+  }
+
+  async replaceListedKeys(allowlistUrl: string, pubkeys: string[]): Promise<void> {
+    await this.transaction(async (client) => {
+      const current = await client.query('select 1 from server_settings where allowlist_url = $1 for update', [
+        allowlistUrl,
+      ])
+      if (!current.rowCount) return
+
+      await client.query(
+        `
+          delete from listed_keys l
+          where not exists (select 1 from unnest($1::text[]) as k (pubkey) where k.pubkey = l.pubkey)
+        `,
+        [pubkeys],
+      )
+      await client.query('insert into listed_keys (pubkey) select unnest($1::text[]) on conflict (pubkey) do nothing', [
+        pubkeys,
+      ])
+    })
   }
 
   async addQuotaUsage(quota: PeriodQuota, subject: string, amount: number): Promise<void> {
@@ -431,7 +467,7 @@ export class PgDomainRepository implements DomainRepository {
   async findSettings(): Promise<StoredSettings> {
     const result = await this.pool.query<SettingsRow>(
       `select max_received_message_bytes, max_sent_message_bytes, max_blob_storage_bytes, blossom_servers, domain_relay,
-        domain_blossom_server, indexer_relays, dnsbl_zones, request_watchers, quotas from server_settings`,
+        domain_blossom_server, indexer_relays, dnsbl_zones, request_watchers, allowlist_url, quotas from server_settings`,
     )
     const row = result.rows[0]
     return {
@@ -444,28 +480,37 @@ export class PgDomainRepository implements DomainRepository {
       indexerRelays: row.indexer_relays,
       dnsblZones: row.dnsbl_zones,
       requestWatchers: row.request_watchers,
+      allowlistUrl: row.allowlist_url,
       quotas: row.quotas,
     }
   }
 
   async updateSettings(settings: StoredSettings): Promise<void> {
-    await this.pool.query(
-      `update server_settings set max_sent_message_bytes = $1, blossom_servers = $2, domain_relay = $3,
-        domain_blossom_server = $4, indexer_relays = $5, quotas = $6, max_blob_storage_bytes = $7, dnsbl_zones = $8,
-        request_watchers = $9, max_received_message_bytes = $10`,
-      [
-        settings.maxSentMessageBytes,
-        settings.blossomServers,
-        settings.domainRelay,
-        settings.domainBlossomServer,
-        settings.indexerRelays,
-        JSON.stringify(settings.quotas),
-        settings.maxBlobStorageBytes,
-        settings.dnsblZones,
-        settings.requestWatchers,
-        settings.maxReceivedMessageBytes,
-      ],
-    )
+    await this.transaction(async (client) => {
+      const before = await client.query<Pick<SettingsRow, 'allowlist_url'>>(
+        'select allowlist_url from server_settings for update',
+      )
+      if (before.rows[0].allowlist_url !== settings.allowlistUrl) await client.query('delete from listed_keys')
+
+      await client.query(
+        `update server_settings set max_sent_message_bytes = $1, blossom_servers = $2, domain_relay = $3,
+          domain_blossom_server = $4, indexer_relays = $5, quotas = $6, max_blob_storage_bytes = $7, dnsbl_zones = $8,
+          request_watchers = $9, max_received_message_bytes = $10, allowlist_url = $11`,
+        [
+          settings.maxSentMessageBytes,
+          settings.blossomServers,
+          settings.domainRelay,
+          settings.domainBlossomServer,
+          settings.indexerRelays,
+          JSON.stringify(settings.quotas),
+          settings.maxBlobStorageBytes,
+          settings.dnsblZones,
+          settings.requestWatchers,
+          settings.maxReceivedMessageBytes,
+          settings.allowlistUrl,
+        ],
+      )
+    })
   }
 
   async listAddresses(domain: string): Promise<Address[]> {

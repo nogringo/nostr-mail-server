@@ -23,6 +23,7 @@ export default function ServiceSettings({ settings, onSave }: Props) {
     indexerRelays,
     dnsblZones,
     requestWatchers,
+    allowlistUrl,
   } = settings
 
   return (
@@ -86,6 +87,14 @@ export default function ServiceSettings({ settings, onSave }: Props) {
         placeholder="npub1..."
         values={requestWatchers.map(npubOf)}
         onSave={(keys) => onSave({ requestWatchers: keys })}
+      />
+      <UrlSetting
+        key={`allowlist ${allowlistUrl}`}
+        id="allowlist"
+        title={t.allowlist.title}
+        note={t.allowlist.note}
+        value={allowlistUrl}
+        onSave={(url) => onSave({ allowlistUrl: url })}
       />
     </div>
   )
@@ -180,6 +189,47 @@ function ListSetting({
             autoComplete="off"
             spellCheck={false}
             placeholder={placeholder}
+            {...field}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            className={`${FIELD} mt-3 block w-full font-mono`}
+          />
+        </>
+      )}
+    </SettingForm>
+  )
+}
+
+function UrlSetting({
+  id,
+  title,
+  note,
+  value,
+  onSave,
+}: {
+  id: string
+  title: string
+  note: string
+  value: string | null
+  onSave: (value: string | null) => Promise<void>
+}) {
+  const [text, setText] = useState(value ?? '')
+  const entered = text.trim() || null
+
+  return (
+    <SettingForm title={title} note={note} changed={entered !== value} onSave={() => onSave(entered)}>
+      {(field) => (
+        <>
+          <label htmlFor={id} className="sr-only">
+            {title}
+          </label>
+          <input
+            id={id}
+            inputMode="url"
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="https://"
             {...field}
             value={text}
             onChange={(event) => setText(event.target.value)}
