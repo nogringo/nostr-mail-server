@@ -47,6 +47,20 @@ test('a refused query lists nothing and is logged', async () => {
   expect(logs).toEqual(['A blocklist refused the query'])
 })
 
+test('a query that fails lists nothing and is logged without the address, unless it is not listed', async () => {
+  const logs: object[] = []
+  const codes: Record<string, string> = { 'down.example': 'ETIMEOUT', 'clean.example': 'ENOTFOUND' }
+  const check = cachedDnsblCheck(
+    async (name) => {
+      throw Object.assign(new Error(`queryA ${name}`), { code: codes[name.replace('99.2.0.192.', '')] })
+    },
+    { info: (details) => logs.push(details) },
+  )
+
+  expect(await check('192.0.2.99', ['down.example', 'clean.example'])).toBeNull()
+  expect(logs).toEqual([{ zone: 'down.example', code: 'ETIMEOUT' }])
+})
+
 test('no zone, or a private address, makes no query', async () => {
   const { check, queries } = blocklists({})
 

@@ -26,18 +26,9 @@ export type DnsblCheck = (address: string, zones: string[]) => Promise<string | 
 
 export const NO_DNSBL: DnsblCheck = async () => null
 
-// A query that fails lists nothing: a blocklist that is down lets mail through.
 export function createDnsblCheck(servers: string[], logger: DnsblLogger): DnsblCheck {
   const resolver = createResolver(servers)
-  return cachedDnsblCheck(async (name) => {
-    try {
-      return await resolver.resolve4(name)
-    } catch (error) {
-      const { code } = error as NodeJS.ErrnoException
-      if (code !== 'ENOTFOUND' && code !== 'ENODATA') logger.info({ name, code }, 'A blocklist query failed')
-      return []
-    }
-  }, logger)
+  return cachedDnsblCheck((name) => resolver.resolve4(name), logger)
 }
 
 export function cachedDnsblCheck(
@@ -46,6 +37,18 @@ export function cachedDnsblCheck(
   now = Date.now,
 ): DnsblCheck {
   const cache = new Map<string, { zone: string | null; until: number }>()
+
+  // A query that fails lists nothing: a blocklist that is down lets mail through.
+  async function query(name: string, zone: string): Promise<string[]> {
+    try {
+      return await resolve4(`${name}.${zone}`)
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException
+      // Without the name, which is the address of the client in reverse.
+      if (code !== 'ENOTFOUND' && code !== 'ENODATA') logger.info({ zone, code }, 'A blocklist query failed')
+      return []
+    }
+  }
 
   return async (address, zones) => {
     const name = reversedName(address)
@@ -57,7 +60,7 @@ export function cachedDnsblCheck(
 
     let zone: string | null = null
     for (const candidate of zones) {
-      const answers = await resolve4(`${name}.${candidate}`)
+      const answers = await query(name, candidate)
       if (answers.some((answer) => REFUSED_QUERY.test(answer))) {
         logger.info({ zone: candidate, answers }, 'A blocklist refused the query')
       } else if (answers.some((answer) => LISTED_ANSWER.test(answer))) {
