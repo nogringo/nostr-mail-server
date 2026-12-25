@@ -356,7 +356,7 @@ The domain's A record points it at `PUBLIC_IPV4`, where the reverse proxy gets i
 
 ## Receiving mail
 
-The server also speaks SMTP on `SMTP_PORT`, where the `MX_HOST` of the connected domains points (port 25 in production). There is no queue: a message is published to Nostr before the server answers, and anything that fails is answered with a temporary error so the sending server retries. When only some recipients got the message, the retry goes to the others alone: the server remembers it by `email-id`, in memory, so a restart forgets it.
+The server also speaks SMTP on `SMTP_PORT`, where the `MX_HOST` of the connected domains points (port 25 in production). There is no queue: a message is published to Nostr before the server answers, and anything that fails is answered with a temporary error so the sending server retries, unless the recipient's relays refuse the message for good. When only some recipients got the message, the retry goes to the others alone: the server remembers it by `email-id`, in memory, so a restart forgets it.
 
 | Step | Answer |
 |------|--------|
@@ -372,8 +372,11 @@ The server also speaks SMTP on `SMTP_PORT`, where the `MX_HOST` of the connected
 | Message failing DMARC from a domain whose policy is `reject` | `550 5.7.1` |
 | The same, while the SPF or a DKIM lookup failed | `451 4.7.0` |
 | Message the [spam filter](#spam-filter) rejects, or wants to see again later, except to `abuse` | `550 5.7.1`, or `451 4.7.1` |
-| No Blossom server stores a large message, a recipient's relays all refuse it, or the database fails | `451` |
+| No Blossom server stores a large message, none of a recipient's relays takes it, or the database fails | `451` |
+| None of the relays of an address takes it, and each of them refuses it for good, with a `restricted:` or `blocked:` reason (NIP-01), as a paid relay does, except to `abuse` | `550 5.2.1` |
 | Every recipient's wrap accepted by at least one of its relays | `250` |
+
+An address with several pubkeys needs one of them to get the message: those whose relays all refuse it for good miss it. Each time no relay of a pubkey takes a message, the server logs the pubkey, the relays and their reasons.
 
 Each recipient pubkey gets its own gift wrap (NIP-59) of a kind 1301 rumor written by the `_smtp` key of the recipient's domain, as the Nostr Mail protocol describes for mail from a legacy sender:
 

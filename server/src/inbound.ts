@@ -60,7 +60,7 @@ export async function sendServerEmail(
   const wrap = wrapInboundEmail(email, domainKey, recipientPubkey)
   // Before publishing, as for the mail received over SMTP.
   if (relays.length) await notify({ recipientPubkey, relays, wrap, email: summary })
-  return network.publish(relays, wrap, domainKey)
+  return (await network.publish(relays, wrap, domainKey)).accepted
 }
 
 // Nostr Mail large MIME: lets a client list the email without fetching its blob.

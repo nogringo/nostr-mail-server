@@ -22,7 +22,7 @@ import { emailIdOf, type InboundEmail, MAX_INLINE_MIME_BYTES, wrapInboundEmail }
 import { decodedField, removeFields, toUtf8 } from './mime.js'
 import { NO_PUSH, type PushNotifier, summarizeEmail } from './push.js'
 import { QuotaKeeper } from './quotas.js'
-import type { Inbox, RelayNetwork } from './relays.js'
+import { type Inbox, type RelayNetwork, refusedForGood } from './relays.js'
 import { blocksSender, senderNames } from './senders.js'
 import type { SettingsStore } from './settings.js'
 import { NO_SPAM_CHECK, type SpamCheck, type SpamResult } from './spam.js'
@@ -79,6 +79,8 @@ interface Found {
 interface Delivery {
   pubkeys: string[]
   address?: StoredAddress
+  // A complaint, which the server keeps whether or not it reaches a key.
+  kept: boolean
 }
 
 interface CaughtAddress {
@@ -227,7 +229,7 @@ export function createSmtpServer(
 
     const stored = found.address
     const named = stored && deliveries.some((other) => other.address && sameAddress(other.address, stored))
-    if (!named) deliveries.push({ pubkeys: targets.map((target) => target.pubkey), address: stored })
+    if (!named) deliveries.push({ pubkeys: targets.map((target) => target.pubkey), address: stored, kept: abuse })
   }
 
   async function findTargets(name: string, localPart: string): Promise<Found | null> {
@@ -394,19 +396,32 @@ export function createSmtpServer(
     }
 
     const published = await Promise.all(
-      missing.map(async ({ writer, pubkey, relays: inboxRelays }): Promise<[string, boolean]> => {
+      missing.map(async ({ writer, pubkey, relays: inboxRelays }) => {
         const wrap = wrapInboundEmail(email, writer.key, pubkey)
         // Before publishing: nmail-api pushes once per wrap, and a relay that notifies too only says a message came.
         // Clients file spam away, so no phone rings for it.
         if (!spam && !earlier.has(pubkey))
           await notify({ recipientPubkey: pubkey, relays: inboxRelays, wrap, email: email.summary })
-        const accepted = await relays.publish(inboxRelays, wrap, writer.key)
-        return [pubkey, accepted.length > 0]
+        const result = await relays.publish(inboxRelays, wrap, writer.key)
+        const taken = result.accepted.length > 0
+        if (!taken) {
+          logger.info(
+            { session: session.id, emailId, pubkey, refused: result.refused },
+            'No relay of a recipient key took an email',
+          )
+        }
+        return { pubkey, taken, retry: !taken && !refusedForGood(result) }
       }),
     )
-    if (published.some(([, reached]) => !reached)) {
-      rememberUnfinished(emailId, new Map([...earlier, ...published]))
-      throw smtpError(451, '4.4.0 The recipient relays did not take the message, try again later')
+    const takenBy = new Map([...earlier, ...published.map(({ pubkey, taken }) => [pubkey, taken] as const)])
+    const retry = published.some((attempt) => attempt.retry)
+    // As for the keys without inbox relays, one key of an address is enough.
+    const refused = delivered.some(({ pubkeys, kept }) => !kept && !pubkeys.some((pubkey) => takenBy.get(pubkey)))
+    if (retry || refused) {
+      rememberUnfinished(emailId, takenBy)
+      throw retry
+        ? smtpError(451, '4.4.0 The recipient relays did not take the message, try again later')
+        : smtpError(550, '5.2.1 The Nostr relays of a recipient refuse its mail')
     }
     await countMail(session, blocked, 'blocked')
     await countMail(session, delivered, 'received')
@@ -416,7 +431,7 @@ export function createSmtpServer(
       {
         session: session.id,
         emailId: email.emailId,
-        recipients: targets.length,
+        recipients: targets.filter(({ pubkey }) => takenBy.get(pubkey)).length,
         bytes: mime.length,
         ...summarize(authentication),
       },

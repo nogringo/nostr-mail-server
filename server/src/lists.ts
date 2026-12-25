@@ -52,8 +52,8 @@ export async function publishDomainLists(
 ): Promise<boolean> {
   const domainKey = hexToBytes(domain.bridgePrivateKey)
   const lists = domainLists(domainKey, targets, Math.floor(Date.now() / 1000))
-  const accepted = await Promise.all(lists.map((list) => network.publish(targets.indexerRelays, list, domainKey)))
-  return accepted.every((relays) => relays.length > 0)
+  const results = await Promise.all(lists.map((list) => network.publish(targets.indexerRelays, list, domainKey)))
+  return results.every(({ accepted }) => accepted.length > 0)
 }
 
 // Every domain key publishes its lists again. Returns the domains whose lists did not go out.

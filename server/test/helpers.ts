@@ -10,7 +10,7 @@ import { generateDkimKeyPair } from '../src/dkim.js'
 import { NIP98_KIND, sha256Hex } from '../src/nip98.js'
 import { generateKeyPair } from '../src/nostr.js'
 import { NO_QUOTAS } from '../src/quotas.js'
-import type { Inbox, RelayNetwork } from '../src/relays.js'
+import type { Inbox, PublishResult, RelayNetwork } from '../src/relays.js'
 import { SettingsStore } from '../src/settings.js'
 import { readTls, type TlsCredentials } from '../src/tls.js'
 import type {
@@ -833,6 +833,8 @@ export class FakeRelayNetwork implements RelayNetwork {
   // Whom each key follows.
   readonly follows = new Map<string, string[]>()
   readonly down = new Set<string>()
+  // The reason each relay answers for refusing every event.
+  readonly refusing = new Map<string, string>()
   readonly published: { relays: string[]; event: NostrEvent; authPubkey: string }[] = []
 
   async findInbox(pubkey: string): Promise<Inbox> {
@@ -855,9 +857,17 @@ export class FakeRelayNetwork implements RelayNetwork {
     return new Map(pubkeys.map((pubkey) => [pubkey, lists.filter((list) => list.includes(pubkey)).length]))
   }
 
-  async publish(relays: string[], event: NostrEvent, authKey: Uint8Array): Promise<string[]> {
+  async publish(relays: string[], event: NostrEvent, authKey: Uint8Array): Promise<PublishResult> {
     this.published.push({ relays, event, authPubkey: getPublicKey(authKey) })
-    return relays.filter((relay) => !this.down.has(relay))
+    const reasonOf = (relay: string) =>
+      this.down.has(relay) ? 'connection failure: connection failed' : this.refusing.get(relay)
+    return {
+      accepted: relays.filter((relay) => reasonOf(relay) === undefined),
+      refused: relays.flatMap((relay) => {
+        const reason = reasonOf(relay)
+        return reason === undefined ? [] : [{ relay, reason }]
+      }),
+    }
   }
 }
 

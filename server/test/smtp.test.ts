@@ -463,6 +463,61 @@ test('the message is deferred with 451 when no relay takes it', async () => {
   await expect(send(['bob@example.com'])).rejects.toMatchObject({ code: 'EMESSAGE', responseCode: 451 })
 })
 
+test('the message is refused with 550 when every relay refuses it for good, and the reasons are logged', async () => {
+  const info = vi.fn()
+  const { network, bob, send } = await setup({ logger: { info, error: vi.fn() } })
+  const [paid, closed] = ['wss://paid.example/', 'wss://closed.example/']
+  network.inboxRelays.set(bob.pubkey, [paid, closed])
+  network.refusing.set(paid, 'restricted: pay for access')
+  network.refusing.set(closed, 'blocked: not on the list')
+
+  await expect(send(['bob@example.com'])).rejects.toMatchObject({
+    code: 'EMESSAGE',
+    responseCode: 550,
+    response: '550 5.2.1 The Nostr relays of a recipient refuse its mail',
+  })
+  expect(info).toHaveBeenCalledWith(
+    expect.objectContaining({
+      pubkey: bob.pubkey,
+      refused: [
+        { relay: paid, reason: 'restricted: pay for access' },
+        { relay: closed, reason: 'blocked: not on the list' },
+      ],
+    }),
+    'No relay of a recipient key took an email',
+  )
+})
+
+test('the message is deferred with 451 while one relay may still take it', async () => {
+  const { network, bob, send } = await setup()
+  const [paid, other] = ['wss://paid.example/', 'wss://other.example/']
+  network.inboxRelays.set(bob.pubkey, [paid, other])
+  network.refusing.set(paid, 'restricted: pay for access')
+
+  network.down.add(other)
+  await expect(send(['bob@example.com'])).rejects.toMatchObject({ responseCode: 451 })
+
+  network.down.clear()
+  network.refusing.set(other, 'rate-limited: slow down')
+  await expect(send(['bob@example.com'])).rejects.toMatchObject({ responseCode: 451 })
+
+  network.refusing.delete(other)
+  await send(['bob@example.com'])
+})
+
+test('relays that refuse for good fail an address only when they are those of all its keys', async () => {
+  const { repo, network, admin, bob, send } = await setup()
+  const carol = signer()
+  const byAdmin = { domain: 'example.com', createdBy: admin.pubkey }
+  await repo.putAddress({ ...byAdmin, localPart: 'carol', pubkeys: [carol.pubkey] })
+  await repo.putAddress({ ...byAdmin, localPart: 'team', pubkeys: [carol.pubkey, bob.pubkey] })
+  network.inboxRelays.set(carol.pubkey, ['wss://paid.example/'])
+  network.refusing.set('wss://paid.example/', 'restricted: pay for access')
+
+  await send(['team@example.com'])
+  await expect(send(['bob@example.com', 'carol@example.com'])).rejects.toMatchObject({ responseCode: 550 })
+})
+
 test('a retry goes to the recipients that miss the message, and notifies nobody twice', async () => {
   const network = new FakeRelayNetwork()
   const push = pushes(network)
@@ -712,6 +767,16 @@ test('an abuse report is kept while the relays refuse it, and once when the send
   expect(repo.abuseReports).toHaveLength(1)
 
   network.down.clear()
+  await send(['abuse@example.com'])
+
+  expect(repo.abuseReports).toHaveLength(1)
+})
+
+test('an abuse report is accepted when the relays refuse it for good', async () => {
+  const { repo, network, admin, send } = await setup()
+  network.inboxRelays.set(admin.pubkey, ['wss://paid.example/'])
+  network.refusing.set('wss://paid.example/', 'restricted: pay for access')
+
   await send(['abuse@example.com'])
 
   expect(repo.abuseReports).toHaveLength(1)

@@ -25,6 +25,10 @@ const EMPTY_INBOX_KEPT_MS = 60_000
 const INBOX_CACHE_LIMIT = 10_000
 // Relays cap the authors of a filter and the events of an answer.
 const AUTHORS_PER_QUERY = 100
+// A relay writes its reasons, which go to the logs.
+const MAX_REASON_CHARS = 200
+// NIP-01 prefixes. Not `invalid:`, which may be about the random date of a wrap: the next attempt has another.
+const LASTING_REFUSAL = /^(restricted|blocked):/
 
 // Where a pubkey receives: its DM relays (kind 10050), else its NIP-65 read
 // relays (kind 10002), and the Blossom servers that take the blobs sent to it,
@@ -37,13 +41,24 @@ export interface Inbox {
   languages: string[]
 }
 
+export interface Refusal {
+  relay: string
+  // What the relay answered, or why it could not be reached.
+  reason: string
+}
+
+export interface PublishResult {
+  accepted: string[]
+  refused: Refusal[]
+}
+
 export interface RelayNetwork {
   // Lists the pubkey does not publish come back empty.
   findInbox(pubkey: string): Promise<Inbox>
   // How many of these followers follow each pubkey, or null when no follow list was found.
   countFollowers(pubkeys: string[], followers: string[]): Promise<Map<string, number> | null>
-  // Returns the relays that accepted the event. `authKey` answers NIP-42 challenges.
-  publish(relays: string[], event: NostrEvent, authKey: Uint8Array): Promise<string[]>
+  // `authKey` answers NIP-42 challenges.
+  publish(relays: string[], event: NostrEvent, authKey: Uint8Array): Promise<PublishResult>
 }
 
 export class NostrRelayNetwork implements RelayNetwork {
@@ -87,14 +102,20 @@ export class NostrRelayNetwork implements RelayNetwork {
     return followersIn(lists.flat(), pubkeys, followers)
   }
 
-  async publish(relays: string[], event: NostrEvent, authKey: Uint8Array): Promise<string[]> {
+  async publish(relays: string[], event: NostrEvent, authKey: Uint8Array): Promise<PublishResult> {
     const results = await Promise.allSettled(
       this.pool.publish(relays, event, {
         maxWait: PUBLISH_TIMEOUT_MS,
         onauth: async (template) => finalizeEvent(template, authKey),
       }),
     )
-    return relays.filter((_, index) => results[index].status === 'fulfilled')
+    return {
+      accepted: relays.filter((_, index) => results[index].status === 'fulfilled'),
+      refused: relays.flatMap((relay, index) => {
+        const result = results[index]
+        return result.status === 'rejected' ? [{ relay, reason: reasonOf(result.reason) }] : []
+      }),
+    }
   }
 
   close(): void {
@@ -104,6 +125,15 @@ export class NostrRelayNetwork implements RelayNetwork {
   private async query(relays: string[], filter: Filter): Promise<NostrEvent[]> {
     return relays.length ? this.pool.querySync(relays, filter, { maxWait: QUERY_TIMEOUT_MS }) : []
   }
+}
+
+function reasonOf(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, MAX_REASON_CHARS)
+}
+
+// Whether trying again is useless: every relay answered, and none will take the event later.
+export function refusedForGood({ accepted, refused }: PublishResult): boolean {
+  return !accepted.length && refused.length > 0 && refused.every(({ reason }) => LASTING_REFUSAL.test(reason))
 }
 
 // Each inbox is looked up once in a while, so that a sender naming the addresses of a key over and over, or

@@ -1,3 +1,6 @@
+import type { AddressInfo } from 'node:net'
+import websocket from '@fastify/websocket'
+import Fastify from 'fastify'
 import { finalizeEvent } from 'nostr-tools/pure'
 import { expect, test } from 'vitest'
 import { normalizeRelayUrl } from '../src/nostr.js'
@@ -10,7 +13,9 @@ import {
   inboxOf,
   languagesOf,
   latest,
+  NostrRelayNetwork,
   readRelaysOf,
+  refusedForGood,
   writeRelaysOf,
 } from '../src/relays.js'
 import { signer } from './helpers.js'
@@ -38,6 +43,57 @@ test('normalizeRelayUrl keeps public wss:// relays only', () => {
     'not a url',
   ]) {
     expect(normalizeRelayUrl(url), url).toBeNull()
+  }
+})
+
+async function relayAnswering(accepted: boolean, reason: string) {
+  const app = Fastify()
+  await app.register(websocket)
+  app.get('/', { websocket: true }, (socket) => {
+    socket.on('message', (data) => {
+      const [type, event] = JSON.parse(String(data))
+      if (type === 'EVENT') socket.send(JSON.stringify(['OK', event.id, accepted, reason]))
+    })
+  })
+  await app.listen({ port: 0, host: '127.0.0.1' })
+  return { url: `ws://127.0.0.1:${(app.server.address() as AddressInfo).port}/`, close: () => app.close() }
+}
+
+test('publish returns the relays that took the event, and the reason of each other', async () => {
+  const taking = await relayAnswering(true, '')
+  const paid = await relayAnswering(false, 'restricted: pay for access')
+  const stopped = await relayAnswering(true, '')
+  await stopped.close()
+  const network = new NostrRelayNetwork(() => [])
+
+  const result = await network.publish([paid.url, taking.url, stopped.url], list(1059, []), alice.sk)
+  network.close()
+  await Promise.all([taking.close(), paid.close()])
+
+  expect(result).toEqual({
+    accepted: [taking.url],
+    refused: [
+      { relay: paid.url, reason: 'restricted: pay for access' },
+      { relay: stopped.url, reason: expect.stringMatching(/^connection failure: /) },
+    ],
+  })
+})
+
+test('refusedForGood wants a lasting reason from every relay', () => {
+  const refusals = (...reasons: string[]) => reasons.map((reason) => ({ relay: 'wss://relay.example/', reason }))
+  const [paid, blocked] = ['restricted: pay for access', 'blocked: not on the list']
+
+  expect(refusedForGood({ accepted: [], refused: refusals(paid, blocked) })).toBe(true)
+  expect(refusedForGood({ accepted: ['wss://other.example/'], refused: refusals(paid) })).toBe(false)
+  expect(refusedForGood({ accepted: [], refused: [] })).toBe(false)
+  for (const reason of [
+    'rate-limited: slow down',
+    'invalid: too old',
+    'error: restricted: no',
+    'publish timed out',
+    '',
+  ]) {
+    expect(refusedForGood({ accepted: [], refused: refusals(paid, reason) }), reason).toBe(false)
   }
 })
 
