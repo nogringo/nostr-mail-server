@@ -16,4 +16,4 @@ FROM caddy:2-alpine
 RUN chown -R 10001:10001 /data /config
 USER 10001:10001
 COPY --from=build /app/dist /srv
-COPY Caddyfile /etc/caddy/Caddyfile
+COPY Caddyfile Caddyfile.behind-proxy routes.caddy /etc/caddy/

@@ -588,7 +588,7 @@ The pending files of `migrations/` are applied at startup.
 
 ### Client address
 
-The client of a request is the address a reverse proxy on the same host or on a private network names last in `X-Forwarded-For`, such as Caddy in `deploy/`, which replaces the value the client sent. A client reaching the server directly is never trusted with that header. The logs leave the client address out.
+The client of a request is the address a reverse proxy on the same host or on a private network names last in `X-Forwarded-For`, such as Caddy in `deploy/`, which replaces the value the client sent. Behind several such proxies, it is the last address that is not one of theirs. A client reaching the server directly is never trusted with that header. The logs leave the client address out.
 
 Docker's IPv6 port publishing hides the client behind the gateway, as for [SMTP](#spf-dkim-and-dmarc): with an AAAA record on `MX_HOST`, every IPv6 client would count as one.
 

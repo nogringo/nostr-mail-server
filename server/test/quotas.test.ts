@@ -197,6 +197,22 @@ test('a client reaching the server directly cannot name another IP address', asy
   expect(spoofed.json()).toEqual({ error: 'address_ip_quota' })
 })
 
+test('behind two proxies, the client is the one the first of them names', async () => {
+  const { app, alice } = await setup({ addressesPerIpPerHour: 1 })
+
+  await putFrom(app, alice, '/domains/example.com/addresses/alice', '203.0.113.7, 172.21.0.4')
+  const other = await putFrom(app, alice, '/domains/example.com/addresses/alice2', '198.51.100.4, 172.21.0.4')
+  const spoofed = await putFrom(
+    app,
+    alice,
+    '/domains/example.com/addresses/alice3',
+    '192.0.2.1, 203.0.113.7, 172.21.0.4',
+  )
+
+  expect(other.statusCode).toBe(201)
+  expect(spoofed.json()).toEqual({ error: 'address_ip_quota' })
+})
+
 test.each([
   ['203.0.113.7', '203.0.113.7'],
   ['::ffff:203.0.113.7', '203.0.113.7'],

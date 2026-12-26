@@ -55,7 +55,7 @@ To run your own code, clone the repository and work from `deploy/`, where `sudo 
 
 ## Next to other services
 
-Caddy takes ports 80 and 443, so on a machine that serves other sites, it serves them too. Two things only that machine holds go next to `compose.yml`: `sites/`, whose `.caddy` files are added to the [Caddyfile](../web/Caddyfile), and `compose.override.yml`, which Compose reads along with `compose.yml`. It gives Caddy those files and the Docker network of the other services:
+Caddy takes ports 80 and 443, so on a machine that serves other sites, it serves them too, unless it stays [behind the proxy already there](#behind-another-reverse-proxy). Two things only that machine holds go next to `compose.yml`: `sites/`, whose `.caddy` files are added to the [Caddyfile](../web/Caddyfile), and `compose.override.yml`, which Compose reads along with `compose.yml`. It gives Caddy those files and the Docker network of the other services:
 
 ```yaml
 services:
@@ -87,6 +87,50 @@ services:
 ```
 
 Caddy reads a changed file after `sudo docker compose up -d --force-recreate --no-deps web`. Check it first with `sudo docker compose run --rm --no-deps web caddy validate --config /etc/caddy/Caddyfile`.
+
+## Behind another reverse proxy
+
+A machine whose reverse proxy keeps ports 80 and 443 leaves it in front: it holds the certificates, and `web` answers it in plain HTTP. Port 25 still goes straight to `server`. This `compose.override.yml` puts `web` on the Docker network of the proxy, here `proxy`, and gives `server` the certificate of `SITE_HOST` for STARTTLS:
+
+```yaml
+services:
+  web:
+    command: caddy run --config /etc/caddy/Caddyfile.behind-proxy --adapter caddyfile
+    ports: !reset []
+    networks:
+      - default
+      - proxy
+
+  server:
+    environment:
+      TLS_CERT_FILE: /certs/mail.example.com.crt
+      TLS_KEY_FILE: /certs/mail.example.com.key
+    volumes:
+      - /path/to/the/certificates:/certs:ro
+
+networks:
+  proxy:
+    external: true
+```
+
+For a proxy that runs outside Docker, leave out the networks and publish `web` to the machine alone, with `ports: !override ["127.0.0.1:8080:80"]`.
+
+The proxy sends three kinds of hosts to `web`: `SITE_HOST`, `nostr.SITE_HOST`, and each connected domain whose A record points at this machine. With Caddy:
+
+```
+mail.example.com, nostr.mail.example.com, example.com {
+	reverse_proxy nostr-mail-server-web-1:80
+}
+```
+
+A connected domain that already has a site on this proxy keeps it, and only sends `/.well-known/nostr.json` to `web`. Any other proxy has to do what Caddy does by default:
+
+- keep the `Host` header, which the signature of each request covers;
+- add the address of the client to `X-Forwarded-For`, or every client shares the same hourly limits;
+- let WebSockets through on `nostr.SITE_HOST`;
+- take request bodies as large as the mail your server sends. Nginx stops at 1 MB by default.
+
+`server` runs as uid 10001 and has to be able to read both certificate files. It reads them again every hour, so mount their directory rather than the files, which a renewal replaces. Caddy keeps its keys readable by their owner only: run it as that uid too (`user: "10001:10001"`), once its data and configuration directories belong to it (`chown -R 10001:10001`). Its certificates are in `caddy/certificates/acme-v02.api.letsencrypt.org-directory/<host>/` of its data directory, with `cert_issuer acme` in its global options so that they stay there.
 
 ## Spam
 

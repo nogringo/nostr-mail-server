@@ -1,0 +1,22 @@
+# Plain HTTP for another reverse proxy, which holds the certificates, see "Behind another reverse proxy" in
+# deploy/README.md.
+{
+	# That proxy names the client in X-Forwarded-For.
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+import routes.caddy
+
+http://{$SITE_HOST} {
+	import mail_site
+}
+
+http://nostr.{$SITE_HOST} {
+	import mail_nostr
+}
+
+http:// {
+	import mail_domain
+}

@@ -1,0 +1,49 @@
+# What each kind of host serves, whether this Caddy holds the certificates (Caddyfile) or another proxy
+# does (Caddyfile.behind-proxy).
+
+(mail_site) {
+	encode
+
+	@api path /account /domains/* /members/* /admin/* /.well-known/nostr.json /nip05/* /healthz
+	handle @api {
+		reverse_proxy server:3000
+	}
+
+	# The pages are built as admin.html: /admin is the page, /admin/* the API.
+	handle {
+		root * /srv
+		try_files {path}.html {path}
+		file_server
+	}
+}
+
+# The relay and the Blossom server the domain keys announce, on a host of their
+# own so that no uploaded blob shares the origin of the site.
+(mail_nostr) {
+	@nostr path / /upload
+	handle @nostr {
+		reverse_proxy server:3000
+	}
+
+	# Blossom names a blob by its hash.
+	@blob path_regexp ^/(pin/[0-9a-f]{64}|[0-9a-f]{64}(\.[a-z0-9]+)?)$
+	handle @blob {
+		reverse_proxy server:3000
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# The connected domains, whose A record points here, only serve their NIP-05.
+(mail_domain) {
+	handle /.well-known/nostr.json {
+		reverse_proxy server:3000
+	}
+
+	# Temporary, so browsers drop it once the domain serves NIP-05 from its own website.
+	handle {
+		redir https://{$SITE_HOST}/ 302
+	}
+}
