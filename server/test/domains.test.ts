@@ -369,7 +369,17 @@ test.each([
       authorization(alice.sk, {
         method: 'PUT',
         path: '/domains/example.com',
-        createdAt: Math.floor(Date.now() / 1000) - 120,
+        createdAt: Math.floor(Date.now() / 1000) - 660,
+      }),
+  },
+  {
+    name: 'dated in the future',
+    reason: 'stale_event',
+    token: () =>
+      authorization(alice.sk, {
+        method: 'PUT',
+        path: '/domains/example.com',
+        createdAt: Math.floor(Date.now() / 1000) + 120,
       }),
   },
   {

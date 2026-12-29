@@ -28,16 +28,22 @@ export default function SignIn({ title, children, onSignIn, onCancel }: Props) {
   const [credential, setCredential] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState<'extension' | 'bunker' | 'key' | null>(null)
-  const [authUrl, setAuthUrl] = useState<string | null>(null)
   const [connectUri, setConnectUri] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const connectAbort = useRef<AbortController | null>(null)
+  const bunkerAbort = useRef<AbortController | null>(null)
   const errorId = useId()
   const extension = hasExtension()
   const secretKey = isSecretKey(credential)
   const encrypted = isEncryptedKey(credential)
 
-  useEffect(() => () => connectAbort.current?.abort(), [])
+  useEffect(
+    () => () => {
+      connectAbort.current?.abort()
+      bunkerAbort.current?.abort()
+    },
+    [],
+  )
 
   async function run(method: 'extension' | 'bunker' | 'key', signIn: () => Promise<Signer>) {
     setBusy(method)
@@ -48,15 +54,19 @@ export default function SignIn({ title, children, onSignIn, onCancel }: Props) {
       setError(describeError(failure, t.errors))
     } finally {
       setBusy(null)
-      setAuthUrl(null)
     }
   }
 
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!credential.trim()) return
-    if (secretKey) run('key', () => signInWithKey(credential, password))
-    else run('bunker', () => signInWithBunker(credential, setAuthUrl))
+    if (secretKey) {
+      run('key', () => signInWithKey(credential, password))
+      return
+    }
+    const abort = new AbortController()
+    bunkerAbort.current = abort
+    run('bunker', () => signInWithBunker(credential, abort.signal))
   }
 
   function showQrCode() {
@@ -168,14 +178,6 @@ export default function SignIn({ title, children, onSignIn, onCancel }: Props) {
             </>
           )}
           {secretKey && <p className="text-muted text-sm">{t.signIn.keyStays}</p>}
-          {authUrl && (
-            <p className="text-sm">
-              {t.signIn.approve}{' '}
-              <a href={authUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline">
-                {t.signIn.openApproval}
-              </a>
-            </p>
-          )}
         </form>
 
         <ErrorText id={errorId}>{error}</ErrorText>

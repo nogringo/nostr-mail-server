@@ -6,7 +6,7 @@ Lets the admins connect domains, tells them which DNS records to publish and che
 
 Every route below, up to [NIP-05](#nip-05), is authenticated with [NIP-98](https://github.com/nostr-protocol/nips/blob/master/98.md) (`Authorization: Nostr <base64 kind-27235 event>`), bound to the method and to the host and path of the request. The signing pubkey decides what the request may do: the keys of `ADMIN_PUBKEYS` are the admins, who manage every domain and every address, and any other key is a user, who manages the addresses it created.
 
-A request with a body needs the SHA-256 of that exact body, hex, in a `payload` tag, and a `payload` tag on a request without one names the hash of an empty body: otherwise `401 payload_mismatch`. A token is taken once: sent again while it is fresh, it answers `401 replayed_event`, so one that leaked from a log or a proxy is no use. The other refusals are `401 missing_auth`, `invalid_token`, `invalid_event`, `invalid_signature`, `stale_event` (more than 60 seconds off), `method_mismatch` and `url_mismatch`.
+A request with a body needs the SHA-256 of that exact body, hex, in a `payload` tag, and a `payload` tag on a request without one names the hash of an empty body: otherwise `401 payload_mismatch`. A token is taken once: sent again while it is fresh, it answers `401 replayed_event`, so one that leaked from a log or a proxy is no use. The other refusals are `401 missing_auth`, `invalid_token`, `invalid_event`, `invalid_signature`, `stale_event` (more than 10 minutes old, or more than 60 seconds in the future), `method_mismatch` and `url_mismatch`.
 
 ## Account
 

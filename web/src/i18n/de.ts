@@ -133,6 +133,8 @@ const de: Messages = {
     credentialPlaceholder: 'bunker://..., name@domain, nsec1... oder ncryptsec1...',
     passwordLabel: 'Passwort des ncryptsec',
     keyStays: 'Der Schlüssel bleibt in diesem Browser und wird nie gesendet. Melde dich ab, um ihn zu entfernen.',
+    waitingForBunker:
+      'Dein Bunker hat noch nicht geantwortet. Bestätige die Anfrage dort oder prüfe, ob er online ist.',
     approve: 'Dein Bunker bittet dich, diese Website zu bestätigen.',
     openApproval: 'Bestätigungsseite öffnen',
   },
@@ -570,7 +572,10 @@ const de: Messages = {
       no_extension: 'Keine Nostr-Erweiterung in diesem Browser gefunden.',
       invalid_bunker:
         'Gib einen bunker://-Link, die Adresse name@domain deines Bunkers, einen nsec oder einen ncryptsec ein.',
-      bunker_timeout: 'Dein Bunker hat nicht rechtzeitig geantwortet.',
+      bunker_canceled: 'Du hast die Anfrage abgebrochen, bevor dein Bunker geantwortet hat.',
+      bunker_unreachable: 'Dein Bunker ist über seine Relays nicht erreichbar. Versuche es noch einmal.',
+      stale_event:
+        'Diese Signatur ist älter als 10 Minuten, oder die Uhr dieses Geräts geht falsch. Versuche es noch einmal.',
       nostr_connect_closed: 'Die Relays haben die Verbindung geschlossen. Zeige den QR-Code erneut an.',
       invalid_secret_key: 'Gib einen geheimen Schlüssel ein, der mit nsec1 oder ncryptsec1 beginnt.',
       wrong_password: 'Dieses Passwort öffnet diesen ncryptsec nicht.',

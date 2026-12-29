@@ -7,7 +7,9 @@ import { asNostrEvent, findTagValue } from './nostr.js'
 // sends it as `Authorization: Nostr <base64>`. The event binds the request via
 // its `u` (absolute URL), `method` and `payload` (body hash) tags and a fresh `created_at`.
 export const NIP98_KIND = 27235
-export const NIP98_MAX_AGE_SECONDS = 60
+// The event is dated before its user reads the request and approves it, maybe on another device.
+export const NIP98_MAX_AGE_SECONDS = 600
+const MAX_CLOCK_SKEW_SECONDS = 60
 const EMPTY_BODY_HASH = sha256Hex('')
 
 export type Nip98Reason =
@@ -43,7 +45,8 @@ export function verifyNip98(request: Nip98Request, used: UsedTokens): Nip98Resul
   if (!event) return fail('invalid_token')
   if (event.kind !== NIP98_KIND) return fail('invalid_event')
   if (!verifyEvent(event)) return fail('invalid_signature')
-  if (Math.abs(request.nowSeconds - event.created_at) > NIP98_MAX_AGE_SECONDS) return fail('stale_event')
+  const age = request.nowSeconds - event.created_at
+  if (age > NIP98_MAX_AGE_SECONDS || age < -MAX_CLOCK_SKEW_SECONDS) return fail('stale_event')
 
   const method = findTagValue(event.tags, 'method')
   if (!method || method.toUpperCase() !== request.method.toUpperCase()) return fail('method_mismatch')

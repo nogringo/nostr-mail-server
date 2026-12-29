@@ -5,6 +5,7 @@ import { keepFocus } from '../lib/focus'
 import { listAccounts, restoreSession, type Signer, signOut, switchAccount } from '../lib/signer'
 import AccountMenu from './AccountMenu'
 import Admin from './Admin'
+import BunkerNotice from './BunkerNotice'
 import Connect from './Connect'
 import Dashboard from './Dashboard'
 import DomainPage from './DomainPage'
@@ -114,6 +115,7 @@ export default function App({ view, locale }: { view: keyof typeof VIEWS; locale
             </SignIn>
           )}
         </main>
+        <BunkerNotice />
       </div>
     </LocaleContext>
   )

@@ -1,7 +1,14 @@
 import { nip19 } from 'nostr-tools'
-import { type BunkerPointer, BunkerSigner, createNostrConnectURI, parseBunkerInput } from 'nostr-tools/nip46'
+import {
+  type BunkerPointer,
+  BunkerSigner,
+  type BunkerSignerParams,
+  createNostrConnectURI,
+  parseBunkerInput,
+} from 'nostr-tools/nip46'
 import * as nip49 from 'nostr-tools/nip49'
 import { type EventTemplate, finalizeEvent, generateSecretKey, getPublicKey, type NostrEvent } from 'nostr-tools/pure'
+import { showAuthUrl, untilAnswered } from './bunker'
 
 declare global {
   interface Window {
@@ -27,8 +34,8 @@ export type Account = Pick<Session, 'method' | 'pubkey'>
 
 const ACCOUNTS_KEY = 'nostr-mail.accounts'
 const ACTIVE_KEY = 'nostr-mail.active'
-// A bunker may wait for the user to approve the request on another device.
-const BUNKER_TIMEOUT_MS = 120_000
+// nostr-tools stops waiting after 30 seconds unless told otherwise.
+const BUNKER_PARAMS: BunkerSignerParams = { onauth: showAuthUrl, timeout: 0, authTimeout: 0 }
 const NOSTR_CONNECT_RELAYS = ['wss://relay.nmail.li/', 'wss://bucket.coracle.social/']
 
 export function hasExtension(): boolean {
@@ -41,19 +48,19 @@ export async function signInWithExtension(): Promise<Signer> {
   return signer
 }
 
-export async function signInWithBunker(input: string, onAuthUrl: (url: string) => void): Promise<Signer> {
+export async function signInWithBunker(input: string, abort: AbortSignal): Promise<Signer> {
   const pointer = await parseBunkerInput(input.trim())
   if (!pointer) throw new Error('invalid_bunker')
 
   const clientKey = generateSecretKey()
-  const bunker = BunkerSigner.fromBunker(clientKey, pointer, { onauth: onAuthUrl })
+  const bunker = BunkerSigner.fromBunker(clientKey, pointer, BUNKER_PARAMS)
   try {
-    await withTimeout(bunker.connect())
+    await untilAnswered(bunker.connect(), abort)
   } catch (error) {
     await bunker.close()
     throw error
   }
-  return startBunkerSession(bunker, clientKey)
+  return startBunkerSession(bunker, clientKey, abort)
 }
 
 export function nostrConnect(abort: AbortSignal): { uri: string; signedIn: Promise<Signer> } {
@@ -66,8 +73,8 @@ export function nostrConnect(abort: AbortSignal): { uri: string; signedIn: Promi
     name: 'Nostr Mail',
     url: location.origin,
   })
-  const signedIn = BunkerSigner.fromURI(clientKey, uri, {}, abort).then(
-    (bunker) => startBunkerSession(bunker, clientKey),
+  const signedIn = BunkerSigner.fromURI(clientKey, uri, BUNKER_PARAMS, abort).then(
+    (bunker) => startBunkerSession(bunker, clientKey, abort),
     () => {
       throw new Error('nostr_connect_closed')
     },
@@ -139,7 +146,7 @@ async function openSession(session: Session): Promise<Signer> {
   if (session.method === 'key') return keySigner(decodeNsec(session.nsec))
 
   const clientKey = nip19.decode(session.clientKey as `nsec1${string}`).data
-  return bunkerSigner(BunkerSigner.fromBunker(clientKey, session.pointer), session.pubkey)
+  return bunkerSigner(BunkerSigner.fromBunker(clientKey, session.pointer, BUNKER_PARAMS), session.pubkey)
 }
 
 async function extensionSigner(): Promise<Signer> {
@@ -153,9 +160,9 @@ async function extensionSigner(): Promise<Signer> {
   }
 }
 
-async function startBunkerSession(bunker: BunkerSigner, clientKey: Uint8Array): Promise<Signer> {
+async function startBunkerSession(bunker: BunkerSigner, clientKey: Uint8Array, abort: AbortSignal): Promise<Signer> {
   try {
-    const pubkey = await withTimeout(bunker.getPublicKey())
+    const pubkey = await untilAnswered(bunker.getPublicKey(), abort)
     // The secret only works once: a restored session connects without it.
     save({ method: 'bunker', clientKey: nip19.nsecEncode(clientKey), pointer: { ...bunker.bp, secret: null }, pubkey })
     return bunkerSigner(bunker, pubkey)
@@ -198,16 +205,9 @@ function keySigner(secretKey: Uint8Array): Signer {
 function bunkerSigner(bunker: BunkerSigner, pubkey: string): Signer {
   return {
     pubkey,
-    signEvent: (event) => withTimeout(bunker.signEvent(event)),
+    signEvent: (event) => untilAnswered(bunker.signEvent(event)),
     close: () => bunker.close(),
   }
-}
-
-function withTimeout<T>(promise: Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('bunker_timeout')), BUNKER_TIMEOUT_MS)
-    promise.then(resolve, reject).finally(() => clearTimeout(timer))
-  })
 }
 
 async function waitFor(condition: () => boolean, timeoutMs: number): Promise<void> {
