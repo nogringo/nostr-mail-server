@@ -1,13 +1,13 @@
 import { type SubmitEvent, useEffect, useId, useState } from 'react'
 import { useLocale, useMessages } from '../i18n'
-import type { Address, AddressSettings, Api, DeletedAddress } from '../lib/api'
+import type { Address, AddressSettings, Api, DeletedAddress, SharedWith } from '../lib/api'
 import { describeError } from '../lib/errors'
 import { npubOf, shortNpub } from '../lib/format'
 import { Button, CopyButton, ErrorText, FIELD, fieldError, ROW_BUTTON, Target } from './ui'
 
 interface Props {
   domain: string
-  shared: boolean
+  shared: SharedWith | null
   api: Api
   ownPubkey: string
 }
@@ -22,9 +22,9 @@ export default function Addresses({ domain, shared, api, ownPubkey }: Props) {
   const [deleted, setDeleted] = useState<DeletedAddress[]>([])
   const [error, setError] = useState<string | null>(null)
   const ownNpub = npubOf(ownPubkey)
-  // As the server resolves npub addresses.
+  // As the server resolves npub addresses, but for an admin on the allowlist, which only its dashboard tells.
   const npubReceives =
-    shared ||
+    shared === 'everyone' ||
     addresses.some(({ pubkeys, enabled, ...address }) => enabled && !address.private && pubkeys.join() === ownPubkey)
 
   useEffect(() => {

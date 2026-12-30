@@ -8,8 +8,10 @@ import { generateKeyPair, parseNsec, parsePubkey } from '../nostr.js'
 import { checkRecords, expectedRecords } from '../records.js'
 import type { RelayNetwork } from '../relays.js'
 import type { SettingsStore } from '../settings.js'
-import type { ApiConfig, DnsLookup, Domain, DomainConfig, DomainRepository, Nip05Lookup } from '../types.js'
+import type { ApiConfig, DnsLookup, Domain, DomainConfig, DomainRepository, Nip05Lookup, SharedWith } from '../types.js'
 import { authenticateAdmin } from './auth.js'
+
+const SHARED_WITH: unknown[] = ['allowlist', 'everyone', null] satisfies (SharedWith | null)[]
 
 interface DomainParams {
   domain: string
@@ -125,7 +127,7 @@ export function registerDomainRoutes(
     if (!domain) return reply
 
     const shared = request.body?.shared
-    if (typeof shared !== 'boolean') return reply.code(400).send({ error: 'invalid_shared' })
+    if (!isAudience(shared)) return reply.code(400).send({ error: 'invalid_shared' })
     if (shared && domain.catchAllPubkey) return reply.code(409).send({ error: 'domain_catch_all' })
 
     return sendDomain(reply, await repo.setShared(domain.domain, shared))
@@ -177,6 +179,10 @@ export function registerDomainRoutes(
     request.log.info({ domain: name, admin }, 'Removed a domain')
     return reply.code(204).send()
   })
+}
+
+function isAudience(value: unknown): value is SharedWith | null {
+  return SHARED_WITH.includes(value)
 }
 
 // The private keys are left out: the nsec of the domain key has its own route.

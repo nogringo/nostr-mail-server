@@ -23,6 +23,7 @@ import type {
   Quotas,
   RecipientOutcome,
   RequestState,
+  SharedWith,
   StoredBlob,
   StoredSettings,
 } from './types.js'
@@ -63,7 +64,7 @@ interface DomainRow {
   bridge_private_key: string
   blossom_servers: string[]
   nip05: Nip05Host
-  shared: boolean
+  shared: SharedWith | null
   catch_all_pubkey: string | null
   checks: DomainChecks | null
   checked_at: Date | null
@@ -228,7 +229,7 @@ export class PgDomainRepository implements DomainRepository {
     return this.updateDomain(domain, 'nip05 = $2', [nip05])
   }
 
-  setShared(domain: string, shared: boolean): Promise<Domain | null> {
+  setShared(domain: string, shared: SharedWith | null): Promise<Domain | null> {
     return this.updateDomain(domain, 'shared = $2', [shared])
   }
 
@@ -236,9 +237,11 @@ export class PgDomainRepository implements DomainRepository {
     return this.updateDomain(domain, 'catch_all_pubkey = $2', [pubkey])
   }
 
-  async listSharedDomains(): Promise<string[]> {
+  async listSharedDomains(pubkey: string): Promise<string[]> {
+    const audiences: SharedWith[] = (await this.isListedKey(pubkey)) ? ['allowlist', 'everyone'] : ['everyone']
     const result = await this.pool.query<{ domain: string }>(
-      'select domain from domains where shared order by domain asc',
+      'select domain from domains where shared = any($1) order by domain asc',
+      [audiences],
     )
     return result.rows.map((row) => row.domain)
   }

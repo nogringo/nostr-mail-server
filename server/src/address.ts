@@ -75,8 +75,13 @@ export function parseEmailAddress(value: string): { localPart: string; domain: s
 // An npub address is not stored: it keeps no counts and blocks no sender.
 type Mailbox = Pick<Address, 'pubkeys' | 'enabled' | 'blockedSenders'> & { stored: boolean }
 
-// The pubkey of an npub address, which may write it in hex or base36 too: any on a shared domain, and on the others
-// one that NIP-05 already shows there. Taking the admins or the keys of private addresses too would let anyone find them by trying npubs.
+// Whether the key creates addresses on the domain for itself, and has an npub address there.
+export async function isSharedWith(repo: DomainRepository, { shared }: Domain, pubkey: string): Promise<boolean> {
+  return shared === 'everyone' || (shared === 'allowlist' && (await repo.isListedKey(pubkey)))
+}
+
+// The pubkey of an npub address, which may write it in hex or base36 too: one the domain is shared with, or one that
+// NIP-05 already shows there. Taking the admins or the keys of private addresses too would let anyone find them by trying npubs.
 export async function findNpubPubkey(
   repo: DomainRepository,
   domain: Domain,
@@ -84,7 +89,8 @@ export async function findNpubPubkey(
 ): Promise<string | null> {
   const pubkey = decodeKeyLocalPart(localPart)
   if (!pubkey) return null
-  return domain.shared || (await repo.hasPublicAddress(domain.domain, pubkey)) ? pubkey : null
+  const receives = (await isSharedWith(repo, domain, pubkey)) || (await repo.hasPublicAddress(domain.domain, pubkey))
+  return receives ? pubkey : null
 }
 
 // The pubkeys behind an address of a connected domain: a local part that writes a

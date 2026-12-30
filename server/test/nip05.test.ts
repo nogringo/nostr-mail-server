@@ -72,7 +72,7 @@ test('_smtp resolves to the own key of each domain', async () => {
 
 test('any npub resolves on a shared domain, in hex and base36 too, without a stored address', async () => {
   const { repo, app } = await setup()
-  await repo.setShared('example.com', true)
+  await repo.setShared('example.com', 'everyone')
 
   for (const name of [npubEncode(STRANGER), STRANGER, BigInt(`0x${STRANGER}`).toString(36)]) {
     const response = await lookup(app, 'example.com', `?name=${name}`)

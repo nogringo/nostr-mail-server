@@ -134,7 +134,7 @@ async function findSendingAddress(
   const created = (await repo.listKeyAddresses(pubkey)).find((address) => address.createdBy === pubkey)
   if (created) return created
 
-  const [domain] = await repo.listSharedDomains()
+  const [domain] = await repo.listSharedDomains(pubkey)
   return domain ? { localPart: npubEncode(pubkey), domain } : null
 }
 

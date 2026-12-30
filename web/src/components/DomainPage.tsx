@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { localize, useLocale, useMessages } from '../i18n'
-import { type Api, ApiError, createApi, type DnsRecord, type Domain, type RecordId } from '../lib/api'
+import { type Api, ApiError, createApi, type DnsRecord, type Domain, type RecordId, type SharedWith } from '../lib/api'
 import { domainStatus } from '../lib/domain'
 import { describeError } from '../lib/errors'
 import { timeAgo } from '../lib/format'
@@ -16,6 +16,8 @@ import { BackLink, Button, Confirmation, ErrorText, TONES } from './ui'
 type Tab = 'addresses' | 'dns' | 'settings'
 
 const TABS: Tab[] = ['addresses', 'dns', 'settings']
+
+const AUDIENCES: (SharedWith | null)[] = [null, 'allowlist', 'everyone']
 
 const RECEIVE: RecordId[] = ['mx']
 const SEND: RecordId[] = ['spf', 'dkim', 'dmarc']
@@ -77,7 +79,7 @@ function DomainView({ initial, api, ownPubkey }: { initial: Domain; api: Api; ow
           ownPubkey={ownPubkey}
           onChange={setDomain}
         />
-        <SharedSwitch domain={domain} api={api} onChange={setDomain} />
+        <SharedChoice domain={domain} api={api} onChange={setDomain} />
       </div>
     ),
     dns: <DnsPanel domain={domain} api={api} onChange={setDomain} />,
@@ -142,45 +144,53 @@ function DnsPanel({ domain, api, onChange }: { domain: Domain; api: Api; onChang
 }
 
 // A domain is shared or catch-all, never both.
-function SharedSwitch({ domain, api, onChange }: { domain: Domain; api: Api; onChange: (domain: Domain) => void }) {
+function SharedChoice({ domain, api, onChange }: { domain: Domain; api: Api; onChange: (domain: Domain) => void }) {
   const t = useMessages()
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState<{ shared: SharedWith | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const blocked = domain.catchAllPubkey !== null
+  const { shared: current } = pending ?? domain
 
-  async function change(shared: boolean) {
-    setBusy(true)
+  async function choose(shared: SharedWith | null) {
+    setPending({ shared })
     setError(null)
     try {
       onChange(await api.setShared(domain.domain, shared))
     } catch (failure) {
       setError(describeError(failure, t.errors))
     } finally {
-      setBusy(false)
+      setPending(null)
     }
   }
 
   return (
-    <div>
-      <h2 className="font-medium">{t.domainPage.shared.title}</h2>
-      <label className="mt-3 flex w-fit cursor-pointer items-start gap-2 text-sm has-disabled:cursor-default pointer-coarse:py-1">
-        <input
-          type="checkbox"
-          checked={domain.shared}
-          disabled={busy || blocked}
-          onChange={(event) => change(event.target.checked)}
-          className="mt-1 accent-accent"
-        />
-        <span>
-          {t.domainPage.shared.label(domain.domain)}
-          <span className="block max-w-xl text-muted">
-            {t.domainPage.shared.note}
-            {blocked && ` ${t.domainPage.shared.blocked}`}
-          </span>
-        </span>
-      </label>
+    <fieldset disabled={pending !== null || blocked}>
+      <legend>
+        <h2 className="font-medium">{t.domainPage.shared.title}</h2>
+      </legend>
+      <p className="mt-1 max-w-xl text-muted text-sm">
+        {t.domainPage.shared.note}
+        {blocked && ` ${t.domainPage.shared.blocked}`}
+      </p>
+      <div className="mt-3 space-y-1.5 text-sm">
+        {AUDIENCES.map((shared) => (
+          <label
+            key={shared}
+            className="flex w-fit cursor-pointer items-center gap-2 has-disabled:cursor-default pointer-coarse:py-3"
+          >
+            <input
+              type="radio"
+              name="shared"
+              checked={current === shared}
+              onChange={() => choose(shared)}
+              className="accent-accent"
+            />
+            {t.domainPage.shared.audiences[shared ?? 'admins']}
+          </label>
+        ))}
+      </div>
       <ErrorText>{error}</ErrorText>
-    </div>
+    </fieldset>
   )
 }
 

@@ -83,7 +83,7 @@ test('receive answers why a wrap is refused, the same to a copy that comes meanw
 
 test('an email refused because its sender is no member asks the admins, once, and says so until they answer', async () => {
   const { repo, outbox, domain } = await setup()
-  await repo.setShared('example.com', true)
+  await repo.setShared('example.com', 'everyone')
   const bob = signer()
   const mailFrom = `${npubEncode(bob.pubkey)}@example.com`
   const wrap = outboundWrap(bob, domain.bridgePubkey, { mailFrom })
@@ -108,7 +108,7 @@ test('an email refused because its sender is no member asks the admins, once, an
 
 test('a refusal is in the language of the profile of the sender, and in English when it is slow to come', async () => {
   const { repo, network, outbox, domain } = await setup()
-  await repo.setShared('example.com', true)
+  await repo.setShared('example.com', 'everyone')
   const [bob, carol] = [signer(), signer()]
   network.languages.set(bob.pubkey, ['fr-FR'])
   const mailFrom = `${npubEncode(bob.pubkey)}@example.com`
@@ -140,7 +140,7 @@ test('a refusal is in the language of the profile of the sender, and in English 
 
 test('the admins get one email about a key that tries to send, however many emails it sends at once', async () => {
   const { repo, network, blobs, transport, domain, settings } = await setup()
-  await repo.setShared('example.com', true)
+  await repo.setShared('example.com', 'everyone')
   const [admin, bob] = [signer(), signer()]
   const logger = { info: () => {}, error: () => {} }
   const { mxHost } = domainConfig
@@ -160,7 +160,7 @@ test('the admins get one email about a key that tries to send, however many emai
 
 test('trying to send counts in the requests of the IP address, and the other refusals ask nothing', async () => {
   const { repo, outbox, domain, settings } = await setup()
-  await repo.setShared('example.com', true)
+  await repo.setShared('example.com', 'everyone')
   await settings.update({ quotas: { requestsPerIpPerHour: 1 } })
   const [bob, carol, banned] = [signer(), signer(), signer()]
   await repo.blockKey(banned.pubkey)

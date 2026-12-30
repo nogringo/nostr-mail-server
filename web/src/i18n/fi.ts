@@ -219,9 +219,13 @@ const fi: Messages = {
     sections: (domain: string) => `Verkkotunnuksen ${domain} osiot`,
     missing: 'Tätä verkkotunnusta ei ole yhdistetty tähän palvelimeen.',
     shared: {
-      title: 'Avoin kaikille',
-      label: (domain: string) => `Kuka tahansa voi luoda osoitteita verkkotunnukseen ${domain}`,
-      note: 'Jokainen tälle sivustolle kirjautuva luo ne omalle avaimelleen, ja ne näkyvät yllä olevassa luettelossa, josta voit poistaa niitä. Jokainen npub saa myös postia osoitteeseen npub1...@ tässä verkkotunnuksessa. Vain jäsenet lähettävät näistä osoitteista. Nimet kuten abuse, postmaster ja support jäävät ylläpitäjille. Kun suljet verkkotunnuksen taas, jo luodut osoitteet säilyvät, samoin niiden avainten npub-osoitteet, joilla on julkinen osoite.',
+      title: 'Kuka voi luoda osoitteita',
+      audiences: {
+        admins: 'Vain ylläpitäjät',
+        allowlist: 'Ylläpitäjät ja sallittujen avainten luettelo',
+        everyone: 'Kaikki',
+      },
+      note: 'Avaimet, joille avaat verkkotunnuksen, luovat osoitteita itselleen, ja ne näkyvät yllä olevassa luettelossa, josta voit poistaa niitä. Nämä avaimet saavat myös postia osoitteeseen npub1...@ tässä verkkotunnuksessa. Vain jäsenet ja sallittujen avainten luettelon avaimet lähettävät näistä osoitteista. Kyseinen luettelo valitaan Ylläpito-sivun asetuksissa. Nimet kuten abuse, postmaster ja support jäävät ylläpitäjille. Kun suljet verkkotunnuksen taas, jo luodut osoitteet säilyvät, samoin niiden avainten npub-osoitteet, joilla on julkinen osoite.',
       blocked: 'Kytke ensin catch-all-osoite pois päältä.',
     },
     receive: {
@@ -248,7 +252,7 @@ const fi: Messages = {
     on: 'päällä',
     off: 'pois päältä',
     note: 'Osoite, jota ei vielä ole, kuten shop@ tai you+news@, luodaan yksityisenä valitsemallesi avaimelle, kun sen ensimmäinen posti saapuu, ja se näkyy yllä olevassa luettelossa. Poistettua osoitetta ei luoda uudelleen.',
-    blocked: 'Sulje ensin verkkotunnus kaikilta.',
+    blocked: 'Salli osoitteiden luominen ensin vain ylläpitäjille.',
     key: 'Avain, joka saa postin',
     change: 'Vaihda avain',
     turnOn: 'Kytke päälle',
@@ -383,7 +387,7 @@ const fi: Messages = {
       nostr: 'Rele ja Blossom-palvelin. Myös CNAME sivustoon toimii.',
     },
     namedAddresses: (n: number) => count(n, 'nimetty osoite', 'nimettyä osoitetta'),
-    openToEveryone: 'avoin kaikille',
+    sharedWith: { allowlist: 'avoin sallittujen avainten luettelolle', everyone: 'avoin kaikille' },
   },
 
   requests: {
@@ -523,9 +527,9 @@ const fi: Messages = {
       address_deleted:
         'Tämä osoite on poistettu. Tämän palvelimen ylläpitäjän on sallittava se uudelleen, ennen kuin kukaan voi luoda sen.',
       deleted_address_not_found: 'Tätä osoitetta ei ole enää merkitty poistetuksi. Lataa sivu uudelleen.',
-      domain_not_shared: 'Tämä verkkotunnus ei enää anna kenen tahansa luoda osoitteita. Lataa sivu uudelleen.',
+      domain_not_shared: 'Tämä verkkotunnus ei enää anna avaimesi luoda osoitteita. Lataa sivu uudelleen.',
       invalid_shared: 'Palvelin ei ymmärtänyt tätä muutosta. Lataa sivu uudelleen.',
-      domain_shared: 'Kuka tahansa voi luoda osoitteita tähän verkkotunnukseen. Sulje se ensin kaikilta.',
+      domain_shared: 'Muut avaimet voivat luoda osoitteita tähän verkkotunnukseen. Salli se ensin vain ylläpitäjille.',
       domain_catch_all: 'Catch-all-osoite on päällä. Kytke se ensin pois.',
       invalid_nsec: 'Anna nsec1-alkuinen salainen avain.',
       admin_key: 'Tämä avain kuuluu tämän palvelimen ylläpitäjälle. Käytä toista.',

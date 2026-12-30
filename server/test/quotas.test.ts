@@ -25,7 +25,7 @@ async function setup(quotas: Partial<Quotas> = {}) {
   const config = { ...apiConfig, adminPubkeys: [admin.pubkey] }
   const app = buildApp(repo, config, new FakeDns(), new FakeRelayNetwork(), settings)
   await connectDomain(repo, 'example.com')
-  await repo.setShared('example.com', true)
+  await repo.setShared('example.com', 'everyone')
   return { repo, app, admin, alice: signer() }
 }
 
@@ -93,7 +93,7 @@ test('the catch-all of a domain creates so many addresses an hour, even for an a
   const { repo, admin } = await setup()
   const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, addressesPerHour: 1 } })
   const quotas = new QuotaKeeper(repo, settings, [admin.pubkey])
-  await repo.setShared('example.com', false)
+  await repo.setShared('example.com', null)
   await repo.setCatchAll('example.com', admin.pubkey)
   await connectDomain(repo, 'other.example')
   await repo.setCatchAll('other.example', admin.pubkey)

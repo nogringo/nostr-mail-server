@@ -16,7 +16,7 @@ export function registerAccountRoutes(
     if (pubkey === null) return reply
 
     const [sharedDomains, addresses, blocked, vouchedFor, member, joinRequest] = await Promise.all([
-      repo.listSharedDomains(),
+      repo.listSharedDomains(pubkey),
       repo.listKeyAddresses(pubkey),
       repo.isBlockedKey(pubkey),
       isVouchedFor(repo, admins, pubkey),

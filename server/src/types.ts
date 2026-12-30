@@ -80,8 +80,8 @@ export interface Domain {
   // Where the domain's large mail is stored, published as the kind 10063 of its key.
   blossomServers: string[]
   nip05: Nip05Host
-  // Any key may create addresses on it for itself.
-  shared: boolean
+  // The keys that create addresses on it for themselves, and have an npub address there. Null for none.
+  shared: SharedWith | null
   // Mail to an address it does not know creates that address for this key, or is refused when null.
   catchAllPubkey: string | null
   checks: DomainChecks | null
@@ -92,6 +92,8 @@ export interface Domain {
 // Who serves https://<domain>/.well-known/nostr.json: this server, which the
 // domain's A record points to, or the domain's own website.
 export type Nip05Host = 'server' | 'owner'
+
+export type SharedWith = 'allowlist' | 'everyone'
 
 export type DomainSummary = Domain & {
   addressCount: number
@@ -290,9 +292,10 @@ export interface DomainRepository {
   createDomain(input: NewDomain): Promise<Domain>
   recordChecks(domain: string, checks: DomainChecks): Promise<Domain | null>
   setNip05Host(domain: string, nip05: Nip05Host): Promise<Domain | null>
-  setShared(domain: string, shared: boolean): Promise<Domain | null>
+  setShared(domain: string, shared: SharedWith | null): Promise<Domain | null>
   setCatchAll(domain: string, pubkey: string | null): Promise<Domain | null>
-  listSharedDomains(): Promise<string[]>
+  // Those shared with this key.
+  listSharedDomains(pubkey: string): Promise<string[]>
   // Also drops its addresses and the mail it has to send.
   deleteDomain(domain: string): Promise<boolean>
   // Also drops the outbound mail wrapped to the old key, since nothing opens it any more.

@@ -278,7 +278,7 @@ function DomainRow({ domain }: { domain: AdminDomain }) {
         </div>
         <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-muted text-sm">
           <span>{t.admin.namedAddresses(domain.addressCount)}</span>
-          {domain.shared && <span>{t.admin.openToEveryone}</span>}
+          {domain.shared && <span>{t.admin.sharedWith[domain.shared]}</span>}
           {domain.catchAllPubkey && <span>{t.catchAll.title.toLowerCase()}</span>}
           {domain.checkedAt && <span>{t.common.checked(timeAgo(domain.checkedAt, locale))}</span>}
         </div>

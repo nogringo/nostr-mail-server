@@ -12,7 +12,7 @@ const domain: Domain = {
   bridgePrivateKey: 'unused',
   blossomServers: [],
   nip05: 'server',
-  shared: false,
+  shared: null,
   catchAllPubkey: null,
   checks: null,
   checkedAt: null,

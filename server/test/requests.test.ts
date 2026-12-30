@@ -243,7 +243,7 @@ test('a key that deleted its addresses is told at its npub address, where a doma
   }
 
   await request(app, admin, 'PUT', `/members/${unreachable.pubkey}`)
-  await repo.setShared('example.com', true)
+  await repo.setShared('example.com', 'everyone')
   await request(app, admin, 'PUT', `/members/${alice.pubkey}`)
   await vi.waitFor(() => expect(emailsTo(alice)).toHaveLength(1))
 
@@ -277,7 +277,7 @@ test('a key that tried to send is told at the address it used, unless that one i
   const { repo, app, network, admin } = await setup()
   const [alice, bob] = [signer(), signer()]
   const shared = [await connectDomain(repo, 'a.example'), await connectDomain(repo, 'b.example')]
-  for (const { domain } of shared) await repo.setShared(domain, true)
+  for (const { domain } of shared) await repo.setShared(domain, 'everyone')
   await repo.addAttempt(alice.pubkey, `${npubEncode(alice.pubkey)}@b.example`)
   await repo.addAttempt(bob.pubkey, 'deleted@b.example')
 

@@ -212,9 +212,13 @@ const en = {
     sections: (domain: string) => `Sections of ${domain}`,
     missing: 'This domain is not connected to this server.',
     shared: {
-      title: 'Open to everyone',
-      label: (domain: string) => `Anyone can create addresses on ${domain}`,
-      note: 'Anyone who signs in on this site creates them for their own key, and they show in the list above, where you can remove them. Any npub also receives mail at npub1...@ on the domain. Only members send from these addresses. Names like abuse, postmaster and support stay with the admins. Closing it again keeps the addresses already created, and the npub addresses of the keys that have a public one.',
+      title: 'Who can create addresses',
+      audiences: {
+        admins: 'Only the admins',
+        allowlist: 'The admins and the allowlist',
+        everyone: 'Everyone',
+      },
+      note: 'Each key you open the domain to creates addresses for itself, and they show in the list above, where you can remove them. These keys also receive mail at npub1...@ on the domain. Only the members and the keys of the allowlist send from these addresses. The allowlist is set in the Settings of the Admin page. Names like abuse, postmaster and support stay with the admins. Closing the domain again keeps the addresses already created, and the npub addresses of the keys that have a public one.',
       blocked: 'Turn the catch-all off first.',
     },
     receive: {
@@ -241,7 +245,7 @@ const en = {
     on: 'on',
     off: 'off',
     note: 'An address that does not exist yet, like shop@ or you+news@, is created on its first mail for the key you choose, private, and shows in the list above. Once removed, it is not created again.',
-    blocked: 'Close the domain to everyone first.',
+    blocked: 'Let only the admins create addresses first.',
     key: 'Key that gets the mail',
     change: 'Change key',
     turnOn: 'Turn on',
@@ -375,7 +379,7 @@ const en = {
       nostr: 'The relay and Blossom server. A CNAME to the site works too.',
     },
     namedAddresses: (n: number) => count(n, 'named address', 'named addresses'),
-    openToEveryone: 'open to everyone',
+    sharedWith: { allowlist: 'open to the allowlist', everyone: 'open to everyone' },
   },
 
   requests: {
@@ -509,9 +513,9 @@ const en = {
       address_deleted:
         'This address was deleted. An admin of this server has to allow it again before anyone creates it.',
       deleted_address_not_found: 'This address is no longer deleted. Reload the page.',
-      domain_not_shared: 'This domain no longer lets anyone create addresses. Reload the page.',
+      domain_not_shared: 'This domain no longer lets your key create addresses. Reload the page.',
       invalid_shared: 'The server did not understand this change. Reload the page.',
-      domain_shared: 'Anyone can create addresses on this domain. Close it to everyone first.',
+      domain_shared: 'Other keys can create addresses on this domain. Let only the admins create them first.',
       domain_catch_all: 'The catch-all is on. Turn it off first.',
       invalid_nsec: 'Enter a secret key starting with nsec1.',
       admin_key: 'This key belongs to an admin of this server. Use another one.',

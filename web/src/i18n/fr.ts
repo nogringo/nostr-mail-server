@@ -221,9 +221,13 @@ const fr: Messages = {
     sections: (domain: string) => `Sections de ${domain}`,
     missing: "Ce domaine n'est pas connecté à ce serveur.",
     shared: {
-      title: 'Ouvert à tous',
-      label: (domain: string) => `Tout le monde peut créer des adresses sur ${domain}`,
-      note: 'Toute personne connectée à ce site les crée pour sa propre clé, et elles apparaissent dans la liste ci-dessus, où vous pouvez les supprimer. Tout npub reçoit aussi des e-mails à npub1...@ sur le domaine. Seuls les membres envoient depuis ces adresses. Les noms comme abuse, postmaster et support restent aux admins. Le refermer garde les adresses déjà créées, et les adresses npub des clés qui en ont une publique.',
+      title: 'Qui peut créer des adresses',
+      audiences: {
+        admins: 'Seulement les admins',
+        allowlist: 'Les admins et la liste de clés autorisées',
+        everyone: 'Tout le monde',
+      },
+      note: 'Les clés à qui vous ouvrez le domaine créent des adresses pour elles-mêmes, et celles-ci apparaissent dans la liste ci-dessus, où vous pouvez les supprimer. Ces clés reçoivent aussi des e-mails à npub1...@ sur le domaine. Seuls les membres et les clés de la liste de clés autorisées envoient depuis ces adresses. Cette liste se choisit dans les Paramètres de la page Admin. Les noms comme abuse, postmaster et support restent aux admins. Refermer le domaine garde les adresses déjà créées, et les adresses npub des clés qui en ont une publique.',
       blocked: "Désactivez d'abord le catch-all.",
     },
     receive: {
@@ -250,7 +254,7 @@ const fr: Messages = {
     on: 'activé',
     off: 'désactivé',
     note: "Une adresse qui n'existe pas encore, comme boutique@ ou vous+infos@, est créée à son premier e-mail pour la clé que vous choisissez, privée, et apparaît dans la liste ci-dessus. Une fois supprimée, elle n'est plus recréée.",
-    blocked: "Fermez d'abord le domaine à tous.",
+    blocked: "Réservez d'abord la création d'adresses aux admins.",
     key: 'Clé qui reçoit les e-mails',
     change: 'Changer la clé',
     turnOn: 'Activer',
@@ -385,7 +389,7 @@ const fr: Messages = {
       nostr: 'Le relais et le serveur Blossom. Un CNAME vers le site convient aussi.',
     },
     namedAddresses: (n: number) => count(n, 'adresse nommée', 'adresses nommées'),
-    openToEveryone: 'ouvert à tous',
+    sharedWith: { allowlist: 'ouvert à la liste de clés autorisées', everyone: 'ouvert à tous' },
   },
 
   requests: {
@@ -525,9 +529,9 @@ const fr: Messages = {
       address_deleted:
         "Cette adresse a été supprimée. Un admin de ce serveur doit l'autoriser à nouveau avant que quiconque la crée.",
       deleted_address_not_found: "Cette adresse n'est plus supprimée. Rechargez la page.",
-      domain_not_shared: 'Ce domaine ne laisse plus tout le monde créer des adresses. Rechargez la page.',
+      domain_not_shared: 'Ce domaine ne laisse plus votre clé créer des adresses. Rechargez la page.',
       invalid_shared: "Le serveur n'a pas compris ce changement. Rechargez la page.",
-      domain_shared: "Tout le monde peut créer des adresses sur ce domaine. Fermez-le d'abord à tous.",
+      domain_shared: "D'autres clés peuvent créer des adresses sur ce domaine. Réservez-le d'abord aux admins.",
       domain_catch_all: "Le catch-all est activé. Désactivez-le d'abord.",
       invalid_nsec: 'Saisissez une clé secrète commençant par nsec1.',
       admin_key: "Cette clé est celle d'un admin de ce serveur. Utilisez-en une autre.",

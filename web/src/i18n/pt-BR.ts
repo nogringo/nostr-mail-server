@@ -222,9 +222,13 @@ const ptBR: Messages = {
     sections: (domain: string) => `Seções de ${domain}`,
     missing: 'Este domínio não está conectado a este servidor.',
     shared: {
-      title: 'Aberto a todos',
-      label: (domain: string) => `Qualquer pessoa pode criar endereços em ${domain}`,
-      note: 'Quem entra neste site cria esses endereços para a própria chave, e eles aparecem na lista acima, onde você pode removê-los. Qualquer npub também recebe e-mails em npub1...@ no domínio. Só os membros enviam a partir desses endereços. Nomes como abuse, postmaster e support ficam com os administradores. Fechar o domínio de novo mantém os endereços já criados, e os endereços npub das chaves que têm um endereço público.',
+      title: 'Quem pode criar endereços',
+      audiences: {
+        admins: 'Só os administradores',
+        allowlist: 'Os administradores e a lista de chaves autorizadas',
+        everyone: 'Todos',
+      },
+      note: 'As chaves para as quais você abre o domínio criam endereços para si mesmas, e eles aparecem na lista acima, onde você pode removê-los. Essas chaves também recebem e-mails em npub1...@ no domínio. Só os membros e as chaves da lista de chaves autorizadas enviam a partir desses endereços. Essa lista é definida nas Configurações da página de Administração. Nomes como abuse, postmaster e support ficam com os administradores. Fechar o domínio de novo mantém os endereços já criados, e os endereços npub das chaves que têm um endereço público.',
       blocked: 'Desative o catch-all primeiro.',
     },
     receive: {
@@ -251,7 +255,7 @@ const ptBR: Messages = {
     on: 'ativado',
     off: 'desativado',
     note: 'Um endereço que ainda não existe, como shop@ ou you+news@, é criado como privado no primeiro e-mail que recebe, para a chave que você escolher, e aparece na lista acima. Depois de removido, ele não é criado de novo.',
-    blocked: 'Feche o domínio a todos primeiro.',
+    blocked: 'Reserve primeiro a criação de endereços aos administradores.',
     key: 'Chave que recebe os e-mails',
     change: 'Trocar a chave',
     turnOn: 'Ativar',
@@ -386,7 +390,7 @@ const ptBR: Messages = {
       nostr: 'O relay e o servidor Blossom. Um CNAME para o site também funciona.',
     },
     namedAddresses: (n: number) => count(n, 'endereço com nome', 'endereços com nome'),
-    openToEveryone: 'aberto a todos',
+    sharedWith: { allowlist: 'aberto à lista de chaves autorizadas', everyone: 'aberto a todos' },
   },
 
   requests: {
@@ -526,9 +530,9 @@ const ptBR: Messages = {
       address_deleted:
         'Este endereço foi excluído. Um administrador deste servidor precisa liberá-lo de novo antes que alguém possa criá-lo.',
       deleted_address_not_found: 'Este endereço não está mais excluído. Recarregue a página.',
-      domain_not_shared: 'Este domínio não permite mais que qualquer pessoa crie endereços. Recarregue a página.',
+      domain_not_shared: 'Este domínio não permite mais que sua chave crie endereços. Recarregue a página.',
       invalid_shared: 'O servidor não entendeu esta alteração. Recarregue a página.',
-      domain_shared: 'Qualquer pessoa pode criar endereços neste domínio. Feche-o a todos primeiro.',
+      domain_shared: 'Outras chaves podem criar endereços neste domínio. Reserve-o primeiro aos administradores.',
       domain_catch_all: 'O catch-all está ativado. Desative-o primeiro.',
       invalid_nsec: 'Digite uma chave secreta que comece com nsec1.',
       admin_key: 'Esta chave é de um administrador deste servidor. Use outra.',

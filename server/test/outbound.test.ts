@@ -3,7 +3,7 @@ import { createRumor, createSeal, createWrap, wrapEvent } from 'nostr-tools/nip5
 import { hexToBytes } from 'nostr-tools/utils'
 import { expect, test } from 'vitest'
 import { checkAuthor, checkSender, MAX_OUTBOUND_RECIPIENTS, openOutboundWrap, Refusal } from '../src/outbound.js'
-import type { Domain } from '../src/types.js'
+import type { Domain, SharedWith } from '../src/types.js'
 import { MemoryDomainRepository, newDomain, outboundWrap, SENDING, signer } from './helpers.js'
 
 const ADMIN = signer().pubkey
@@ -153,7 +153,7 @@ test('a sender writes from the addresses that deliver to its key, even disabled'
 test('a key sends from its npub address, in hex and base36 too, once it is a member, or an admin', async () => {
   const { repo, domain } = await setup()
   const bob = signer().pubkey
-  const shared = { ...domain, shared: true }
+  const shared = { ...domain, shared: 'everyone' as const }
 
   for (const name of [npubEncode(bob), bob, BigInt(`0x${bob}`).toString(36)]) {
     const address = `${name}@example.com`
@@ -176,13 +176,25 @@ test('a member sends from no npub address but its own, and only where that one r
   const bob = signer().pubkey
   await repo.addMember(alice.pubkey, ADMIN, null)
   await repo.addMember(bob, ADMIN, null)
-  const check = (pubkey: string, named: string, shared: boolean) =>
+  const check = (pubkey: string, named: string, shared: SharedWith | null) =>
     checkSender(repo, { ...domain, shared }, email(pubkey, `${npubEncode(named)}@example.com`), [ADMIN])
 
-  await expect(check(bob, alice.pubkey, true)).rejects.toThrow('is not an address of the sender')
-  await expect(check(bob, bob, false)).rejects.toThrow('does not exist: example.com is not open to everyone')
+  await expect(check(bob, alice.pubkey, 'everyone')).rejects.toThrow('is not an address of the sender')
+  await expect(check(bob, bob, null)).rejects.toThrow('does not exist: example.com is not open to everyone')
   // Alice has a public address there.
-  await expect(check(alice.pubkey, alice.pubkey, false)).resolves.toBeUndefined()
+  await expect(check(alice.pubkey, alice.pubkey, null)).resolves.toBeUndefined()
+})
+
+test('on a domain shared with the allowlist, a key of the list sends from its npub address, and no other member', async () => {
+  const { repo, domain } = await setup()
+  const [listed, member] = [signer().pubkey, signer().pubkey]
+  repo.listedKeys.add(listed)
+  await repo.addMember(member, ADMIN, null)
+  const check = (pubkey: string) =>
+    checkSender(repo, { ...domain, shared: 'allowlist' }, email(pubkey, `${npubEncode(pubkey)}@example.com`), [ADMIN])
+
+  await expect(check(listed)).resolves.toBeUndefined()
+  await expect(check(member)).rejects.toThrow('does not exist: example.com is not open to everyone')
 })
 
 test('a key sends from an address it created once it is a member, or an admin', async () => {
@@ -205,7 +217,7 @@ test('a key sends from an address it created once it is a member, or an admin', 
 test('a key of the allowlist sends like a member, unless the admins refused or blocked it', async () => {
   const { repo, domain } = await setup()
   const bob = signer().pubkey
-  const shared = { ...domain, shared: true }
+  const shared = { ...domain, shared: 'everyone' as const }
   repo.listedKeys.add(bob)
   await repo.putCreatedAddress({ domain: 'example.com', localPart: 'bob', pubkeys: [bob], createdBy: bob })
   const check = (address: string) => checkSender(repo, shared, email(bob, address), [ADMIN])

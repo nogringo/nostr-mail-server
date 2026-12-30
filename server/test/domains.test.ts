@@ -42,7 +42,7 @@ test('PUT connects a domain, in service at once, and returns the records to publ
 
   expect(response.statusCode).toBe(201)
   const { domain } = response.json()
-  expect(domain).toMatchObject({ domain: 'example.com', checkedAt: null, shared: false, catchAllPubkey: null })
+  expect(domain).toMatchObject({ domain: 'example.com', checkedAt: null, shared: null, catchAllPubkey: null })
   expect(domain.blossomServers).toEqual(testSettings.blossomServers)
   expect(domain.records.map((record: { id: string }) => record.id)).toEqual(['mx', 'nip05', 'spf', 'dkim', 'dmarc'])
   expect(domain.records.map((record: { check: unknown }) => record.check)).toEqual(Array(5).fill(null))

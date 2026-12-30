@@ -224,9 +224,13 @@ const de: Messages = {
     sections: (domain: string) => `Bereiche von ${domain}`,
     missing: 'Diese Domain ist nicht mit diesem Server verbunden.',
     shared: {
-      title: 'Für alle offen',
-      label: (domain: string) => `Jeder kann Adressen auf ${domain} erstellen`,
-      note: 'Wer sich auf dieser Website anmeldet, erstellt sie für den eigenen Schlüssel, und sie erscheinen in der Liste oben, wo du sie entfernen kannst. Jeder npub empfängt außerdem E-Mails unter npub1...@ auf der Domain. Nur Mitglieder senden von diesen Adressen. Namen wie abuse, postmaster und support bleiben den Admins vorbehalten. Schließt du die Domain wieder, bleiben die schon erstellten Adressen erhalten, ebenso die npub-Adressen der Schlüssel, die dort eine öffentliche Adresse haben.',
+      title: 'Wer Adressen erstellen darf',
+      audiences: {
+        admins: 'Nur die Admins',
+        allowlist: 'Die Admins und die Liste zugelassener Schlüssel',
+        everyone: 'Alle',
+      },
+      note: 'Die Schlüssel, für die du die Domain öffnest, erstellen Adressen für sich selbst, und diese erscheinen in der Liste oben, wo du sie entfernen kannst. Diese Schlüssel empfangen außerdem E-Mails unter npub1...@ auf der Domain. Nur Mitglieder und die Schlüssel auf der Liste zugelassener Schlüssel senden von diesen Adressen. Diese Liste legst du in den Einstellungen der Admin-Seite fest. Namen wie abuse, postmaster und support bleiben den Admins vorbehalten. Schließt du die Domain wieder, bleiben die schon erstellten Adressen erhalten, ebenso die npub-Adressen der Schlüssel, die dort eine öffentliche Adresse haben.',
       blocked: 'Schalte zuerst den Catch-all aus.',
     },
     receive: {
@@ -253,7 +257,7 @@ const de: Messages = {
     on: 'an',
     off: 'aus',
     note: 'Eine Adresse, die noch nicht existiert, wie shop@ oder you+news@, wird bei ihrer ersten E-Mail für den Schlüssel deiner Wahl erstellt, als private Adresse, und erscheint in der Liste oben. Einmal entfernt, wird sie nicht wieder erstellt.',
-    blocked: 'Schließe die Domain zuerst für alle.',
+    blocked: 'Erlaube zuerst nur den Admins, Adressen zu erstellen.',
     key: 'Schlüssel, der die E-Mails bekommt',
     change: 'Schlüssel ändern',
     turnOn: 'Einschalten',
@@ -388,7 +392,7 @@ const de: Messages = {
       nostr: 'Das Relay und der Blossom-Server. Ein CNAME auf die Website geht auch.',
     },
     namedAddresses: (n: number) => count(n, 'benannte Adresse', 'benannte Adressen'),
-    openToEveryone: 'für alle offen',
+    sharedWith: { allowlist: 'offen für die Liste zugelassener Schlüssel', everyone: 'für alle offen' },
   },
 
   requests: {
@@ -528,9 +532,9 @@ const de: Messages = {
       address_deleted:
         'Diese Adresse wurde gelöscht. Ein Admin dieses Servers muss sie wieder zulassen, bevor jemand sie erstellen kann.',
       deleted_address_not_found: 'Diese Adresse ist nicht mehr gelöscht. Lade die Seite neu.',
-      domain_not_shared: 'Auf dieser Domain kann nicht mehr jeder Adressen erstellen. Lade die Seite neu.',
+      domain_not_shared: 'Auf dieser Domain kann dein Schlüssel keine Adressen mehr erstellen. Lade die Seite neu.',
       invalid_shared: 'Der Server hat diese Änderung nicht verstanden. Lade die Seite neu.',
-      domain_shared: 'Auf dieser Domain kann jeder Adressen erstellen. Schließe sie zuerst für alle.',
+      domain_shared: 'Andere Schlüssel können auf dieser Domain Adressen erstellen. Erlaube es zuerst nur den Admins.',
       domain_catch_all: 'Der Catch-all ist an. Schalte ihn zuerst aus.',
       invalid_nsec: 'Gib einen geheimen Schlüssel ein, der mit nsec1 beginnt.',
       admin_key: 'Dieser Schlüssel gehört einem Admin dieses Servers. Nutze einen anderen.',

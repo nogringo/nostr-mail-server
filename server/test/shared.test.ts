@@ -1,6 +1,7 @@
 import { npubEncode } from 'nostr-tools/nip19'
 import { expect, test } from 'vitest'
 import { buildApp } from '../src/app.js'
+import type { SharedWith } from '../src/types.js'
 import {
   apiConfig,
   connectDomain,
@@ -12,7 +13,7 @@ import {
   signer,
 } from './helpers.js'
 
-async function setup({ shared = true } = {}) {
+async function setup({ shared = 'everyone' }: { shared?: SharedWith | null } = {}) {
   const repo = new MemoryDomainRepository()
   const admin = signer()
   const config = { ...apiConfig, adminPubkeys: [admin.pubkey] }
@@ -23,31 +24,35 @@ async function setup({ shared = true } = {}) {
 }
 
 test('an admin shares the domain and stops sharing it', async () => {
-  const { repo, app, admin } = await setup({ shared: false })
+  const { repo, app, admin, member } = await setup({ shared: null })
 
-  const shared = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: true })
-  expect(shared.statusCode).toBe(200)
-  expect(shared.json().domain.shared).toBe(true)
-  expect(await repo.listSharedDomains()).toEqual(['example.com'])
+  for (const audience of ['everyone', 'allowlist']) {
+    const shared = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: audience })
+    expect(shared.statusCode).toBe(200)
+    expect(shared.json().domain.shared).toBe(audience)
+    expect(await repo.listSharedDomains(member.pubkey)).toEqual(audience === 'everyone' ? ['example.com'] : [])
+  }
 
-  const closed = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: false })
-  expect(closed.json().domain.shared).toBe(false)
-  expect(await repo.listSharedDomains()).toEqual([])
+  const closed = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: null })
+  expect(closed.json().domain.shared).toBeNull()
+  expect(await repo.listSharedDomains(member.pubkey)).toEqual([])
 
   await app.close()
 })
 
-test('only an admin shares a domain, with a boolean', async () => {
-  const { repo, app, admin, member } = await setup({ shared: false })
+test('only an admin shares a domain, with the allowlist or everyone', async () => {
+  const { repo, app, admin, member } = await setup({ shared: null })
 
-  const invalid = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: 'yes' })
-  const other = await request(app, member, 'PUT', '/domains/example.com/shared', { shared: true })
+  const invalid = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: true })
+  const missing = await request(app, admin, 'PUT', '/domains/example.com/shared', {})
+  const other = await request(app, member, 'PUT', '/domains/example.com/shared', { shared: 'everyone' })
 
   expect(invalid.statusCode).toBe(400)
   expect(invalid.json()).toEqual({ error: 'invalid_shared' })
+  expect(missing.json()).toEqual({ error: 'invalid_shared' })
   expect(other.statusCode).toBe(403)
   expect(other.json()).toEqual({ error: 'not_admin' })
-  expect((await repo.findDomain('example.com'))?.shared).toBe(false)
+  expect((await repo.findDomain('example.com'))?.shared).toBeNull()
 
   await app.close()
 })
@@ -83,7 +88,7 @@ test('a key creates an address for itself on a shared domain', async () => {
 })
 
 test('a key creates no address on a domain that is not shared or not connected', async () => {
-  const { repo, app, member } = await setup({ shared: false })
+  const { repo, app, member } = await setup({ shared: null })
 
   const closed = await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
   const unknown = await request(app, member, 'PUT', '/domains/unknown.example/addresses/alice')
@@ -93,6 +98,47 @@ test('a key creates no address on a domain that is not shared or not connected',
   expect(unknown.statusCode).toBe(404)
   expect(unknown.json()).toEqual({ error: 'domain_not_found' })
   expect(await repo.findAddress('example.com', 'alice')).toBeNull()
+
+  await app.close()
+})
+
+test('on a domain shared with the allowlist, only the keys of the list have an npub address and create others', async () => {
+  const { repo, app, admin, member } = await setup({ shared: 'allowlist' })
+  const [stranger, invited] = [signer(), signer()]
+  repo.listedKeys.add(member.pubkey)
+  await repo.addMember(invited.pubkey, admin.pubkey, null)
+  const npubKey = async (key: typeof member) => {
+    const url = `/.well-known/nostr.json?name=${npubEncode(key.pubkey)}`
+    const response = await app.inject({ url, headers: { host: 'example.com' } })
+    return response.json().names[npubEncode(key.pubkey)]
+  }
+  const sharedDomains = async (key: typeof member) => (await request(app, key, 'GET', '/account')).json().sharedDomains
+
+  const named = await request(app, member, 'PUT', '/domains/example.com/addresses/alice', { private: true })
+  const random = await request(app, member, 'POST', '/domains/example.com/addresses', { private: true })
+
+  expect([named.statusCode, random.statusCode]).toEqual([201, 201])
+  expect(await npubKey(member)).toBe(member.pubkey)
+  expect(await sharedDomains(member)).toEqual(['example.com'])
+  for (const key of [stranger, invited]) {
+    const refusals = [
+      await request(app, key, 'PUT', '/domains/example.com/addresses/bob'),
+      await request(app, key, 'POST', '/domains/example.com/addresses', {}),
+    ]
+    for (const refused of refusals) {
+      expect(refused.statusCode).toBe(403)
+      expect(refused.json()).toEqual({ error: 'domain_not_shared' })
+    }
+    expect(await npubKey(key)).toBeUndefined()
+    expect(await sharedDomains(key)).toEqual([])
+  }
+
+  repo.listedKeys.clear()
+  const changed = await request(app, member, 'PUT', '/domains/example.com/addresses/alice', { enabled: false })
+  const late = await request(app, member, 'PUT', '/domains/example.com/addresses/alice2')
+  expect(changed.statusCode).toBe(200)
+  expect(late.json()).toEqual({ error: 'domain_not_shared' })
+  expect(await npubKey(member)).toBeUndefined()
 
   await app.close()
 })
@@ -163,7 +209,7 @@ test('a key that does not manage an address the catch-all created does not learn
 })
 
 test('the key of a catch-all manages the addresses it created', async () => {
-  const { repo, app, member } = await setup({ shared: false })
+  const { repo, app, member } = await setup({ shared: null })
   await repo.createCatchAllAddress('example.com', 'you+news', member.pubkey)
   const path = '/domains/example.com/addresses/you%2Bnews'
 
@@ -207,7 +253,7 @@ test.each(['abuse', 'postmaster', 'support', 'admin', 'no-reply', '_smtp', 'npub
 test('a key keeps managing its address once the domain is no longer shared, but creates no new one', async () => {
   const { repo, app, member } = await setup()
   await request(app, member, 'PUT', '/domains/example.com/addresses/alice')
-  await repo.setShared('example.com', false)
+  await repo.setShared('example.com', null)
 
   const hidden = await request(app, member, 'PUT', '/domains/example.com/addresses/alice', {
     private: true,
@@ -297,7 +343,7 @@ test('a key creates an address with a random name on a shared domain only', asyn
   const { repo, app, member } = await setup()
 
   const created = await request(app, member, 'POST', '/domains/example.com/addresses', { private: true })
-  await repo.setShared('example.com', false)
+  await repo.setShared('example.com', null)
   const closed = await request(app, member, 'POST', '/domains/example.com/addresses', {})
   const unknown = await request(app, member, 'POST', '/domains/other.example/addresses', {})
 

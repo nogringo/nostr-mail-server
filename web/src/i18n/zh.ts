@@ -206,9 +206,13 @@ const zh: Messages = {
     sections: (domain: string) => `${domain} 的各个部分`,
     missing: '此域名未连接到本服务器。',
     shared: {
-      title: '向所有人开放',
-      label: (domain: string) => `任何人都可以在 ${domain} 上创建地址`,
-      note: '在本网站登录的任何人都可以为自己的密钥创建地址，这些地址会显示在上方列表中，您可以在那里移除它们。任何 npub 也能在该域名的 npub1...@ 收到邮件。只有成员能从这些地址发送邮件。abuse、postmaster、support 等名称保留给管理员。重新关闭后，已创建的地址会保留，拥有公开地址的密钥的 npub 地址也会保留。',
+      title: '谁可以创建地址',
+      audiences: {
+        admins: '仅管理员',
+        allowlist: '管理员和允许名单中的密钥',
+        everyone: '所有人',
+      },
+      note: '您向其开放该域名的密钥可以为自己创建地址，这些地址会显示在上方列表中，您可以在那里移除它们。这些密钥也能在该域名的 npub1...@ 收到邮件。只有成员和允许名单中的密钥能从这些地址发送邮件。允许名单在管理页面的“设置”中指定。abuse、postmaster、support 等名称保留给管理员。改回仅管理员后，已创建的地址会保留，拥有公开地址的密钥的 npub 地址也会保留。',
       blocked: '请先关闭 Catch-all。',
     },
     receive: {
@@ -235,7 +239,7 @@ const zh: Messages = {
     on: '已开启',
     off: '已关闭',
     note: '尚不存在的地址（例如 shop@ 或 you+news@）会在收到第一封邮件时为您选择的密钥创建，设为私密，并显示在上方列表中。移除后不会再次创建。',
-    blocked: '请先停止向所有人开放该域名。',
+    blocked: '请先将创建地址的权限改为仅管理员。',
     key: '接收邮件的密钥',
     change: '更换密钥',
     turnOn: '开启',
@@ -366,7 +370,7 @@ const zh: Messages = {
       nostr: '中继和 Blossom 服务器。指向本网站的 CNAME 也可以。',
     },
     namedAddresses: (n: number) => `${n} 个命名地址`,
-    openToEveryone: '向所有人开放',
+    sharedWith: { allowlist: '向允许名单开放', everyone: '向所有人开放' },
   },
 
   requests: {
@@ -497,9 +501,9 @@ const zh: Messages = {
       address_taken: '此地址已被占用。请换一个名称。',
       address_deleted: '此地址已被删除。需要本服务器的管理员重新允许后，才能有人再创建它。',
       deleted_address_not_found: '此地址已不再处于删除状态。请刷新页面。',
-      domain_not_shared: '此域名已不再允许任何人创建地址。请刷新页面。',
+      domain_not_shared: '此域名已不再允许您的密钥创建地址。请刷新页面。',
       invalid_shared: '服务器无法理解此更改。请刷新页面。',
-      domain_shared: '任何人都可以在此域名上创建地址。请先停止向所有人开放。',
+      domain_shared: '其他密钥可以在此域名上创建地址。请先改为仅管理员可创建。',
       domain_catch_all: 'Catch-all 已开启。请先关闭它。',
       invalid_nsec: '请输入以 nsec1 开头的私钥。',
       admin_key: '此密钥属于本服务器的一位管理员。请使用其他密钥。',

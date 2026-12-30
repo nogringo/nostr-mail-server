@@ -236,7 +236,7 @@ test('an admin manages an address the catch-all created, whatever its local part
 
 test('only an admin lists the addresses of a domain and allows the deleted ones', async () => {
   const { repo, app, admin } = await setup()
-  await repo.setShared('example.com', true)
+  await repo.setShared('example.com', 'everyone')
   await request(app, admin, 'PUT', '/domains/example.com/addresses/bob')
   await request(app, admin, 'DELETE', '/domains/example.com/addresses/bob')
 

@@ -41,6 +41,7 @@ import type {
   RecipientOutcome,
   RequestState,
   ServerSettings,
+  SharedWith,
   StoredBlob,
   StoredSettings,
   TlsFiles,
@@ -163,7 +164,7 @@ export class MemoryDomainRepository implements DomainRepository {
     const domain: Domain = this.domains.get(input.domain) ?? {
       ...input,
       nip05: 'server',
-      shared: false,
+      shared: null,
       catchAllPubkey: null,
       checks: null,
       checkedAt: null,
@@ -182,7 +183,7 @@ export class MemoryDomainRepository implements DomainRepository {
     return this.updateDomain(domain, { nip05 })
   }
 
-  async setShared(domain: string, shared: boolean): Promise<Domain | null> {
+  async setShared(domain: string, shared: SharedWith | null): Promise<Domain | null> {
     return this.updateDomain(domain, { shared })
   }
 
@@ -190,10 +191,10 @@ export class MemoryDomainRepository implements DomainRepository {
     return this.updateDomain(domain, { catchAllPubkey: pubkey })
   }
 
-  async listSharedDomains(): Promise<string[]> {
-    this.assertAvailable()
+  async listSharedDomains(pubkey: string): Promise<string[]> {
+    const listed = await this.isListedKey(pubkey)
     return [...this.domains.values()]
-      .filter((domain) => domain.shared)
+      .filter(({ shared }) => shared === 'everyone' || (shared === 'allowlist' && listed))
       .map((domain) => domain.domain)
       .sort()
   }

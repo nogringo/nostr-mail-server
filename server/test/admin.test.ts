@@ -51,7 +51,7 @@ test('GET /admin/domains lists every domain with its records and its address cou
     checkedAt: domain.checkedAt,
     blossomServers: testSettings.blossomServers,
     nip05: 'server',
-    shared: false,
+    shared: null,
     catchAllPubkey: null,
     createdAt: domain.createdAt,
     addressCount: 2,

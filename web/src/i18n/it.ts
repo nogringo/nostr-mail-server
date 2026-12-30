@@ -220,9 +220,13 @@ const it: Messages = {
     sections: (domain: string) => `Sezioni di ${domain}`,
     missing: 'Questo dominio non è collegato a questo server.',
     shared: {
-      title: 'Aperto a tutti',
-      label: (domain: string) => `Chiunque può creare indirizzi su ${domain}`,
-      note: "Chiunque acceda a questo sito li crea per la propria chiave, e compaiono nell'elenco qui sopra, dove puoi rimuoverli. Ogni npub riceve anche email a npub1...@ sul dominio. Solo i membri inviano da questi indirizzi. Nomi come abuse, postmaster e support restano agli amministratori. Se lo richiudi, restano gli indirizzi già creati, e gli indirizzi npub delle chiavi che ne hanno uno pubblico.",
+      title: 'Chi può creare indirizzi',
+      audiences: {
+        admins: 'Solo gli amministratori',
+        allowlist: "Gli amministratori e l'elenco di chiavi autorizzate",
+        everyone: 'Tutti',
+      },
+      note: "Le chiavi a cui apri il dominio creano indirizzi per sé stesse, e questi compaiono nell'elenco qui sopra, dove puoi rimuoverli. Queste chiavi ricevono anche email a npub1...@ sul dominio. Solo i membri e le chiavi dell'elenco di chiavi autorizzate inviano da questi indirizzi. Quell'elenco si sceglie nelle Impostazioni della pagina Amministrazione. Nomi come abuse, postmaster e support restano agli amministratori. Se richiudi il dominio, restano gli indirizzi già creati, e gli indirizzi npub delle chiavi che ne hanno uno pubblico.",
       blocked: 'Disattiva prima il catch-all.',
     },
     receive: {
@@ -249,7 +253,7 @@ const it: Messages = {
     on: 'attivo',
     off: 'disattivo',
     note: "Un indirizzo che non esiste ancora, come shop@ o you+news@, viene creato alla sua prima email per la chiave che scegli, privato, e compare nell'elenco qui sopra. Una volta rimosso, non viene più creato.",
-    blocked: 'Chiudi prima il dominio a tutti.',
+    blocked: 'Riserva prima la creazione di indirizzi agli amministratori.',
     key: 'Chiave che riceve la posta',
     change: 'Cambia chiave',
     turnOn: 'Attiva',
@@ -384,7 +388,7 @@ const it: Messages = {
       nostr: 'Il relay e il server Blossom. Va bene anche un CNAME verso il sito.',
     },
     namedAddresses: (n: number) => count(n, 'indirizzo con nome', 'indirizzi con nome'),
-    openToEveryone: 'aperto a tutti',
+    sharedWith: { allowlist: "aperto all'elenco di chiavi autorizzate", everyone: 'aperto a tutti' },
   },
 
   requests: {
@@ -526,9 +530,9 @@ const it: Messages = {
       address_deleted:
         'Questo indirizzo è stato eliminato. Un amministratore di questo server deve autorizzarlo di nuovo prima che qualcuno lo crei.',
       deleted_address_not_found: 'Questo indirizzo non è più eliminato. Ricarica la pagina.',
-      domain_not_shared: 'Questo dominio non permette più a chiunque di creare indirizzi. Ricarica la pagina.',
+      domain_not_shared: 'Questo dominio non permette più alla tua chiave di creare indirizzi. Ricarica la pagina.',
       invalid_shared: 'Il server non ha capito questa modifica. Ricarica la pagina.',
-      domain_shared: 'Chiunque può creare indirizzi su questo dominio. Chiudilo prima a tutti.',
+      domain_shared: 'Altre chiavi possono creare indirizzi su questo dominio. Riservalo prima agli amministratori.',
       domain_catch_all: 'Il catch-all è attivo. Disattivalo prima.',
       invalid_nsec: 'Inserisci una chiave segreta che inizi con nsec1.',
       admin_key: "Questa chiave appartiene a un amministratore di questo server. Usane un'altra.",

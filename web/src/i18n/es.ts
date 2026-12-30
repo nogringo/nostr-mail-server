@@ -222,9 +222,13 @@ const es: Messages = {
     sections: (domain: string) => `Secciones de ${domain}`,
     missing: 'Este dominio no está conectado a este servidor.',
     shared: {
-      title: 'Abierto a todos',
-      label: (domain: string) => `Cualquiera puede crear direcciones en ${domain}`,
-      note: 'Quien inicia sesión en este sitio las crea para su propia clave, y aparecen en la lista de arriba, donde puedes eliminarlas. Cualquier npub también recibe correo en npub1...@ del dominio. Solo los miembros envían desde estas direcciones. Los nombres como abuse, postmaster y support quedan para los administradores. Si vuelves a cerrarlo, se conservan las direcciones ya creadas, y las direcciones npub de las claves que tienen ahí una dirección pública.',
+      title: 'Quién puede crear direcciones',
+      audiences: {
+        admins: 'Solo los administradores',
+        allowlist: 'Los administradores y la lista de claves autorizadas',
+        everyone: 'Todos',
+      },
+      note: 'Las claves a las que abres el dominio crean direcciones para sí mismas, y estas aparecen en la lista de arriba, donde puedes eliminarlas. Estas claves también reciben correo en npub1...@ del dominio. Solo los miembros y las claves de la lista de claves autorizadas envían desde estas direcciones. Esa lista se elige en los Ajustes de la página de Administración. Los nombres como abuse, postmaster y support quedan para los administradores. Si vuelves a cerrar el dominio, se conservan las direcciones ya creadas, y las direcciones npub de las claves que tienen ahí una dirección pública.',
       blocked: 'Primero desactiva el catch-all.',
     },
     receive: {
@@ -251,7 +255,7 @@ const es: Messages = {
     on: 'activado',
     off: 'desactivado',
     note: 'Una dirección que aún no existe, como shop@ o you+news@, se crea con su primer correo para la clave que elijas, como privada, y aparece en la lista de arriba. Una vez eliminada, no se vuelve a crear.',
-    blocked: 'Primero cierra el dominio a todos.',
+    blocked: 'Primero reserva la creación de direcciones a los administradores.',
     key: 'Clave que recibe el correo',
     change: 'Cambiar clave',
     turnOn: 'Activar',
@@ -386,7 +390,7 @@ const es: Messages = {
       nostr: 'El relay y el servidor Blossom. Un CNAME al sitio también sirve.',
     },
     namedAddresses: (n: number) => count(n, 'dirección con nombre', 'direcciones con nombre'),
-    openToEveryone: 'abierto a todos',
+    sharedWith: { allowlist: 'abierto a la lista de claves autorizadas', everyone: 'abierto a todos' },
   },
 
   requests: {
@@ -528,9 +532,9 @@ const es: Messages = {
       address_deleted:
         'Esta dirección se eliminó. Un administrador de este servidor tiene que volver a permitirla antes de que alguien la cree.',
       deleted_address_not_found: 'Esta dirección ya no está eliminada. Recarga la página.',
-      domain_not_shared: 'Este dominio ya no deja que cualquiera cree direcciones. Recarga la página.',
+      domain_not_shared: 'Este dominio ya no deja que tu clave cree direcciones. Recarga la página.',
       invalid_shared: 'El servidor no entendió este cambio. Recarga la página.',
-      domain_shared: 'Cualquiera puede crear direcciones en este dominio. Primero ciérralo a todos.',
+      domain_shared: 'Otras claves pueden crear direcciones en este dominio. Primero resérvalo a los administradores.',
       domain_catch_all: 'El catch-all está activado. Desactívalo primero.',
       invalid_nsec: 'Introduce una clave secreta que empiece por nsec1.',
       admin_key: 'Esta clave es de un administrador de este servidor. Usa otra.',

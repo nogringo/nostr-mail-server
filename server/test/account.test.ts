@@ -28,7 +28,7 @@ const names = (addresses: { address: string }[]) => addresses.map(({ address }) 
 test('a key sees the shared domains, the addresses it created and its quotas', async () => {
   const { repo, app, alice } = await setup()
   await connectDomain(repo, 'closed.example')
-  await repo.setShared('example.com', true)
+  await repo.setShared('example.com', 'everyone')
   await request(app, alice, 'PUT', '/domains/example.com/addresses/zoe')
   await request(app, alice, 'PUT', '/domains/example.com/addresses/alice')
   await request(app, signer(), 'PUT', '/domains/example.com/addresses/bob')

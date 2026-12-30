@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
   isAdminLocalPart,
   isReservedLocalPart,
+  isSharedWith,
   normalizeDotAtom,
   normalizeLocalPart,
   randomLocalPart,
@@ -29,7 +30,7 @@ type SenderRequest = FastifyRequest<{ Params: { domain: string; localPart: strin
 // The addresses of the domains, managed with NIP-98 by the admins, and each one by the key that created it too.
 // Each one points a local part at pubkeys. NIP-05 then serves the pubkey of an address with one, unless it is
 // private or disabled.
-// Only an admin picks the pubkeys: the other keys create addresses for themselves, on the shared domains.
+// Only an admin picks the pubkeys: the other keys create addresses for themselves, on the domains shared with them.
 // A disabled address takes its mail and drops it.
 // A deleted address is kept aside, and nothing creates it again until an admin allows it.
 // A new address counts in the quotas of the key that creates it, and of the IP address it comes from.
@@ -129,7 +130,9 @@ export function registerAddressRoutes(
     const settings = parseSettings(request.body)
     if ('error' in settings) return reply.code(400).send(settings)
 
-    if (!isManager && !domain.shared) return reply.code(403).send({ error: 'domain_not_shared' })
+    if (!isManager && !(await isSharedWith(repo, domain, pubkey))) {
+      return reply.code(403).send({ error: 'domain_not_shared' })
+    }
     if (!isManager && existing) return reply.code(409).send({ error: 'address_taken' })
     if (!existing && (await repo.isDeletedAddress(domain.domain, localPart))) {
       return reply.code(409).send({ error: 'address_deleted' })
@@ -150,7 +153,9 @@ export function registerAddressRoutes(
     const domain = await findDomain(repo, request, reply)
     if (!domain) return reply
     const isAdmin = admins.includes(pubkey)
-    if (!isAdmin && !domain.shared) return reply.code(403).send({ error: 'domain_not_shared' })
+    if (!isAdmin && !(await isSharedWith(repo, domain, pubkey))) {
+      return reply.code(403).send({ error: 'domain_not_shared' })
+    }
 
     const targets = parseTargets(request.body, [pubkey], isAdmin)
     if ('error' in targets) return reply.code(400).send(targets)

@@ -95,6 +95,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '043_split_message_size.sql',
       '044_raise_sent_message_size.sql',
       '045_add_allowlist.sql',
+      '046_share_with_allowlist.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -108,7 +109,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     expect(created).toMatchObject({
       blossomServers: ['https://blossom.example.org'],
       nip05: 'server',
-      shared: false,
+      shared: null,
       catchAllPubkey: null,
       checks: null,
       checkedAt: null,
@@ -715,8 +716,8 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
 
   test('on a shared domain a key changes only the addresses it created, until an admin gives them other keys', async () => {
     await repo.createDomain(newDomain('shared.example'))
-    expect((await repo.setShared('shared.example', true))?.shared).toBe(true)
-    expect(await repo.listSharedDomains()).toEqual(['shared.example'])
+    expect((await repo.setShared('shared.example', 'everyone'))?.shared).toBe('everyone')
+    expect(await repo.listSharedDomains(ALICE)).toEqual(['shared.example'])
 
     const member = { domain: 'shared.example', pubkeys: [ALICE], createdBy: ALICE }
     const zoe = await repo.putCreatedAddress({ ...member, localPart: 'zoe' })
@@ -740,9 +741,27 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     expect(await repo.deleteAddress('shared.example', 'carol', ALICE)).toBe(false)
     expect(await repo.deleteAddress('shared.example', 'alice', ALICE)).toBe(true)
 
-    await repo.setShared('shared.example', false)
-    expect(await repo.listSharedDomains()).toEqual([])
+    await repo.setShared('shared.example', null)
+    expect(await repo.listSharedDomains(ALICE)).toEqual([])
     await repo.deleteDomain('shared.example')
+  })
+
+  test('a domain shared with the allowlist is shared with its keys only', async () => {
+    const settings = await repo.findSettings()
+    const url = 'https://lists.example.com/keys.txt'
+    await repo.updateSettings({ ...settings, allowlistUrl: url })
+    await repo.replaceListedKeys(url, [ALICE])
+    await repo.createDomain(newDomain('listed.example'))
+    await repo.createDomain(newDomain('open.example'))
+    await repo.setShared('open.example', 'everyone')
+
+    expect((await repo.setShared('listed.example', 'allowlist'))?.shared).toBe('allowlist')
+    expect(await repo.listSharedDomains(ALICE)).toEqual(['listed.example', 'open.example'])
+    expect(await repo.listSharedDomains(BOB)).toEqual(['open.example'])
+
+    await repo.deleteDomain('listed.example')
+    await repo.deleteDomain('open.example')
+    await repo.updateSettings(settings)
   })
 
   test('imports the accounts of another server, and changes nothing it already has', async () => {

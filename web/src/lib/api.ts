@@ -7,6 +7,8 @@ export type RecordId = 'mx' | 'nip05' | 'spf' | 'dkim' | 'dmarc'
 // domain's A record points to, or the domain's own website.
 export type Nip05Host = 'server' | 'owner'
 
+export type SharedWith = 'allowlist' | 'everyone'
+
 export type CheckStatus = 'ok' | 'missing' | 'mismatch' | 'error'
 
 export interface RecordCheck {
@@ -41,8 +43,8 @@ export interface Domain {
   checkedAt: string | null
   blossomServers: string[]
   nip05: Nip05Host
-  // Any key may create addresses on it for itself.
-  shared: boolean
+  // The keys that create addresses on it for themselves, besides the admins. Null for none.
+  shared: SharedWith | null
   // Mail to an address it does not know creates that address for this key. Null while the catch-all is off.
   catchAllPubkey: string | null
   createdAt: string
@@ -74,7 +76,7 @@ export interface Account {
   membership: Membership | null
   // What it asked the admins, until it is a member.
   request: JoinRequest | null
-  // Where any key creates addresses for itself.
+  // Where the key creates addresses for itself.
   sharedDomains: string[]
   // Those that deliver to this key and that it manages.
   addresses: Address[]
@@ -282,7 +284,7 @@ export function createApi(
     // Checks the domain again, since the NIP-05 check depends on who serves it.
     setNip05Host: async (name: string, nip05: Nip05Host): Promise<Domain> =>
       (await call('PUT', `${domainPath(name)}/nip05`, { nip05 })).domain,
-    setShared: async (name: string, shared: boolean): Promise<Domain> =>
+    setShared: async (name: string, shared: SharedWith | null): Promise<Domain> =>
       (await call('PUT', `${domainPath(name)}/shared`, { shared })).domain,
     // An npub or hex key, or null to turn it off.
     setCatchAll: async (name: string, pubkey: string | null): Promise<Domain> =>

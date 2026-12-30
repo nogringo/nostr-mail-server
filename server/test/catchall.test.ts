@@ -63,11 +63,11 @@ test('a domain is shared or catch-all, not both', async () => {
   const { app, admin } = await setup()
   const { pubkey } = admin
 
-  await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: true })
+  await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: 'everyone' })
   const catchAll = await request(app, admin, 'PUT', PATH, { pubkey })
-  await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: false })
+  await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: null })
   await request(app, admin, 'PUT', PATH, { pubkey })
-  const shared = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: true })
+  const shared = await request(app, admin, 'PUT', '/domains/example.com/shared', { shared: 'everyone' })
 
   expect(catchAll.statusCode).toBe(409)
   expect(catchAll.json()).toEqual({ error: 'domain_shared' })

@@ -30,7 +30,7 @@ A request with a body needs the SHA-256 of that exact body, hex, in a `payload` 
 }
 ```
 
-`blocked` tells whether the key is a [blocked key](#blocked-keys), and `sends` whether it sends from the addresses it creates, as an admin, a [member](#members) or a key of the [allowlist](#allowlist) that is not blocked. `membership` is `null` for a key that is no [member](#members), and for an admin. `request` is the [request](#requests) of a key that asked to become one, `{"triedFrom": null, "requestedAt": "<date>", "refused": false, "written": true}`. `sharedDomains` are the domains where [any key creates addresses](#shared-domains). `addresses` are the [addresses](#addresses) that deliver to the key and that it manages, and `givenAddresses` those an admin gave it, by name only since their other pubkeys are not its business. `quotas` are the [quotas](#quotas) of the key, every one `null` for an admin.
+`blocked` tells whether the key is a [blocked key](#blocked-keys), and `sends` whether it sends from the addresses it creates, as an admin, a [member](#members) or a key of the [allowlist](#allowlist) that is not blocked. `membership` is `null` for a key that is no [member](#members), and for an admin. `request` is the [request](#requests) of a key that asked to become one, `{"triedFrom": null, "requestedAt": "<date>", "refused": false, "written": true}`. `sharedDomains` are the [domains shared](#shared-domains) with the key, where it creates addresses. `addresses` are the [addresses](#addresses) that deliver to the key and that it manages, and `givenAddresses` those an admin gave it, by name only since their other pubkeys are not its business. `quotas` are the [quotas](#quotas) of the key, every one `null` for an admin.
 
 ## Members
 
@@ -77,7 +77,7 @@ Bringing the key in with `PUT /members/{key}` accepts its request, which goes aw
 
 ### Allowlist
 
-With the [setting](#settings) `allowlistUrl`, the keys of a list kept elsewhere send like members, from their first email and without asking, such as [nostr-allowlist](https://github.com/nogringo/nostr-allowlist), whose keys are at `https://raw.githubusercontent.com/nogringo/nostr-allowlist/main/pubkeys.txt`. They are no members: they invite nobody, stay out of the admin page, and stop sending once the list drops them. The [quotas](#quotas) apply to them. A key that is not on the list is only unknown: it asks the admins like before.
+With the [setting](#settings) `allowlistUrl`, the keys of a list kept elsewhere send like members, from their first email and without asking, such as [nostr-allowlist](https://github.com/nogringo/nostr-allowlist), whose keys are at `https://raw.githubusercontent.com/nogringo/nostr-allowlist/main/pubkeys.txt`. They are no members: they invite nobody, stay out of the admin page, and stop sending once the list drops them. The [quotas](#quotas) apply to them. A key that is not on the list is only unknown: it asks the admins like before. An admin can also [share a domain](#shared-domains) with the keys of the list alone.
 
 The admins have the last word: a [blocked](#blocked-keys) key does not send, nor one whose request they refused, until it is made a member.
 
@@ -95,8 +95,8 @@ A domain belongs to the server: every admin manages every one of them. Any other
 | `PUT` | `/domains/{domain}/nip05` | Body `{"nip05": "server"}` or `{"nip05": "owner"}`: who serves the [NIP-05](#nip-05) of the domain, this server or the domain's own website, then check the records, `400 invalid_nip05` |
 | `GET` | `/domains/{domain}/key` | `{"nsec": "nsec1..."}`, the secret of the [domain key](#domain-key) |
 | `PUT` | `/domains/{domain}/key` | Body `{"nsec": "nsec1..."}`: the domain key becomes this one, see [Domain key](#domain-key) |
-| `PUT` | `/domains/{domain}/shared` | Body `{"shared": true}`: let any key [create addresses](#shared-domains) on the domain, or stop, `400 invalid_shared`, `409 domain_catch_all` while the catch-all is on |
-| `PUT` | `/domains/{domain}/catch-all` | Body `{"pubkey": "<hex or npub>"}`: turn the [catch-all](#catch-all) on for this key, or off with `null`, `400 invalid_pubkey`, `409 domain_shared` while anyone can create addresses on the domain |
+| `PUT` | `/domains/{domain}/shared` | Body `{"shared": "everyone"}` or `{"shared": "allowlist"}`: let any key, or those of the [allowlist](#allowlist), [create addresses](#shared-domains) on the domain, or only the admins with `null`, `400 invalid_shared`, `409 domain_catch_all` while the catch-all is on |
+| `PUT` | `/domains/{domain}/catch-all` | Body `{"pubkey": "<hex or npub>"}`: turn the [catch-all](#catch-all) on for this key, or off with `null`, `400 invalid_pubkey`, `409 domain_shared` while the domain is [shared](#shared-domains) |
 | `DELETE` | `/domains/{domain}` | Remove the domain with its addresses: `204` |
 
 Every route but the first answers `404 domain_not_found` for a domain that is not connected.
@@ -110,7 +110,7 @@ A domain is returned as:
   "checkedAt": "2026-10-20T12:00:00.000Z",
   "blossomServers": ["https://blossom.nmail.li"],
   "nip05": "server",
-  "shared": false,
+  "shared": null,
   "catchAllPubkey": null,
   "createdAt": "2026-10-20T11:58:00.000Z",
   "records": [
@@ -165,7 +165,7 @@ A failed publication is logged and does not fail the check: checking again publi
 
 ## Addresses
 
-An address points a local part of a domain at one pubkey or more. The admins declare them on every domain. On a [shared domain](#shared-domains), any key creates addresses for itself with the same routes. An address is managed by the key that created it and by the admins.
+An address points a local part of a domain at one pubkey or more. The admins declare them on every domain. On a [shared domain](#shared-domains), other keys create addresses for themselves with the same routes. An address is managed by the key that created it and by the admins.
 
 | Method | Path | Action |
 |--------|------|--------|
@@ -210,7 +210,7 @@ An address is enabled unless `enabled` is `false`. A disabled address takes its 
 A local part is lowercased and keeps to the NIP-05 characters: dot-separated runs of `a-z`, `0-9`, `-` and `_`, 64 characters at most. The [catch-all](#catch-all) creates other ones too, like `you+news`, which are then managed like the rest, URL-encoded in the path. Reserved names cannot be declared:
 
 - `_smtp`, the domain's own key.
-- Anything starting with `npub1`, and a pubkey in hex or in base36 (48 to 50 characters), the two other forms Nostr Mail clients offer, which work the same: an npub local part resolves to its pubkey without being declared, for any key on a [shared domain](#shared-domains), and on the others for the keys [NIP-05](#nip-05) already shows there, those with an address that is neither private nor disabled and has one pubkey. Any other key, an admin's or that of a private address included, has no npub address there: otherwise, trying npubs would tell whose the domain and its private addresses are. A key [sends](#receiving-the-wraps) from its npub address as a [member](#members), a key of the [allowlist](#allowlist) or an admin, and only receives there otherwise, even when an admin gave it another address of the domain.
+- Anything starting with `npub1`, and a pubkey in hex or in base36 (48 to 50 characters), the two other forms Nostr Mail clients offer, which work the same: an npub local part resolves to its pubkey without being declared, for the keys the domain is [shared](#shared-domains) with, and for those [NIP-05](#nip-05) already shows there, those with an address that is neither private nor disabled and has one pubkey. Any other key, an admin's or that of a private address included, has no npub address there: otherwise, trying npubs would tell whose the domain and its private addresses are. A key [sends](#receiving-the-wraps) from its npub address as a [member](#members), a key of the [allowlist](#allowlist) or an admin, and only receives there otherwise, even when an admin gave it another address of the domain.
 
 The addresses are deleted with their domain. [Those of nmail-api](../deploy/README.md#moving-from-nmail-api) can be imported.
 
@@ -226,11 +226,13 @@ A key behind an address that blocks the sender still gets the message when anoth
 
 ### Shared domains
 
-On a domain an admin shares, any key receives at its npub address, creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared. It sends from all of them as a [member](#members) or a key of the [allowlist](#allowlist). The admins can still change or remove them, and take over those they point at other pubkeys.
+An admin shares a domain with everyone or with the keys of the [allowlist](#allowlist). Each of these keys receives at its npub address, creates addresses that deliver to itself, and keeps managing them once the domain is no longer shared with it. It sends from all of them as a [member](#members) or a key of the allowlist.
+
+A domain shared with the allowlist does everything for the keys of the list, and nothing for the others, members included: an admin still gives them addresses. A key the list drops, or whose request an admin refused, creates no more addresses there and loses its npub address, unless it has a public address on the domain. The addresses it created still receive. Without an allowlist, the domain is shared with nobody. The admins can still change or remove them, and take over those they point at other pubkeys.
 
 The routes are those of the [addresses](#addresses). For a key that is not an admin:
 
-- `PUT` and `POST` leave `pubkeys` out, or name the pubkeys the address already has, the caller's own for a new one: anything else answers `400 invalid_pubkeys`. A new address answers `403 domain_not_shared` when the domain is not shared.
+- `PUT` and `POST` leave `pubkeys` out, or name the pubkeys the address already has, the caller's own for a new one: anything else answers `400 invalid_pubkeys`. A new address answers `403 domain_not_shared` when the domain is not shared with the caller.
 - `PUT` answers `409 address_taken` when another key has the address, and `400 reserved_local_part` for the names only the admins give: `abuse`, `postmaster`, `support`, `admin`, `noreply` and the like. A name shorter than the [quota](#quotas) `minNameLength` answers `400 local_part_too_short`.
 - `DELETE` and the blocked senders work on the addresses the caller created. The others answer `404 address_not_found`.
 - [`GET /account`](#account) lists the addresses of the caller.
