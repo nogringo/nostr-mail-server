@@ -13,6 +13,9 @@ const SOCKET_OPTIONS = {
   closeTimeout: 1000,
 }
 
+// Replies wait in memory for a client that does not read them.
+const MAX_UNREAD_BYTES = 1024 * 1024
+
 type Reply = ['OK', string, boolean, string] | ['CLOSED', string, string] | ['NOTICE', string]
 
 interface Relay {
@@ -38,7 +41,8 @@ export function registerRelayRoutes(
       const relay = { repo, outbox, log: request.log, ip: request.socket ? request.ip : undefined }
       socket.on('message', (data) => {
         void answer(relay, String(data)).then((reply) => {
-          if (reply) socket.send(JSON.stringify(reply))
+          if (socket.bufferedAmount > MAX_UNREAD_BYTES) socket.terminate()
+          else if (reply) socket.send(JSON.stringify(reply))
         })
       })
     })

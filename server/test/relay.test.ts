@@ -209,3 +209,15 @@ test('a client that went away does not keep the server from stopping', async () 
 
   expect(Date.now() - start).toBeLessThan(3000)
 })
+
+test('a client that does not read its replies is cut off', async () => {
+  const { app, socket } = await setup()
+  socket.pause()
+
+  const message = JSON.stringify(['REQ', 'x'.repeat(200_000)])
+  for (let count = 0; count < 20; count++) socket.send(message)
+
+  await vi.waitFor(() => expect(app.websocketServer.clients.size).toBe(0))
+  socket.terminate()
+  await app.close()
+})
