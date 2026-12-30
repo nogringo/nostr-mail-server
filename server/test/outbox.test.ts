@@ -10,10 +10,12 @@ import {
   domainConfig,
   FakeBlobStore,
   FakeRelayNetwork,
+  jsonBytes,
   MemoryDomainRepository,
   openWrap,
   outboundWrap,
   type Signer,
+  STRFRY_MAX_EVENT_BYTES,
   sendingDomain,
   settingsStore,
   signer,
@@ -515,6 +517,21 @@ test('the sender gets a delivery report from the domain key for the recipients r
   expect(report).toContain('Content-Type: text/rfc822-headers\r\nContent-Transfer-Encoding: 8bit\r\n\r\nFrom: Alice')
   expect(report).not.toContain('carol@remote.example')
   expect(report).not.toContain('busy@remote.example')
+})
+
+test('a delivery report leaves the headers out when relays would refuse its wrap', async () => {
+  const { network, transport, alice, domain, receive } = await setup()
+  network.inboxRelays.set(alice.pubkey, ['wss://inbox.alice.example/'])
+  transport.answers.set('bob@remote.example', { status: 'failed', response: '550 5.1.1 No such user' })
+  const content = `From: alice@example.com\nSubject: Hi\nX-Long:${'\n y'.repeat(5500)}\n\nHello\n`
+
+  await receive(outboundWrap(alice, domain.bridgePubkey, { rcptTo: ['bob@remote.example'], content }))
+
+  const [{ event }] = network.published
+  expect(jsonBytes(event)).toBeLessThanOrEqual(STRFRY_MAX_EVENT_BYTES)
+  const report = openWrap(event, alice.sk).rumor.content
+  expect(report).toContain('<bob@remote.example>: 550 5.1.1 No such user\r\n')
+  expect(report).not.toContain('text/rfc822-headers')
 })
 
 test('the delivery report is written in the language of the profile of the sender', async () => {

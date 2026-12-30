@@ -8,7 +8,7 @@ import type { SMTPServerSession } from 'smtp-server'
 import { afterEach, expect, test, vi } from 'vitest'
 import { generateDkimKeyPair } from '../src/dkim.js'
 import type { DnsblCheck } from '../src/dnsbl.js'
-import { MAX_INLINE_MIME_BYTES } from '../src/inbound.js'
+import { MAX_INLINE_RUMOR_BYTES } from '../src/inbound.js'
 import { generateKeyPair } from '../src/nostr.js'
 import type { PushNotice, PushNotifier } from '../src/push.js'
 import { createSmtpServer, type SmtpLogger } from '../src/smtp.js'
@@ -19,11 +19,13 @@ import {
   FakeAuthDns,
   FakeBlobStore,
   FakeRelayNetwork,
+  jsonBytes,
   MemoryDomainRepository,
   openWrap,
   readFixtureTls,
   replyReader,
   type Signer,
+  STRFRY_MAX_EVENT_BYTES,
   settingsStore,
   signer,
 } from './helpers.js'
@@ -388,7 +390,7 @@ test('abuse@ of a domain removed since reaches the admins under the server key',
   network.inboxRelays.set(admin.pubkey, ['wss://inbox.admin.example/'])
   await repo.deleteDomain('example.com')
 
-  await send(['abuse@example.com'], largeMessage(MAX_INLINE_MIME_BYTES))
+  await send(['abuse@example.com'], largeMessage(MAX_INLINE_RUMOR_BYTES))
 
   expect(network.published.map((entry) => entry.event.tags[0][1])).toEqual([admin.pubkey])
   expect(openWrap(network.published[0].event, admin.sk).seal.pubkey).toBe(serverKey.pubkey)
@@ -532,7 +534,7 @@ test('a retry goes to the recipients that miss the message, and notifies nobody 
   network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
   network.down.add('wss://inbox.carol.example/')
   const both = ['bob@example.com', 'carol@example.com']
-  const raw = largeMessage(MAX_INLINE_MIME_BYTES)
+  const raw = largeMessage(MAX_INLINE_RUMOR_BYTES)
 
   await expect(send(both, raw)).rejects.toMatchObject({ responseCode: 451 })
   await expect(send(both, raw)).rejects.toMatchObject({ responseCode: 451 })
@@ -558,12 +560,12 @@ test('a body in another charset reaches the rumor and the blob as UTF-8 text', a
   const decoded = (mime: string) => Buffer.from(mime.split('\r\n\r\n')[1], 'base64').toString('latin1')
 
   await send(['bob@example.com'], latin1('été\r\n'))
-  await send(['bob@example.com'], latin1('été\r\n'.repeat(MAX_INLINE_MIME_BYTES / 4)))
+  await send(['bob@example.com'], latin1('été\r\n'.repeat(MAX_INLINE_RUMOR_BYTES / 4)))
 
   const [inline, large] = network.published.map(({ event }) => openWrap(event, bob.sk).rumor)
   expect(inline.content).toContain('\r\nContent-Transfer-Encoding: base64\r\n')
   expect(decoded(inline.content)).toBe('été\r\n')
-  expect(decoded(decryptBlob(blobs.uploads[0].blob.bytes, large))).toBe('été\r\n'.repeat(MAX_INLINE_MIME_BYTES / 4))
+  expect(decoded(decryptBlob(blobs.uploads[0].blob.bytes, large))).toBe('été\r\n'.repeat(MAX_INLINE_RUMOR_BYTES / 4))
 })
 
 test('each recipient gets a wrap sealed by the key of its own domain', async () => {
@@ -792,7 +794,7 @@ test('a database failure defers the recipient with 451', async () => {
 test('a message above the inline limit is stored on Blossom and referenced from the rumor, with its From and subject', async () => {
   const { network, blobs, domain, bob, send } = await setup()
   network.blossomServers.set(bob.pubkey, ['https://blossom.bob.example', DOMAIN_SERVER])
-  const raw = largeMessage(MAX_INLINE_MIME_BYTES).replace('alice@sender.example>', 'alice@header.example>')
+  const raw = largeMessage(MAX_INLINE_RUMOR_BYTES).replace('alice@sender.example>', 'alice@header.example>')
 
   await send(['bob@example.com'], raw)
 
@@ -835,7 +837,7 @@ test('every recipient references the same blob', async () => {
   })
   network.inboxRelays.set(carol.pubkey, ['wss://inbox.carol.example/'])
 
-  await send(['bob@example.com', 'carol@example.com'], largeMessage(MAX_INLINE_MIME_BYTES))
+  await send(['bob@example.com', 'carol@example.com'], largeMessage(MAX_INLINE_RUMOR_BYTES))
 
   expect(blobs.uploads).toHaveLength(1)
   const tagsOf = (secretKey: Uint8Array, pubkey: string) =>
@@ -858,7 +860,7 @@ test('a blob goes to the inbox servers of each recipient, pinned for those that 
   network.inboxServers.set(bob.pubkey, ['https://inbox.shared.example'])
   network.inboxServers.set(carol.pubkey, ['https://inbox.shared.example', 'https://inbox.carol.example'])
 
-  await send(['bob@example.com', 'carol@example.com'], largeMessage(MAX_INLINE_MIME_BYTES))
+  await send(['bob@example.com', 'carol@example.com'], largeMessage(MAX_INLINE_RUMOR_BYTES))
 
   expect(blobs.uploads).toHaveLength(1)
   expect(blobs.uploads[0].servers).toEqual(
@@ -878,11 +880,20 @@ test('a message under the inline limit does not touch Blossom', async () => {
   expect(blobs.uploads).toHaveLength(0)
 })
 
+test('a message of many short lines goes to Blossom before relays refuse its wrap', async () => {
+  const { network, blobs, send } = await setup()
+
+  await send(['bob@example.com'], MESSAGE + 'yyy\r\n'.repeat(4800))
+
+  expect(blobs.uploads).toHaveLength(1)
+  expect(jsonBytes(network.published[0].event)).toBeLessThanOrEqual(STRFRY_MAX_EVENT_BYTES)
+})
+
 test('the message is deferred with 451 when no Blossom server stores it', async () => {
   const { network, blobs, send } = await setup()
   blobs.down.add(DOMAIN_SERVER)
 
-  await expect(send(['bob@example.com'], largeMessage(MAX_INLINE_MIME_BYTES))).rejects.toMatchObject({
+  await expect(send(['bob@example.com'], largeMessage(MAX_INLINE_RUMOR_BYTES))).rejects.toMatchObject({
     code: 'EMESSAGE',
     responseCode: 451,
   })

@@ -5,7 +5,7 @@ import { AUTH_TAG_BYTES, type BlobStore, decryptBlob } from './blossom.js'
 import { deliveryReport, type FailedRecipient } from './bounce.js'
 import type { DeliveryResult, MailTransport } from './delivery.js'
 import { signMessage } from './dkim.js'
-import { MAX_INLINE_MIME_BYTES, sendServerEmail } from './inbound.js'
+import { sendServerEmail } from './inbound.js'
 import { type Language, MESSAGES, type Phrase, pickLanguage } from './language.js'
 import { announceRequest } from './notices.js'
 import {
@@ -311,7 +311,7 @@ export class Outbox {
     { failed, original, arrivalDate }: { failed: FailedRecipient[]; original?: Buffer; arrivalDate: Date },
   ): Promise<void> {
     try {
-      const write = (language: Language) =>
+      const write = (language: Language, fits: (report: Buffer) => boolean) =>
         deliveryReport({
           domain: domain.domain,
           reportingMta: this.mxHost,
@@ -319,7 +319,7 @@ export class Outbox {
           arrivalDate,
           failed,
           original,
-          maxBytes: MAX_INLINE_MIME_BYTES,
+          fits,
           language,
         })
       const accepted = await sendServerEmail(this.relays, domain, email.senderPubkey, write)

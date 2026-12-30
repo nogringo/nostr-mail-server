@@ -9,7 +9,7 @@ function bounce(changes: Partial<Bounce> = {}): Bounce {
     arrivalDate: new Date('2026-11-20T10:00:00Z'),
     failed: [{ address: 'bob@remote.example', response: '550 5.1.1 No such user' }],
     original: Buffer.from('From: alice@example.com\r\nSubject: Hi\r\n\r\nHello\r\n'),
-    maxBytes: 16 * 1024,
+    fits: (report) => report.length < 16 * 1024,
     language: 'en',
     ...changes,
   }
@@ -55,7 +55,7 @@ test('the report is written in the language of the sender, its machine-readable 
     { address: 'carol@remote.example', response: `550 5.1.1 ${'x'.repeat(150)}` },
   ]
 
-  const report = deliveryReport(bounce({ failed, language: 'fr', maxBytes: 1200 })).toString()
+  const report = deliveryReport(bounce({ failed, language: 'fr', fits: ({ length }) => length < 1200 })).toString()
 
   expect(report).toContain('\r\nSubject: E-mail non =?UTF-8?Q?distribu=C3=A9?=\r\n')
   expect(report).toContain(

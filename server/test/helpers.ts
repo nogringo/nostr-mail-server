@@ -897,6 +897,13 @@ export class FakeBlobStore implements BlobStore {
   }
 }
 
+// The default `maxEventSize` of strfry.
+export const STRFRY_MAX_EVENT_BYTES = 65536
+
+export function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value))
+}
+
 // Decrypts a gift wrap (NIP-59) down to its seal and rumor.
 export function openWrap(wrap: NostrEvent, secretKey: Uint8Array): { seal: NostrEvent; rumor: NostrEvent } {
   const seal = JSON.parse(decrypt(wrap.content, getConversationKey(secretKey, wrap.pubkey)))

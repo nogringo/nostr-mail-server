@@ -452,7 +452,7 @@ Unlike `abuse@`, no copy is kept on the server, the message waits for inbox rela
 
 ### Large messages
 
-NIP-44 caps what a gift wrap can carry, so a MIME of 32 KB or more goes to Blossom, as Nostr Mail clients expect:
+Relays commonly refuse events over 64 KB, the default of strfry, and NIP-59 encrypts twice with padding. So once the rumor, as JSON with its tags, is over 28 KB, the MIME goes to Blossom, as Nostr Mail clients expect:
 
 1. The MIME is encrypted with AES-256-GCM under a random key and nonce. The blob is the ciphertext followed by the 16-byte tag.
 2. The blob is uploaded (BUD-02) to the inbox servers of each recipient (kind 11708, else its kind 10063) and to the Blossom servers of the recipient's domain, with a BUD-11 token signed by a domain key and scoped to each server and to the blob. On an inbox server, the token's `p` tags name the recipients that list it, so that the server keeps the blob for them ([blob pinning](https://openspecs.uid.ovh/spec/npub1kg4sdvz3l4fr99n2jdz2vdxe2mpacva87hkdetv76ywacsfq5leqquw5te/bud-blob-pinning)) and not for the domain key. One server storing it is enough.
@@ -523,7 +523,7 @@ The refusal is logged and not kept: a client that sends the wrap again has it ch
 
 ### Receiving the blobs
 
-Clients move the MIME of an email of 32 KB or more to a Blossom blob, uploaded to the inbox servers of the domain key (kind 11708), or else to the servers of its kind 10063: in both lists the server's own, `https://nostr.MX_HOST`. It has a host name of its own, apart from the site, so that no blob anyone uploads shares the site's origin, and it serves every blob with `X-Content-Type-Options: nosniff`.
+Clients move the MIME of a large email to a Blossom blob, uploaded to the inbox servers of the domain key (kind 11708), or else to the servers of its kind 10063: in both lists the server's own, `https://nostr.MX_HOST`. It has a host name of its own, apart from the site, so that no blob anyone uploads shares the site's origin, and it serves every blob with `X-Content-Type-Options: nosniff`.
 
 It is a private inbox server ([blob pinning](https://openspecs.uid.ovh/spec/npub1kg4sdvz3l4fr99n2jdz2vdxe2mpacva87hkdetv76ywacsfq5leqquw5te/bud-blob-pinning)): each blob is pinned for the keys the upload names in `p` tags, which must be domain keys of this server, or else for the key that signed the upload. A blob is served to the keys that pin it alone, and any other key is answered as if the server did not hold it.
 

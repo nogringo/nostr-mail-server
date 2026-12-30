@@ -18,7 +18,7 @@ import {
 import { authenticateMessage, dmarcRejection, removeForgedResults, summarize } from './authentication.js'
 import { type BlobStore, type EncryptedBlob, encryptBlob } from './blossom.js'
 import { type DnsblCheck, isPublicAddress, NO_DNSBL } from './dnsbl.js'
-import { emailIdOf, type InboundEmail, MAX_INLINE_MIME_BYTES, wrapInboundEmail } from './inbound.js'
+import { emailIdOf, fitsInline, type InboundEmail, wrapInboundEmail } from './inbound.js'
 import { decodedField, removeFields, toUtf8 } from './mime.js'
 import { NO_PUSH, type PushNotifier, summarizeEmail } from './push.js'
 import { QuotaKeeper } from './quotas.js'
@@ -385,12 +385,11 @@ export function createSmtpServer(
     const earlier = unfinished.get(emailId) ?? new Map<string, boolean>()
     const missing = targets.filter((target) => !earlier.get(target.pubkey))
     const text = toUtf8(mime)
+    const envelope = { mailFrom, emailId, summary: summarizeEmail(message) }
     const email: InboundEmail = {
-      mailFrom,
-      emailId,
-      summary: summarizeEmail(message),
+      ...envelope,
       body:
-        text.length < MAX_INLINE_MIME_BYTES || !missing.length
+        !missing.length || fitsInline(envelope, text, missing[0].writer.key)
           ? { mime: text.toString('utf8') }
           : { blob: await storeBlob(text, missing) },
     }

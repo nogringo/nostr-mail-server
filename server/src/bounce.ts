@@ -20,8 +20,8 @@ export interface Bounce {
   failed: FailedRecipient[]
   // The email that failed, once it was read.
   original?: Buffer
-  // The report stays under this size, to go inline in the rumor.
-  maxBytes: number
+  // Whether a report is small enough to be sent.
+  fits: (report: Buffer) => boolean
   // Of the sender.
   language: Language
 }
@@ -38,7 +38,7 @@ export function deliveryReport(bounce: Bounce): Buffer {
   for (let shown = bounce.failed.length; shown >= 1; shown--) {
     for (const attached of headers ? [headers, ''] : ['']) {
       const report = Buffer.from(compose(bounce, parts, shown, attached))
-      if (report.length < bounce.maxBytes) return report
+      if (bounce.fits(report)) return report
     }
   }
   return Buffer.from(compose(bounce, parts, 1, ''))
