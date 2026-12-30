@@ -1,7 +1,7 @@
 import type { AddressInfo } from 'node:net'
 import websocket from '@fastify/websocket'
 import Fastify from 'fastify'
-import { finalizeEvent } from 'nostr-tools/pure'
+import { finalizeEvent, type NostrEvent } from 'nostr-tools/pure'
 import { expect, test } from 'vitest'
 import { normalizeRelayUrl } from '../src/nostr.js'
 import {
@@ -46,17 +46,32 @@ test('normalizeRelayUrl keeps public wss:// relays only', () => {
   }
 })
 
-async function relayAnswering(accepted: boolean, reason: string) {
+async function relay(answer: (message: string, send: (...message: unknown[]) => void) => void) {
   const app = Fastify()
   await app.register(websocket)
   app.get('/', { websocket: true }, (socket) => {
-    socket.on('message', (data) => {
-      const [type, event] = JSON.parse(String(data))
-      if (type === 'EVENT') socket.send(JSON.stringify(['OK', event.id, accepted, reason]))
-    })
+    socket.on('message', (data) => answer(String(data), (...message) => socket.send(JSON.stringify(message))))
   })
   await app.listen({ port: 0, host: '127.0.0.1' })
   return { url: `ws://127.0.0.1:${(app.server.address() as AddressInfo).port}/`, close: () => app.close() }
+}
+
+function relayAnswering(accepted: boolean, reason: string) {
+  return relay((message, send) => {
+    const [type, event] = JSON.parse(message)
+    if (type === 'EVENT') send('OK', event.id, accepted, reason)
+  })
+}
+
+function relayHolding(event: NostrEvent, delayMs = 0) {
+  return relay((message, send) => {
+    const [type, subscription] = JSON.parse(message)
+    if (type !== 'REQ') return
+    setTimeout(() => {
+      send('EVENT', subscription, event)
+      send('EOSE', subscription)
+    }, delayMs)
+  })
 }
 
 test('publish returns the relays that took the event, and the reason of each other', async () => {
@@ -77,6 +92,20 @@ test('publish returns the relays that took the event, and the reason of each oth
       { relay: stopped.url, reason: expect.stringMatching(/^connection failure: /) },
     ],
   })
+})
+
+// nbd-wtf/nostr-tools#569
+test('findInbox finds a list that a faster relay sends a forged copy of', async () => {
+  const genuine = list(10050, [['relay', 'wss://inbox.example.com']])
+  const forging = await relayHolding({ ...genuine, tags: [['relay', 'wss://evil.example.com']] })
+  const honest = await relayHolding(genuine, 100)
+  const network = new NostrRelayNetwork(() => [forging.url, honest.url])
+
+  const { relays } = await network.findInbox(alice.pubkey)
+  network.close()
+  await Promise.all([forging.close(), honest.close()])
+
+  expect(relays).toEqual(['wss://inbox.example.com/'])
 })
 
 test('refusedForGood wants a lasting reason from every relay', () => {

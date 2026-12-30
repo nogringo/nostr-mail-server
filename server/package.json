@@ -31,7 +31,7 @@
     "libmime": "5.5.2",
     "mailauth": "8.0.1",
     "nodemailer": "10.0.14",
-    "nostr-tools": "^2.25.2",
+    "nostr-tools": "^2.27.0",
     "pg": "^8.23.1",
     "smtp-server": "3.19.17"
   },
