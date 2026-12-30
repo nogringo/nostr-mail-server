@@ -290,6 +290,10 @@ test('the From field has to be one address of the sender', async () => {
   await expect(check('From: Alice <boss@example.com>')).rejects.toThrow(
     'boss@example.com is not an address of the sender',
   )
+  // GHSA-8c8m-p3m8-cjg8: a nested comment is no address.
+  await expect(check('From: (a (b) alice@example.com) boss@example.com')).rejects.toThrow(
+    'boss@example.com is not an address of the sender',
+  )
   await expect(check('From: alice@example.com, boss@example.com')).rejects.toThrow(Refusal)
   await expect(check('From: alice@example.com\r\nFrom: alice@example.com')).rejects.toThrow(Refusal)
   await expect(check('Sender: x@example.com')).rejects.toThrow(Refusal)
