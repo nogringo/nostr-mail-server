@@ -96,6 +96,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '044_raise_sent_message_size.sql',
       '045_add_allowlist.sql',
       '046_share_with_allowlist.sql',
+      '047_replace_media_blossom_server.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -460,7 +461,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       maxReceivedMessageBytes: 50 * 1024 * 1024,
       maxSentMessageBytes: 34 * 1024 * 1024,
       maxBlobStorageBytes: 1024 * 1024 * 1024,
-      blossomServers: ['https://blossom.nmail.li', 'https://blossom.yakihonne.com', 'https://blossom.ditto.pub'],
+      blossomServers: ['https://blossom.nmail.li', 'https://nostr.download', 'https://blossom.ditto.pub'],
       domainRelay: null,
       domainBlossomServer: null,
       indexerRelays: ['wss://purplepag.es/', 'wss://user.kindpag.es/', 'wss://indexer.coracle.social/'],
