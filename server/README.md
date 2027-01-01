@@ -238,7 +238,7 @@ A domain shared with the allowlist does everything for the keys of the list, and
 The routes are those of the [addresses](#addresses). For a key that is not an admin:
 
 - `PUT` and `POST` leave `pubkeys` out, or name the pubkeys the address already has, the caller's own for a new one: anything else answers `400 invalid_pubkeys`. A new address answers `403 domain_not_shared` when the domain is not shared with the caller.
-- `PUT` answers `409 address_taken` when another key has the address, and `400 reserved_local_part` for the names only the admins give: `abuse`, `postmaster`, `support`, `admin`, `noreply` and the like. A name shorter than the [quota](#quotas) `minNameLength` answers `400 local_part_too_short`.
+- `PUT` answers `409 address_taken` when another key has the address, and `400 reserved_local_part` for a new address under one of the [names only the admins give](#names-of-the-domain). A name shorter than the [quota](#quotas) `minNameLength` answers `400 local_part_too_short`.
 - `DELETE` and the blocked senders work on the addresses the caller created. The others answer `404 address_not_found`.
 - [`GET /account`](#account) lists the addresses of the caller.
 
@@ -247,6 +247,12 @@ The routes are those of the [addresses](#addresses). For a key that is not an ad
 `sending` tells who sends from the addresses it creates on a domain, and from its npub address there: with `members`, the default, the admins, the [members](#members) and the keys of the [allowlist](#allowlist), and with `admins` the admins alone. Everyone else only receives on such a domain, which can still be [shared](#shared-domains) with everyone. It suits the domain of a product, where mail from a stranger would pass for the product's own.
 
 An address an admin gives a key sends either way, like those of the [catch-all](#catch-all) for its key. An email refused because only the admins send asks them for [nothing](#requests), since being a member would not change the answer. The mail already queued is checked against the setting again as it goes out.
+
+### Names of the domain
+
+Mail from `billing@` or `recovery@` passes for the domain's own, and mail to `contact@` is meant for whoever runs it. So only the admins give the names that speak for a domain: the mailboxes of RFC 2142, those of support, money, sign-in and security, the roles of a company, the technical ones, their main translations in the languages of the website, and the name of the domain itself (`example` on `example.com`). The list is in [`src/names.ts`](src/names.ts). A name made of several of them is one too, whatever the separators and with a number at the end or not: `security-team`, `support24`, `examplebilling`.
+
+A key that created such an address before its name joined the list keeps it. Mail to one that nobody declared is refused like for any unknown address, but for [`abuse@`](#abuse-reports) and [`postmaster@`](#postmaster), which always exist.
 
 ### Deleted addresses
 

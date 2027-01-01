@@ -17,31 +17,6 @@ export const ABUSE_LOCAL_PART = 'abuse'
 // RFC 5321 4.5.1: every domain a server delivers mail for takes mail to its postmaster.
 export const POSTMASTER_LOCAL_PART = 'postmaster'
 
-// The RFC 2142 mailboxes and the names that speak for a domain: only the admins give them.
-const ADMIN_LOCAL_PARTS = new Set([
-  'info',
-  'marketing',
-  'sales',
-  'support',
-  ABUSE_LOCAL_PART,
-  'noc',
-  'security',
-  POSTMASTER_LOCAL_PART,
-  'hostmaster',
-  'usenet',
-  'news',
-  'webmaster',
-  'www',
-  'uucp',
-  'ftp',
-  'admin',
-  'administrator',
-  'root',
-  'mailer-daemon',
-  'noreply',
-  'no-reply',
-])
-
 export function normalizeLocalPart(value: string): string | null {
   const localPart = value.trim().toLowerCase()
   return localPart.length <= 64 && LOCAL_PART.test(localPart) ? localPart : null
@@ -56,10 +31,6 @@ export function normalizeDotAtom(value: string): string | null {
 // A local part that writes a pubkey only ever stands for that key.
 export function isReservedLocalPart(localPart: string): boolean {
   return localPart === SMTP_LOCAL_PART || localPart.startsWith('npub1') || decodeKeyLocalPart(localPart) !== null
-}
-
-export function isAdminLocalPart(localPart: string): boolean {
-  return ADMIN_LOCAL_PARTS.has(localPart)
 }
 
 // alice+shop is an address of its own, not alice with a tag.

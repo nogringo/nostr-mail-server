@@ -1,13 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import {
-  isAdminLocalPart,
-  isReservedLocalPart,
-  isSharedWith,
-  normalizeDotAtom,
-  normalizeLocalPart,
-  randomLocalPart,
-} from '../address.js'
+import { isReservedLocalPart, isSharedWith, normalizeDotAtom, normalizeLocalPart, randomLocalPart } from '../address.js'
 import { normalizeDomain } from '../domain.js'
+import { speaksForDomain } from '../names.js'
 import { parsePubkey } from '../nostr.js'
 import type { QuotaKeeper } from '../quotas.js'
 import { MAX_BLOCKED_SENDERS, normalizeSender } from '../senders.js'
@@ -116,7 +110,9 @@ export function registerAddressRoutes(
     const existing = await repo.findAddress(domain.domain, localPart)
     const isManager = isAdmin || existing?.createdBy === pubkey
     const current = isManager && existing ? existing.pubkeys : [pubkey]
-    if (!isManager && isAdminLocalPart(localPart)) return reply.code(400).send({ error: 'reserved_local_part' })
+    if (!isManager && speaksForDomain(localPart, domain.domain)) {
+      return reply.code(400).send({ error: 'reserved_local_part' })
+    }
     // Only NIP-05 names are created by hand, but those the catch-all created are managed too.
     if (!(isManager && existing) && !normalizeLocalPart(localPart)) {
       return reply.code(400).send({ error: 'invalid_local_part' })

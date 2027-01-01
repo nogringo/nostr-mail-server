@@ -1,12 +1,6 @@
 import { npubEncode } from 'nostr-tools/nip19'
 import { expect, test } from 'vitest'
-import {
-  isAdminLocalPart,
-  isReservedLocalPart,
-  normalizeDotAtom,
-  normalizeLocalPart,
-  parseEmailAddress,
-} from '../src/address.js'
+import { isReservedLocalPart, normalizeDotAtom, normalizeLocalPart, parseEmailAddress } from '../src/address.js'
 
 const PUBKEY = 'a'.repeat(64)
 const NPUB = npubEncode(PUBKEY)
@@ -45,15 +39,6 @@ test('_smtp and the local parts that write a pubkey are reserved', () => {
   }
   for (const name of ['alice', '_', 'smtp', 'a'.repeat(63), 'a'.repeat(47), 'z'.repeat(50), `0${'a'.repeat(48)}`]) {
     expect(isReservedLocalPart(name), name).toBe(false)
-  }
-})
-
-test('the RFC 2142 mailboxes and the names that speak for a domain are left to the admins', () => {
-  for (const name of ['abuse', 'postmaster', 'hostmaster', 'webmaster', 'support', 'admin', 'root', 'noreply']) {
-    expect(isAdminLocalPart(name), name).toBe(true)
-  }
-  for (const name of ['alice', 'abuse.team', 'supporter']) {
-    expect(isAdminLocalPart(name), name).toBe(false)
   }
 })
 

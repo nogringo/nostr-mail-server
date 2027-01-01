@@ -258,7 +258,7 @@ test('an address of an admin or of another key is taken', async () => {
   await app.close()
 })
 
-test.each(['abuse', 'postmaster', 'support', 'admin', 'no-reply', '_smtp', 'npub1typo'])(
+test.each(['abuse', 'postmaster', 'support', 'billing', 'example-team', 'no-reply', '_smtp', 'npub1typo'])(
   'a key that is no admin does not get %s',
   async (localPart) => {
     const { app, member } = await setup()
