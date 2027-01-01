@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { npubEncode } from 'nostr-tools/nip19'
 import type { NostrEvent } from 'nostr-tools/pure'
 import { expect, test, vi } from 'vitest'
+import { findMailbox } from '../src/address.js'
 import { encryptBlob } from '../src/blossom.js'
 import type { DeliveryResult, MailTransport } from '../src/delivery.js'
 import { checkWrapDate, Outbox } from '../src/outbox.js'
@@ -429,6 +430,26 @@ test('an address counts the mail it sends, once each', async () => {
 
   expect(transport.sent).toHaveLength(1)
   expect((await repo.findAddress('example.com', 'alice'))?.sentCount).toBe(1)
+})
+
+test('the mail of an admin goes out from a free name, which then counts it and takes the replies', async () => {
+  const { repo, network, blobs, transport, domain, settings } = await setup()
+  const admin = signer()
+  const logger = { info: () => {}, error: () => {} }
+  const outbox = new Outbox(repo, network, blobs, transport, settings, domainConfig.mxHost, logger, [admin.pubkey])
+  const mailFrom = 'hello@example.com'
+  const content = `From: ${mailFrom}\r\nTo: bob@remote.example\r\nSubject: Hi\r\n\r\nHello Bob\r\n`
+
+  const answer = await outbox.receive(
+    outboundWrap(admin, domain.bridgePubkey, { mailFrom, content }),
+    domain.bridgePubkey,
+  )
+  await outbox.deliverDue()
+
+  expect(answer).toBeNull()
+  expect(transport.sent).toMatchObject([{ mailFrom, message: expect.stringContaining('DKIM-Signature') }])
+  expect((await repo.findAddress('example.com', 'hello'))?.sentCount).toBe(1)
+  expect(await findMailbox(repo, domain, 'hello')).toMatchObject({ pubkeys: [admin.pubkey], enabled: true })
 })
 
 test('a refused wrap goes out when it comes again once its sender may send it', async () => {

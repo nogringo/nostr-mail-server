@@ -192,9 +192,9 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       { domain: 'example.com', localPart: 'alice', deletedAt: expect.any(String) },
     ])
     expect(await repo.isDeletedAddress('example.com', 'alice')).toBe(true)
-    expect(await repo.createCatchAllAddress('example.com', 'alice', CAROL)).toBe(false)
+    expect(await repo.claimAddress('example.com', 'alice', CAROL)).toBe(false)
 
-    expect(await repo.createCatchAllAddress('example.com', 'alice+shop', CAROL)).toBe(true)
+    expect(await repo.claimAddress('example.com', 'alice+shop', CAROL)).toBe(true)
     expect(await repo.findAddress('example.com', 'alice+shop')).toMatchObject({
       localPart: 'alice+shop',
       pubkeys: [CAROL],
@@ -203,7 +203,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       enabled: true,
     })
     const bob = await repo.findAddress('example.com', 'bob')
-    expect(await repo.createCatchAllAddress('example.com', 'bob', CAROL)).toBe(false)
+    expect(await repo.claimAddress('example.com', 'bob', CAROL)).toBe(false)
     expect(await repo.findAddress('example.com', 'bob')).toEqual(bob)
 
     expect(await repo.deleteAddress('example.com', 'alice+shop')).toBe(true)

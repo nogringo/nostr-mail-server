@@ -407,7 +407,7 @@ export class MemoryDomainRepository implements DomainRepository {
     return address
   }
 
-  async createCatchAllAddress(domain: string, localPart: string, pubkey: string): Promise<boolean> {
+  async claimAddress(domain: string, localPart: string, pubkey: string): Promise<boolean> {
     this.assertAvailable()
     if (this.addresses.has(key(domain, localPart)) || this.deletedAddresses.has(key(domain, localPart))) return false
 

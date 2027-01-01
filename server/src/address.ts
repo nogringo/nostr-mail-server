@@ -47,7 +47,7 @@ export function normalizeLocalPart(value: string): string | null {
   return localPart.length <= 64 && LOCAL_PART.test(localPart) ? localPart : null
 }
 
-// Any unquoted local part, like alice+shop, which only a catch-all creates.
+// Any unquoted local part, like alice+shop, which a catch-all creates, or an admin by writing from it.
 export function normalizeDotAtom(value: string): string | null {
   const localPart = value.trim().toLowerCase()
   return localPart.length <= 64 && DOT_ATOM.test(localPart) ? localPart : null
@@ -132,7 +132,7 @@ export async function catchAddress(
 ): Promise<boolean> {
   return quotas.createInTurn(async () => {
     if (await quotas.refusesCaughtAddress(domain)) return false
-    if (!(await repo.createCatchAllAddress(domain, localPart, pubkey))) return false
+    if (!(await repo.claimAddress(domain, localPart, pubkey))) return false
 
     await quotas.recordCaughtAddress(domain)
     return true

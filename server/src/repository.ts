@@ -579,7 +579,7 @@ export class PgDomainRepository implements DomainRepository {
     return result.rows[0] ? toAddress(result.rows[0]) : null
   }
 
-  async createCatchAllAddress(domain: string, localPart: string, pubkey: string): Promise<boolean> {
+  async claimAddress(domain: string, localPart: string, pubkey: string): Promise<boolean> {
     const result = await this.pool.query(
       `
         insert into addresses (domain, local_part, pubkeys, created_by, private)

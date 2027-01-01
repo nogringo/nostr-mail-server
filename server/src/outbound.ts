@@ -1,7 +1,7 @@
 import addressparser from 'nodemailer/lib/addressparser'
 import { unwrapEvent } from 'nostr-tools/nip59'
 import type { NostrEvent } from 'nostr-tools/pure'
-import { findNpubPubkey, normalizeRecipient, parseEmailAddress } from './address.js'
+import { findNpubPubkey, isReservedLocalPart, normalizeRecipient, parseEmailAddress } from './address.js'
 import type { EncryptedBlob } from './blossom.js'
 import { EMAIL_KIND } from './inbound.js'
 import { MESSAGES, type Phrase } from './language.js'
@@ -82,7 +82,16 @@ export async function checkSender(
     throw new Refusal((t) => t.refusals.unsentDomain(domain.domain))
   }
   await checkBlocked(repo, email.senderPubkey)
+  if (admins.includes(email.senderPubkey)) await claimFreeName(repo, domain, email)
   await checkAddress(repo, domain, email.mailFrom, email.senderPubkey, admins)
+}
+
+// An admin writes from any free name of the domain, which becomes its address: the replies reach it, and nobody else
+// takes the name after it.
+async function claimFreeName(repo: DomainRepository, domain: Domain, email: OutboundEmail): Promise<void> {
+  const parsed = parseEmailAddress(email.mailFrom)
+  if (parsed?.domain !== domain.domain || isReservedLocalPart(parsed.localPart)) return
+  await repo.claimAddress(domain.domain, parsed.localPart, email.senderPubkey)
 }
 
 export async function checkBlocked(repo: DomainRepository, pubkey: string): Promise<void> {

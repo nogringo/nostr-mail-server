@@ -218,7 +218,7 @@ test('an admin allows every deleted address at once', async () => {
 test('an admin manages an address the catch-all created, whatever its local part', async () => {
   const { repo, app, admin } = await setup()
   for (const localPart of ['bob+news', 'a/b#c']) {
-    await repo.createCatchAllAddress('example.com', localPart, admin.pubkey)
+    await repo.claimAddress('example.com', localPart, admin.pubkey)
   }
 
   const shown = await request(app, admin, 'PUT', '/domains/example.com/addresses/bob%2Bnews', {

@@ -265,9 +265,46 @@ test('each pubkey of an address with several writes from it', async () => {
   await expect(check(admin.pubkey)).rejects.toThrow(Refusal)
 })
 
+test('an admin sends from any free name of the domain, which becomes its private address', async () => {
+  const { repo, domain, alice } = await setup()
+  const shared = { ...domain, shared: 'everyone' as const }
+  const check = (mailFrom: string) => checkSender(repo, shared, email(ADMIN, mailFrom), [ADMIN])
+
+  await expect(check('Hello@Example.com')).resolves.toBeUndefined()
+  await expect(check('hello+press@example.com')).resolves.toBeUndefined()
+  for (const localPart of ['hello', 'hello+press']) {
+    expect(await repo.findAddress('example.com', localPart)).toMatchObject({
+      pubkeys: [ADMIN],
+      createdBy: ADMIN,
+      private: true,
+      enabled: true,
+    })
+  }
+
+  await repo.putAddress({ domain: 'example.com', localPart: 'old', pubkeys: [ADMIN], createdBy: ADMIN })
+  await repo.deleteAddress('example.com', 'old')
+  const others = ['alice', 'old', '_smtp', npubEncode(alice.pubkey), alice.pubkey]
+  for (const address of [...others.map((localPart) => `${localPart}@example.com`), 'hello@other.example']) {
+    await expect(check(address)).rejects.toThrow(`${address} is not an address of the sender`)
+  }
+  expect((await repo.findAddress('example.com', 'alice'))?.pubkeys).toEqual([alice.pubkey])
+  expect(await repo.findAddress('example.com', '_smtp')).toBeNull()
+})
+
+test('an email that may not go creates no address', async () => {
+  const { repo, domain, alice } = await setup()
+  const mail = email(ADMIN, 'hello@example.com')
+
+  await expect(checkSender(repo, { ...domain, checks: null }, mail, [ADMIN])).rejects.toThrow('does not send mail')
+  await expect(checkSender(repo, domain, { ...mail, senderPubkey: alice.pubkey }, [ADMIN])).rejects.toThrow(Refusal)
+  await repo.blockKey(ADMIN)
+  await expect(checkSender(repo, domain, mail, [ADMIN])).rejects.toThrow('This key is blocked on this server')
+  expect(await repo.findAddress('example.com', 'hello')).toBeNull()
+})
+
 test('the key of the catch-all sends from the addresses created for it, even with a plus, while it is on', async () => {
   const { repo, domain, alice } = await setup()
-  await repo.createCatchAllAddress('example.com', 'alice+news', alice.pubkey)
+  await repo.claimAddress('example.com', 'alice+news', alice.pubkey)
   const check = (catchAllPubkey: string | null) =>
     checkSender(repo, { ...domain, catchAllPubkey }, email(alice.pubkey, 'Alice+News@example.com'), [ADMIN])
 

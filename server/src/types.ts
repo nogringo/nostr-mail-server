@@ -348,7 +348,7 @@ export interface DomainRepository {
   // another key's.
   putCreatedAddress(input: NewAddress): Promise<Address | null>
   // Creates the address for this key, private. Returns false when it exists or was deleted.
-  createCatchAllAddress(domain: string, localPart: string, pubkey: string): Promise<boolean>
+  claimAddress(domain: string, localPart: string, pubkey: string): Promise<boolean>
   // With `createdBy`, only an address that key created. The address is kept among the deleted ones.
   deleteAddress(domain: string, localPart: string, createdBy?: string): Promise<boolean>
   listDeletedAddresses(domain: string): Promise<DeletedAddress[]>

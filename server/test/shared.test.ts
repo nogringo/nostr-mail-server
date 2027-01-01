@@ -196,7 +196,7 @@ test('a private address tells a key that is no admin nothing about who gets its 
 
 test('a key that does not manage an address the catch-all created does not learn that it exists', async () => {
   const { repo, app, admin, member } = await setup()
-  await repo.createCatchAllAddress('example.com', 'you+news', admin.pubkey)
+  await repo.claimAddress('example.com', 'you+news', admin.pubkey)
   const path = '/domains/example.com/addresses/you%2Bnews'
 
   const byMember = await request(app, member, 'PUT', path)
@@ -210,7 +210,7 @@ test('a key that does not manage an address the catch-all created does not learn
 
 test('the key of a catch-all manages the addresses it created', async () => {
   const { repo, app, member } = await setup({ shared: null })
-  await repo.createCatchAllAddress('example.com', 'you+news', member.pubkey)
+  await repo.claimAddress('example.com', 'you+news', member.pubkey)
   const path = '/domains/example.com/addresses/you%2Bnews'
 
   const changed = await request(app, member, 'PUT', path, { private: true, enabled: false })
