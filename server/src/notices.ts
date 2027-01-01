@@ -33,7 +33,7 @@ export async function announceRequest(
   log: NoticeLogger,
 ): Promise<void> {
   try {
-    const found = await findSendingAddress(repo, request)
+    const found = await findOwnAddress(repo, request)
     const domain = found ? await repo.findDomain(found.domain) : (await repo.listDomains())[0]
     if (!domain) return
 
@@ -98,7 +98,7 @@ export async function welcomeMember(
   log: NoticeLogger,
 ): Promise<void> {
   try {
-    const address = await findSendingAddress(repo, member)
+    const address = await findOwnAddress(repo, member, await repo.listReceiveOnlyDomains(member.pubkey))
     const domain = address && (await repo.findDomain(address.domain))
     if (!domain) return
 
@@ -122,19 +122,24 @@ export async function welcomeMember(
   }
 }
 
-// The address the key tried to send from while it is still its own, else one it created, else its npub address.
-async function findSendingAddress(
+// The address the key tried to send from while it is still its own, else one it created, else its npub address, leaving
+// out some domains.
+async function findOwnAddress(
   repo: DomainRepository,
   { pubkey, triedFrom }: NewMember,
+  except: string[] = [],
 ): Promise<{ localPart: string; domain: string } | null> {
   const tried = triedFrom ? parseEmailAddress(triedFrom) : null
-  const triedDomain = tried && (await repo.findDomain(tried.domain))
-  if (triedDomain && (await findMailbox(repo, triedDomain, tried.localPart))?.pubkeys.includes(pubkey)) return tried
+  if (tried && !except.includes(tried.domain)) {
+    const domain = await repo.findDomain(tried.domain)
+    if (domain && (await findMailbox(repo, domain, tried.localPart))?.pubkeys.includes(pubkey)) return tried
+  }
 
-  const created = (await repo.listKeyAddresses(pubkey)).find((address) => address.createdBy === pubkey)
+  const addresses = await repo.listKeyAddresses(pubkey)
+  const created = addresses.find((address) => address.createdBy === pubkey && !except.includes(address.domain))
   if (created) return created
 
-  const [domain] = await repo.listSharedDomains(pubkey)
+  const domain = (await repo.listSharedDomains(pubkey)).find((shared) => !except.includes(shared))
   return domain ? { localPart: npubEncode(pubkey), domain } : null
 }
 

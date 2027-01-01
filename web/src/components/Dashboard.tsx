@@ -37,12 +37,13 @@ export default function Dashboard({ signer }: { signer: Signer }) {
 
   const hasNone =
     account && !account.sharedDomains.length && !account.addresses.length && !account.givenAddresses.length
-  // The addresses an admin gave a key send without it being a member.
-  const onlyReceives =
+  // Being a member changes nothing for the addresses an admin gave the key, which send, nor where only the admins send.
+  const sendsAsMember =
     account &&
-    !account.sends &&
-    !account.blocked &&
-    (account.sharedDomains.length > 0 || account.addresses.length > 0 || account.request !== null)
+    [...account.sharedDomains, ...account.addresses.map(({ domain }) => domain)].some(
+      (domain) => !account.receiveOnlyDomains.includes(domain),
+    )
+  const onlyReceives = account && !account.sends && !account.blocked && (sendsAsMember || account.request !== null)
 
   return (
     <div className="pt-10 sm:pt-16">

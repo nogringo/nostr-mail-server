@@ -228,8 +228,16 @@ const ptBR: Messages = {
         allowlist: 'Os administradores e a lista de chaves autorizadas',
         everyone: 'Todos',
       },
-      note: 'As chaves para as quais você abre o domínio criam endereços para si mesmas, e eles aparecem na lista acima, onde você pode removê-los. Essas chaves também recebem e-mails em npub1...@ no domínio. Só os membros e as chaves da lista de chaves autorizadas enviam a partir desses endereços. Essa lista é definida nas Configurações da página de Administração. Nomes como abuse, postmaster e support ficam com os administradores. Fechar o domínio de novo mantém os endereços já criados, e os endereços npub das chaves que têm um endereço público.',
+      note: 'As chaves para as quais você abre o domínio criam endereços para si mesmas, e eles aparecem na lista acima, onde você pode removê-los. Essas chaves também recebem e-mails em npub1...@ no domínio. A lista de chaves autorizadas é definida nas Configurações da página de Administração. Nomes como abuse, postmaster e support ficam com os administradores. Fechar o domínio de novo mantém os endereços já criados, e os endereços npub das chaves que têm um endereço público.',
       blocked: 'Desative o catch-all primeiro.',
+    },
+    sending: {
+      title: 'Quem pode enviar e-mails',
+      senders: {
+        members: 'Os membros, a lista de chaves autorizadas e os administradores',
+        admins: 'Só os administradores',
+      },
+      note: 'A partir dos endereços que as chaves criam para si mesmas e de npub1...@ no domínio. As chaves que não podem enviar continuam recebendo ali. Um endereço que você dá a uma chave sempre envia, assim como os do catch-all.',
     },
     receive: {
       title: 'Para receber e-mails',
@@ -274,6 +282,7 @@ const ptBR: Messages = {
     allowAgain: 'Liberar de novo',
     private: 'Privado',
     disabled: 'Desativado',
+    receiveOnly: 'Só recebimento',
     makePublic: 'Tornar público',
     makePrivate: 'Tornar privado',
     enable: 'Ativar',
@@ -532,6 +541,7 @@ const ptBR: Messages = {
       deleted_address_not_found: 'Este endereço não está mais excluído. Recarregue a página.',
       domain_not_shared: 'Este domínio não permite mais que sua chave crie endereços. Recarregue a página.',
       invalid_shared: 'O servidor não entendeu esta alteração. Recarregue a página.',
+      invalid_sending: 'O servidor não entendeu esta alteração. Recarregue a página.',
       domain_shared: 'Outras chaves podem criar endereços neste domínio. Reserve-o primeiro aos administradores.',
       domain_catch_all: 'O catch-all está ativado. Desative-o primeiro.',
       invalid_nsec: 'Digite uma chave secreta que comece com nsec1.',

@@ -11,6 +11,8 @@ const ja: Messages = {
     oneFrom: 'メールには、アドレスが 1 つだけの From フィールドが必要です',
     notMember: (address) =>
       `${address} は、このサーバーのメンバーがその鍵を招待するまで、メールを受信することしかできません`,
+    receiveOnly: (address, domain) =>
+      `${address} はメールを受信することしかできません。${domain} から送信できるのは管理者だけです`,
     noPublicAddress: (address, domain) =>
       `${address} は存在しません。${domain} は誰でも使えるドメインではなく、その鍵はそこに公開アドレスを持っていません`,
     notSenderAddress: (address) => `${address} は送信者のアドレスではありません`,

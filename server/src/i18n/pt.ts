@@ -11,6 +11,7 @@ const pt: Messages = {
     blockedKey: 'Esta chave está bloqueada neste servidor',
     oneFrom: 'O email precisa de um campo From com um único endereço',
     notMember: (address) => `${address} apenas recebe emails até um membro deste servidor convidar a respetiva chave`,
+    receiveOnly: (address, domain) => `${address} apenas recebe emails: só os administradores enviam de ${domain}`,
     noPublicAddress: (address, domain) =>
       `${address} não existe: ${domain} não está aberto a todos, e a respetiva chave não tem lá nenhum endereço público`,
     notSenderAddress: (address) => `${address} não é um endereço do remetente`,

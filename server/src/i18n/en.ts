@@ -9,6 +9,8 @@ const en = {
     blockedKey: 'This key is blocked on this server',
     oneFrom: 'The email needs a From field with one address',
     notMember: (address: string) => `${address} only receives mail until a member of this server invites its key`,
+    receiveOnly: (address: string, domain: string) =>
+      `${address} only receives mail: only the admins send from ${domain}`,
     noPublicAddress: (address: string, domain: string) =>
       `${address} does not exist: ${domain} is not open to everyone, and its key has no public address there`,
     notSenderAddress: (address: string) => `${address} is not an address of the sender`,

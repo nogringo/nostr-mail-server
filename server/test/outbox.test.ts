@@ -178,6 +178,23 @@ test('trying to send counts in the requests of the IP address, and the other ref
   expect([...repo.requests.keys()]).toEqual([bob.pubkey])
 })
 
+test('trying to send where only the admins do asks them nothing', async () => {
+  const { repo, outbox, domain } = await setup()
+  await repo.setShared('example.com', 'everyone')
+  await repo.setSending('example.com', 'admins')
+  const bob = signer()
+  const mailFrom = `${npubEncode(bob.pubkey)}@example.com`
+
+  const answer = await outbox.receive(
+    outboundWrap(bob, domain.bridgePubkey, { mailFrom }),
+    domain.bridgePubkey,
+    '192.0.2.1',
+  )
+
+  expect(answer).toBe(`blocked: ${mailFrom} only receives mail: only the admins send from example.com`)
+  expect(repo.requests.size).toBe(0)
+})
+
 test('a wrap that fails to be checked is taken when it comes again', async () => {
   const { repo, transport, alice, domain, receive } = await setup()
   const wrap = outboundWrap(alice, domain.bridgePubkey)

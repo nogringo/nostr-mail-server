@@ -97,6 +97,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '045_add_allowlist.sql',
       '046_share_with_allowlist.sql',
       '047_replace_media_blossom_server.sql',
+      '048_add_domain_sending.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -111,6 +112,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       blossomServers: ['https://blossom.example.org'],
       nip05: 'server',
       shared: null,
+      sending: 'members',
       catchAllPubkey: null,
       checks: null,
       checkedAt: null,
@@ -713,6 +715,21 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     expect(await repo.deleteAbuseReport(listed[1].id)).toBe(false)
     expect(await repo.findAbuseMessage(listed[1].id)).toBeNull()
     expect(await repo.listAbuseReports()).toEqual([listed[0]])
+  })
+
+  test('lists the domains where only the admins send, without those whose catch-all is the key', async () => {
+    for (const domain of ['receive.example', 'caught.example']) {
+      await repo.createDomain(newDomain(domain))
+      expect((await repo.setSending(domain, 'admins'))?.sending).toBe('admins')
+    }
+    await repo.setCatchAll('caught.example', ALICE)
+
+    expect(await repo.listReceiveOnlyDomains(ALICE)).toEqual(['receive.example'])
+    expect(await repo.listReceiveOnlyDomains(CAROL)).toEqual(['caught.example', 'receive.example'])
+
+    await repo.setSending('receive.example', 'members')
+    expect(await repo.listReceiveOnlyDomains(ALICE)).toEqual([])
+    for (const domain of ['receive.example', 'caught.example']) await repo.deleteDomain(domain)
   })
 
   test('on a shared domain a key changes only the addresses it created, until an admin gives them other keys', async () => {

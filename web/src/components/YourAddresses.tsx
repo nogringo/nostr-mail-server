@@ -8,7 +8,7 @@ import { ErrorText } from './ui'
 // The addresses that deliver to this key, and the form to create more on the shared domains.
 export default function YourAddresses({ api, account, npub }: { api: Api; account: Account; npub: string }) {
   const t = useMessages()
-  const { sharedDomains, givenAddresses } = account
+  const { sharedDomains, receiveOnlyDomains, givenAddresses } = account
   const [addresses, setAddresses] = useState(account.addresses)
   const [error, setError] = useState<string | null>(null)
 
@@ -85,6 +85,7 @@ export default function YourAddresses({ api, account, npub }: { api: Api; accoun
               deliveredTo={others ? t.yourAddresses.withOthers(others) : t.common.yourKey}
               isPrivate={address.private || others > 0}
               enabled={address.enabled}
+              receiveOnly={receiveOnlyDomains.includes(address.domain)}
               onTogglePrivacy={others ? undefined : () => change(address, { private: !address.private })}
               onToggleEnabled={() => change(address, { enabled: !address.enabled })}
               onRemove={() => remove(address)}
@@ -97,7 +98,12 @@ export default function YourAddresses({ api, account, npub }: { api: Api; accoun
           <AddressRow key={address} address={address} deliveredTo={t.yourAddresses.given} />
         ))}
         {sharedDomains.map((domain) => (
-          <AddressRow key={domain} address={`${npub}@${domain}`} deliveredTo={t.common.yourKey} />
+          <AddressRow
+            key={domain}
+            address={`${npub}@${domain}`}
+            deliveredTo={t.common.yourKey}
+            receiveOnly={receiveOnlyDomains.includes(domain)}
+          />
         ))}
       </ul>
       <ErrorText>{error}</ErrorText>

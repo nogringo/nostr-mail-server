@@ -12,6 +12,7 @@ const de: Messages = {
     blockedKey: 'Dieser Schlüssel ist auf diesem Server blockiert',
     oneFrom: 'Die E-Mail braucht ein From-Feld mit genau einer Adresse',
     notMember: (address) => `${address} empfängt nur E-Mails, bis ein Mitglied dieses Servers ihren Schlüssel einlädt`,
+    receiveOnly: (address, domain) => `${address} empfängt nur E-Mails: Von ${domain} senden nur die Admins`,
     noPublicAddress: (address, domain) =>
       `${address} existiert nicht: ${domain} ist nicht für alle offen, und ihr Schlüssel hat dort keine öffentliche Adresse`,
     notSenderAddress: (address) => `${address} ist keine Adresse des Absenders`,

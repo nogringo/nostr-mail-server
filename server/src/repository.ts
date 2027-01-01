@@ -23,6 +23,7 @@ import type {
   Quotas,
   RecipientOutcome,
   RequestState,
+  Sending,
   SharedWith,
   StoredBlob,
   StoredSettings,
@@ -33,7 +34,7 @@ const PIN_BLOB =
 
 const DOMAIN_COLUMNS = `
   domain, dkim_selector, dkim_public_key, dkim_private_key, bridge_pubkey, bridge_private_key, blossom_servers,
-  nip05, shared, catch_all_pubkey, checks, checked_at, created_at
+  nip05, shared, sending, catch_all_pubkey, checks, checked_at, created_at
 `
 
 const ADDRESS_COLUMNS = `
@@ -65,6 +66,7 @@ interface DomainRow {
   blossom_servers: string[]
   nip05: Nip05Host
   shared: SharedWith | null
+  sending: Sending
   catch_all_pubkey: string | null
   checks: DomainChecks | null
   checked_at: Date | null
@@ -233,6 +235,10 @@ export class PgDomainRepository implements DomainRepository {
     return this.updateDomain(domain, 'shared = $2', [shared])
   }
 
+  setSending(domain: string, sending: Sending): Promise<Domain | null> {
+    return this.updateDomain(domain, 'sending = $2', [sending])
+  }
+
   setCatchAll(domain: string, pubkey: string | null): Promise<Domain | null> {
     return this.updateDomain(domain, 'catch_all_pubkey = $2', [pubkey])
   }
@@ -242,6 +248,14 @@ export class PgDomainRepository implements DomainRepository {
     const result = await this.pool.query<{ domain: string }>(
       'select domain from domains where shared = any($1) order by domain asc',
       [audiences],
+    )
+    return result.rows.map((row) => row.domain)
+  }
+
+  async listReceiveOnlyDomains(pubkey: string): Promise<string[]> {
+    const result = await this.pool.query<{ domain: string }>(
+      "select domain from domains where sending = 'admins' and catch_all_pubkey is distinct from $1 order by domain asc",
+      [pubkey],
     )
     return result.rows.map((row) => row.domain)
   }
@@ -923,6 +937,7 @@ function toDomain(row: DomainRow): Domain {
     blossomServers: row.blossom_servers,
     nip05: row.nip05,
     shared: row.shared,
+    sending: row.sending,
     catchAllPubkey: row.catch_all_pubkey,
     checks: row.checks,
     checkedAt: row.checked_at?.toISOString() ?? null,

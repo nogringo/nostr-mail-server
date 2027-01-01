@@ -120,7 +120,8 @@ export async function checkAuthor(
 }
 
 // A sender writes from the addresses that deliver to its key, private and disabled ones included: those an admin gave
-// it, and, for a key somebody vouches for, those it created and its npub address, where it has one.
+// it, and those it created and its npub address, where it has one, for an admin, or for a key somebody vouches for unless
+// only the admins send from the domain.
 async function checkAddress(
   repo: DomainRepository,
   domain: Domain,
@@ -135,7 +136,9 @@ async function checkAddress(
     if (isNpub || stored?.pubkeys.includes(pubkey)) {
       // Only an admin creates addresses for another key, and picks the key of a catch-all.
       const given = stored && (stored.createdBy !== pubkey || domain.catchAllPubkey === pubkey)
-      if (given || (await isVouchedFor(repo, admins, pubkey))) return
+      if (given || admins.includes(pubkey)) return
+      if (domain.sending === 'admins') throw new Refusal((t) => t.refusals.receiveOnly(address, domain.domain))
+      if (await isVouchedFor(repo, admins, pubkey)) return
       throw new NotMember((t) => t.refusals.notMember(address), pubkey, `${parsed.localPart}@${parsed.domain}`)
     }
     if (decodeKeyLocalPart(parsed.localPart) === pubkey) {

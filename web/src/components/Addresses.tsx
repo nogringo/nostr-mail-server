@@ -235,6 +235,7 @@ export function AddressRow({
   deliveredTo,
   isPrivate = false,
   enabled = true,
+  receiveOnly = false,
   onTogglePrivacy,
   onToggleEnabled,
   onRemove,
@@ -246,6 +247,7 @@ export function AddressRow({
   deliveredTo: string
   isPrivate?: boolean
   enabled?: boolean
+  receiveOnly?: boolean
   onTogglePrivacy?: () => Promise<void>
   onToggleEnabled?: () => Promise<void>
   onRemove?: () => Promise<void>
@@ -274,6 +276,7 @@ export function AddressRow({
             {address}
             {isPrivate && <Tag>{t.addresses.private}</Tag>}
             {!enabled && <Tag>{t.addresses.disabled}</Tag>}
+            {receiveOnly && <Tag>{t.addresses.receiveOnly}</Tag>}
           </p>
           <p className="text-muted text-sm">{t.common.deliveredTo(deliveredTo)}</p>
           {counts && (

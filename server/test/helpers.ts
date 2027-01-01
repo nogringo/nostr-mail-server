@@ -40,6 +40,7 @@ import type {
   PeriodQuota,
   RecipientOutcome,
   RequestState,
+  Sending,
   ServerSettings,
   SharedWith,
   StoredBlob,
@@ -165,6 +166,7 @@ export class MemoryDomainRepository implements DomainRepository {
       ...input,
       nip05: 'server',
       shared: null,
+      sending: 'members',
       catchAllPubkey: null,
       checks: null,
       checkedAt: null,
@@ -187,8 +189,19 @@ export class MemoryDomainRepository implements DomainRepository {
     return this.updateDomain(domain, { shared })
   }
 
+  async setSending(domain: string, sending: Sending): Promise<Domain | null> {
+    return this.updateDomain(domain, { sending })
+  }
+
   async setCatchAll(domain: string, pubkey: string | null): Promise<Domain | null> {
     return this.updateDomain(domain, { catchAllPubkey: pubkey })
+  }
+
+  async listReceiveOnlyDomains(pubkey: string): Promise<string[]> {
+    return [...this.domains.values()]
+      .filter(({ sending, catchAllPubkey }) => sending === 'admins' && catchAllPubkey !== pubkey)
+      .map((domain) => domain.domain)
+      .sort()
   }
 
   async listSharedDomains(pubkey: string): Promise<string[]> {

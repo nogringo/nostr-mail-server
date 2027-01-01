@@ -9,6 +9,8 @@ export type Nip05Host = 'server' | 'owner'
 
 export type SharedWith = 'allowlist' | 'everyone'
 
+export type Sending = 'members' | 'admins'
+
 export type CheckStatus = 'ok' | 'missing' | 'mismatch' | 'error'
 
 export interface RecordCheck {
@@ -45,6 +47,8 @@ export interface Domain {
   nip05: Nip05Host
   // The keys that create addresses on it for themselves, besides the admins. Null for none.
   shared: SharedWith | null
+  // Who sends from the addresses it creates there: the members and the keys of the allowlist, or the admins alone.
+  sending: Sending
   // Mail to an address it does not know creates that address for this key. Null while the catch-all is off.
   catchAllPubkey: string | null
   createdAt: string
@@ -78,6 +82,8 @@ export interface Account {
   request: JoinRequest | null
   // Where the key creates addresses for itself.
   sharedDomains: string[]
+  // Among its domains, those where only the admins send.
+  receiveOnlyDomains: string[]
   // Those that deliver to this key and that it manages.
   addresses: Address[]
   // Those an admin gave this key, which only the admins manage.
@@ -286,6 +292,8 @@ export function createApi(
       (await call('PUT', `${domainPath(name)}/nip05`, { nip05 })).domain,
     setShared: async (name: string, shared: SharedWith | null): Promise<Domain> =>
       (await call('PUT', `${domainPath(name)}/shared`, { shared })).domain,
+    setSending: async (name: string, sending: Sending): Promise<Domain> =>
+      (await call('PUT', `${domainPath(name)}/sending`, { sending })).domain,
     // An npub or hex key, or null to turn it off.
     setCatchAll: async (name: string, pubkey: string | null): Promise<Domain> =>
       (await call('PUT', `${domainPath(name)}/catch-all`, { pubkey })).domain,

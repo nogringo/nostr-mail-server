@@ -82,6 +82,7 @@ export interface Domain {
   nip05: Nip05Host
   // The keys that create addresses on it for themselves, and have an npub address there. Null for none.
   shared: SharedWith | null
+  sending: Sending
   // Mail to an address it does not know creates that address for this key, or is refused when null.
   catchAllPubkey: string | null
   checks: DomainChecks | null
@@ -94,6 +95,10 @@ export interface Domain {
 export type Nip05Host = 'server' | 'owner'
 
 export type SharedWith = 'allowlist' | 'everyone'
+
+// Who sends from the addresses it creates on a domain, and from its npub address there: the members and the keys of the
+// allowlist, or the admins alone.
+export type Sending = 'members' | 'admins'
 
 export type DomainSummary = Domain & {
   addressCount: number
@@ -293,9 +298,12 @@ export interface DomainRepository {
   recordChecks(domain: string, checks: DomainChecks): Promise<Domain | null>
   setNip05Host(domain: string, nip05: Nip05Host): Promise<Domain | null>
   setShared(domain: string, shared: SharedWith | null): Promise<Domain | null>
+  setSending(domain: string, sending: Sending): Promise<Domain | null>
   setCatchAll(domain: string, pubkey: string | null): Promise<Domain | null>
   // Those shared with this key.
   listSharedDomains(pubkey: string): Promise<string[]>
+  // Those where only the admins send, without those whose catch-all is this key.
+  listReceiveOnlyDomains(pubkey: string): Promise<string[]>
   // Also drops its addresses and the mail it has to send.
   deleteDomain(domain: string): Promise<boolean>
   // Also drops the outbound mail wrapped to the old key, since nothing opens it any more.

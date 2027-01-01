@@ -225,8 +225,16 @@ const pt: Messages = {
         allowlist: 'Os administradores e a lista de chaves autorizadas',
         everyone: 'Todos',
       },
-      note: 'As chaves a que abre o domínio criam endereços para si próprias, e estes aparecem na lista acima, onde os pode remover. Essas chaves também recebem emails em npub1...@ no domínio. Só os membros e as chaves da lista de chaves autorizadas enviam a partir destes endereços. Essa lista escolhe-se nas Definições da página de Administração. Nomes como abuse, postmaster e support ficam reservados aos administradores. Se voltar a fechar o domínio, mantêm-se os endereços já criados e os endereços npub das chaves que têm lá um endereço público.',
+      note: 'As chaves a que abre o domínio criam endereços para si próprias, e estes aparecem na lista acima, onde os pode remover. Essas chaves também recebem emails em npub1...@ no domínio. A lista de chaves autorizadas escolhe-se nas Definições da página de Administração. Nomes como abuse, postmaster e support ficam reservados aos administradores. Se voltar a fechar o domínio, mantêm-se os endereços já criados e os endereços npub das chaves que têm lá um endereço público.',
       blocked: 'Desative primeiro o catch-all.',
+    },
+    sending: {
+      title: 'Quem pode enviar emails',
+      senders: {
+        members: 'Os membros, a lista de chaves autorizadas e os administradores',
+        admins: 'Só os administradores',
+      },
+      note: 'A partir dos endereços que as chaves criam para si próprias e de npub1...@ no domínio. As chaves que não podem enviar continuam a receber aí. Um endereço que dá a uma chave envia sempre, tal como os do catch-all.',
     },
     receive: {
       title: 'Para receber emails',
@@ -271,6 +279,7 @@ const pt: Messages = {
     allowAgain: 'Permitir de novo',
     private: 'Privado',
     disabled: 'Desativado',
+    receiveOnly: 'Só receção',
     makePublic: 'Tornar público',
     makePrivate: 'Tornar privado',
     enable: 'Ativar',
@@ -529,6 +538,7 @@ const pt: Messages = {
       deleted_address_not_found: 'Este endereço já não está eliminado. Recarregue a página.',
       domain_not_shared: 'Este domínio já não permite que a sua chave crie endereços. Recarregue a página.',
       invalid_shared: 'O servidor não percebeu esta alteração. Recarregue a página.',
+      invalid_sending: 'O servidor não percebeu esta alteração. Recarregue a página.',
       domain_shared: 'Outras chaves podem criar endereços neste domínio. Reserve-o primeiro aos administradores.',
       domain_catch_all: 'O catch-all está ativado. Desative-o primeiro.',
       invalid_nsec: 'Introduza uma chave secreta que comece por nsec1.',

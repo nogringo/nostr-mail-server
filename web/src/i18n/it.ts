@@ -226,8 +226,16 @@ const it: Messages = {
         allowlist: "Gli amministratori e l'elenco di chiavi autorizzate",
         everyone: 'Tutti',
       },
-      note: "Le chiavi a cui apri il dominio creano indirizzi per sé stesse, e questi compaiono nell'elenco qui sopra, dove puoi rimuoverli. Queste chiavi ricevono anche email a npub1...@ sul dominio. Solo i membri e le chiavi dell'elenco di chiavi autorizzate inviano da questi indirizzi. Quell'elenco si sceglie nelle Impostazioni della pagina Amministrazione. Nomi come abuse, postmaster e support restano agli amministratori. Se richiudi il dominio, restano gli indirizzi già creati, e gli indirizzi npub delle chiavi che ne hanno uno pubblico.",
+      note: "Le chiavi a cui apri il dominio creano indirizzi per sé stesse, e questi compaiono nell'elenco qui sopra, dove puoi rimuoverli. Queste chiavi ricevono anche email a npub1...@ sul dominio. L'elenco di chiavi autorizzate si sceglie nelle Impostazioni della pagina Amministrazione. Nomi come abuse, postmaster e support restano agli amministratori. Se richiudi il dominio, restano gli indirizzi già creati, e gli indirizzi npub delle chiavi che ne hanno uno pubblico.",
       blocked: 'Disattiva prima il catch-all.',
+    },
+    sending: {
+      title: 'Chi può inviare email',
+      senders: {
+        members: "I membri, l'elenco di chiavi autorizzate e gli amministratori",
+        admins: 'Solo gli amministratori',
+      },
+      note: 'Dagli indirizzi che le chiavi creano per sé stesse, e da npub1...@ sul dominio. Le chiavi che non possono inviare vi ricevono comunque. Un indirizzo che dai a una chiave invia sempre, come quelli del catch-all.',
     },
     receive: {
       title: 'Per ricevere email',
@@ -272,6 +280,7 @@ const it: Messages = {
     allowAgain: 'Autorizza di nuovo',
     private: 'Privato',
     disabled: 'Disattivato',
+    receiveOnly: 'Solo ricezione',
     makePublic: 'Rendi pubblico',
     makePrivate: 'Rendi privato',
     enable: 'Attiva',
@@ -532,6 +541,7 @@ const it: Messages = {
       deleted_address_not_found: 'Questo indirizzo non è più eliminato. Ricarica la pagina.',
       domain_not_shared: 'Questo dominio non permette più alla tua chiave di creare indirizzi. Ricarica la pagina.',
       invalid_shared: 'Il server non ha capito questa modifica. Ricarica la pagina.',
+      invalid_sending: 'Il server non ha capito questa modifica. Ricarica la pagina.',
       domain_shared: 'Altre chiavi possono creare indirizzi su questo dominio. Riservalo prima agli amministratori.',
       domain_catch_all: 'Il catch-all è attivo. Disattivalo prima.',
       invalid_nsec: 'Inserisci una chiave segreta che inizi con nsec1.',

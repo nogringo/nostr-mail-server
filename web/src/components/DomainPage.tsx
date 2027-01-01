@@ -1,6 +1,15 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { localize, useLocale, useMessages } from '../i18n'
-import { type Api, ApiError, createApi, type DnsRecord, type Domain, type RecordId, type SharedWith } from '../lib/api'
+import {
+  type Api,
+  ApiError,
+  createApi,
+  type DnsRecord,
+  type Domain,
+  type RecordId,
+  type Sending,
+  type SharedWith,
+} from '../lib/api'
 import { domainStatus } from '../lib/domain'
 import { describeError } from '../lib/errors'
 import { timeAgo } from '../lib/format'
@@ -18,6 +27,8 @@ type Tab = 'addresses' | 'dns' | 'settings'
 const TABS: Tab[] = ['addresses', 'dns', 'settings']
 
 const AUDIENCES: (SharedWith | null)[] = [null, 'allowlist', 'everyone']
+
+const SENDERS: Sending[] = ['members', 'admins']
 
 const RECEIVE: RecordId[] = ['mx']
 const SEND: RecordId[] = ['spf', 'dkim', 'dmarc']
@@ -81,6 +92,7 @@ function DomainView({ initial, api, ownPubkey }: { initial: Domain; api: Api; ow
           onChange={setDomain}
         />
         <SharedChoice domain={domain} api={api} onChange={setDomain} />
+        <SendingChoice domain={domain} api={api} onChange={setDomain} />
       </div>
     ),
     dns: <DnsPanel domain={domain} api={api} onChange={setDomain} />,
@@ -144,19 +156,28 @@ function DnsPanel({ domain, api, onChange }: { domain: Domain; api: Api; onChang
   )
 }
 
-// A domain is shared or catch-all, never both.
-function SharedChoice({ domain, api, onChange }: { domain: Domain; api: Api; onChange: (domain: Domain) => void }) {
-  const t = useMessages()
-  const [pending, setPending] = useState<{ shared: SharedWith | null } | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const blocked = domain.catchAllPubkey !== null
-  const { shared: current } = pending ?? domain
+interface ChoiceProps<T> {
+  name: string
+  title: string
+  note: string
+  options: { value: T; label: string }[]
+  current: T
+  disabled?: boolean
+  onChoose: (value: T) => Promise<void>
+}
 
-  async function choose(shared: SharedWith | null) {
-    setPending({ shared })
+// Shows the option picked while the server takes it.
+function Choice<T>({ name, title, note, options, current, disabled = false, onChoose }: ChoiceProps<T>) {
+  const t = useMessages()
+  const [pending, setPending] = useState<{ value: T } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const picked = pending ? pending.value : current
+
+  async function choose(value: T) {
+    setPending({ value })
     setError(null)
     try {
-      onChange(await api.setShared(domain.domain, shared))
+      await onChoose(value)
     } catch (failure) {
       setError(describeError(failure, t.errors))
     } finally {
@@ -165,33 +186,63 @@ function SharedChoice({ domain, api, onChange }: { domain: Domain; api: Api; onC
   }
 
   return (
-    <fieldset disabled={pending !== null || blocked}>
+    <fieldset disabled={pending !== null || disabled}>
       <legend>
-        <h2 className="font-medium">{t.domainPage.shared.title}</h2>
+        <h2 className="font-medium">{title}</h2>
       </legend>
-      <p className="mt-1 max-w-xl text-muted text-sm">
-        {t.domainPage.shared.note}
-        {blocked && ` ${t.domainPage.shared.blocked}`}
-      </p>
+      <p className="mt-1 max-w-xl text-muted text-sm">{note}</p>
       <div className="mt-3 space-y-1.5 text-sm">
-        {AUDIENCES.map((shared) => (
+        {options.map(({ value, label }) => (
           <label
-            key={shared}
+            key={label}
             className="flex w-fit cursor-pointer items-center gap-2 has-disabled:cursor-default pointer-coarse:py-3"
           >
             <input
               type="radio"
-              name="shared"
-              checked={current === shared}
-              onChange={() => choose(shared)}
+              name={name}
+              checked={picked === value}
+              onChange={() => choose(value)}
               className="accent-accent"
             />
-            {t.domainPage.shared.audiences[shared ?? 'admins']}
+            {label}
           </label>
         ))}
       </div>
       <ErrorText>{error}</ErrorText>
     </fieldset>
+  )
+}
+
+// A domain is shared or catch-all, never both.
+function SharedChoice({ domain, api, onChange }: { domain: Domain; api: Api; onChange: (domain: Domain) => void }) {
+  const t = useMessages().domainPage.shared
+  const blocked = domain.catchAllPubkey !== null
+
+  return (
+    <Choice
+      name="shared"
+      title={t.title}
+      note={blocked ? `${t.note} ${t.blocked}` : t.note}
+      options={AUDIENCES.map((value) => ({ value, label: t.audiences[value ?? 'admins'] }))}
+      current={domain.shared}
+      disabled={blocked}
+      onChoose={async (shared) => onChange(await api.setShared(domain.domain, shared))}
+    />
+  )
+}
+
+function SendingChoice({ domain, api, onChange }: { domain: Domain; api: Api; onChange: (domain: Domain) => void }) {
+  const t = useMessages().domainPage.sending
+
+  return (
+    <Choice
+      name="sending"
+      title={t.title}
+      note={t.note}
+      options={SENDERS.map((value) => ({ value, label: t.senders[value] }))}
+      current={domain.sending}
+      onChoose={async (sending) => onChange(await api.setSending(domain.domain, sending))}
+    />
   )
 }
 

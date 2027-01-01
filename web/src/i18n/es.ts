@@ -228,8 +228,16 @@ const es: Messages = {
         allowlist: 'Los administradores y la lista de claves autorizadas',
         everyone: 'Todos',
       },
-      note: 'Las claves a las que abres el dominio crean direcciones para sí mismas, y estas aparecen en la lista de arriba, donde puedes eliminarlas. Estas claves también reciben correo en npub1...@ del dominio. Solo los miembros y las claves de la lista de claves autorizadas envían desde estas direcciones. Esa lista se elige en los Ajustes de la página de Administración. Los nombres como abuse, postmaster y support quedan para los administradores. Si vuelves a cerrar el dominio, se conservan las direcciones ya creadas, y las direcciones npub de las claves que tienen ahí una dirección pública.',
+      note: 'Las claves a las que abres el dominio crean direcciones para sí mismas, y estas aparecen en la lista de arriba, donde puedes eliminarlas. Estas claves también reciben correo en npub1...@ del dominio. La lista de claves autorizadas se elige en los Ajustes de la página de Administración. Los nombres como abuse, postmaster y support quedan para los administradores. Si vuelves a cerrar el dominio, se conservan las direcciones ya creadas, y las direcciones npub de las claves que tienen ahí una dirección pública.',
       blocked: 'Primero desactiva el catch-all.',
+    },
+    sending: {
+      title: 'Quién puede enviar correos',
+      senders: {
+        members: 'Los miembros, la lista de claves autorizadas y los administradores',
+        admins: 'Solo los administradores',
+      },
+      note: 'Desde las direcciones que las claves crean para sí mismas, y desde npub1...@ del dominio. Las claves que no pueden enviar siguen recibiendo ahí. Una dirección que tú das a una clave siempre envía, igual que las del catch-all.',
     },
     receive: {
       title: 'Para recibir correo',
@@ -274,6 +282,7 @@ const es: Messages = {
     allowAgain: 'Volver a permitir',
     private: 'Privada',
     disabled: 'Desactivada',
+    receiveOnly: 'Solo recibe',
     makePublic: 'Hacer pública',
     makePrivate: 'Hacer privada',
     enable: 'Activar',
@@ -534,6 +543,7 @@ const es: Messages = {
       deleted_address_not_found: 'Esta dirección ya no está eliminada. Recarga la página.',
       domain_not_shared: 'Este dominio ya no deja que tu clave cree direcciones. Recarga la página.',
       invalid_shared: 'El servidor no entendió este cambio. Recarga la página.',
+      invalid_sending: 'El servidor no entendió este cambio. Recarga la página.',
       domain_shared: 'Otras claves pueden crear direcciones en este dominio. Primero resérvalo a los administradores.',
       domain_catch_all: 'El catch-all está activado. Desactívalo primero.',
       invalid_nsec: 'Introduce una clave secreta que empiece por nsec1.',

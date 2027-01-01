@@ -11,6 +11,8 @@ const fi: Messages = {
     oneFrom: 'Sähköpostissa on oltava From-kenttä, jossa on yksi osoite',
     notMember: (address) =>
       `${address} vain vastaanottaa sähköpostia, kunnes joku tämän palvelimen jäsen kutsuu sen avaimen`,
+    receiveOnly: (address, domain) =>
+      `${address} vain vastaanottaa sähköpostia: verkkotunnuksesta ${domain} lähettävät vain ylläpitäjät`,
     noPublicAddress: (address, domain) =>
       `${address} ei ole olemassa: ${domain} ei ole avoin kaikille, eikä osoitteen avaimella ole siellä julkista osoitetta`,
     notSenderAddress: (address) => `${address} ei ole lähettäjän osoite`,

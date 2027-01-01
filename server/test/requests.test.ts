@@ -293,6 +293,25 @@ test('a key that tried to send is told at the address it used, unless that one i
   await app.close()
 })
 
+test('a new member is told at no address of a domain where only the admins send', async () => {
+  const { repo, app, admin, user, ask, emailsTo } = await setup()
+  const [alice, bob] = [await user(), await user()]
+  await ask(alice)
+  await repo.addAttempt(bob.pubkey, `${bob.pubkey}@example.com`)
+  await repo.setSending('example.com', 'admins')
+
+  await request(app, admin, 'PUT', `/members/${alice.pubkey}`)
+  const { domain } = await connectDomain(repo, 'open.example')
+  await repo.setShared(domain, 'everyone')
+  await request(app, admin, 'PUT', `/members/${bob.pubkey}`)
+  await vi.waitFor(() => expect(emailsTo(bob)).toHaveLength(1))
+
+  expect(emailsTo(alice)).toEqual([])
+  expect(emailsTo(bob)[0].rumor.content).toContain(`\r\nTo: <${npubEncode(bob.pubkey)}@open.example>\r\n`)
+
+  await app.close()
+})
+
 test('a key invited without asking gets no email', async () => {
   const { app, admin, user, ask, emailsTo } = await setup()
   const [invited, alice] = [await user(), await user()]

@@ -10,6 +10,7 @@ const ptBR: Messages = {
     blockedKey: 'Esta chave está bloqueada neste servidor',
     oneFrom: 'O e-mail precisa de um campo From com um único endereço',
     notMember: (address) => `${address} só recebe e-mails até que um membro deste servidor convide a chave dele`,
+    receiveOnly: (address, domain) => `${address} só recebe e-mails: só os administradores enviam de ${domain}`,
     noPublicAddress: (address, domain) =>
       `${address} não existe: ${domain} não está aberto a todos, e a chave dele não tem nenhum endereço público lá`,
     notSenderAddress: (address) => `${address} não é um endereço do remetente`,

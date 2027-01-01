@@ -8,10 +8,20 @@ import { generateKeyPair, parseNsec, parsePubkey } from '../nostr.js'
 import { checkRecords, expectedRecords } from '../records.js'
 import type { RelayNetwork } from '../relays.js'
 import type { SettingsStore } from '../settings.js'
-import type { ApiConfig, DnsLookup, Domain, DomainConfig, DomainRepository, Nip05Lookup, SharedWith } from '../types.js'
+import type {
+  ApiConfig,
+  DnsLookup,
+  Domain,
+  DomainConfig,
+  DomainRepository,
+  Nip05Lookup,
+  Sending,
+  SharedWith,
+} from '../types.js'
 import { authenticateAdmin } from './auth.js'
 
 const SHARED_WITH: unknown[] = ['allowlist', 'everyone', null] satisfies (SharedWith | null)[]
+const SENDING: unknown[] = ['members', 'admins'] satisfies Sending[]
 
 interface DomainParams {
   domain: string
@@ -24,6 +34,8 @@ type KeyRequest = FastifyRequest<{ Params: DomainParams; Body: { nsec?: unknown 
 type Nip05Request = FastifyRequest<{ Params: DomainParams; Body: { nip05?: unknown } | undefined }>
 
 type SharedRequest = FastifyRequest<{ Params: DomainParams; Body: { shared?: unknown } | undefined }>
+
+type SendingRequest = FastifyRequest<{ Params: DomainParams; Body: { sending?: unknown } | undefined }>
 
 type CatchAllRequest = FastifyRequest<{ Params: DomainParams; Body: { pubkey?: unknown } | undefined }>
 
@@ -133,6 +145,16 @@ export function registerDomainRoutes(
     return sendDomain(reply, await repo.setShared(domain.domain, shared))
   })
 
+  app.put('/domains/:domain/sending', async (request: SendingRequest, reply) => {
+    const domain = await findManagedDomain(request, reply)
+    if (!domain) return reply
+
+    const sending = request.body?.sending
+    if (!isSending(sending)) return reply.code(400).send({ error: 'invalid_sending' })
+
+    return sendDomain(reply, await repo.setSending(domain.domain, sending))
+  })
+
   // The catch-all would take for its key the names a shared domain leaves to the keys that create them.
   app.put('/domains/:domain/catch-all', async (request: CatchAllRequest, reply) => {
     const domain = await findManagedDomain(request, reply)
@@ -185,6 +207,10 @@ function isAudience(value: unknown): value is SharedWith | null {
   return SHARED_WITH.includes(value)
 }
 
+function isSending(value: unknown): value is Sending {
+  return SENDING.includes(value)
+}
+
 // The private keys are left out: the nsec of the domain key has its own route.
 export function presentDomain(domain: Domain, config: DomainConfig) {
   return {
@@ -194,6 +220,7 @@ export function presentDomain(domain: Domain, config: DomainConfig) {
     blossomServers: domain.blossomServers,
     nip05: domain.nip05,
     shared: domain.shared,
+    sending: domain.sending,
     catchAllPubkey: domain.catchAllPubkey,
     createdAt: domain.createdAt,
     records: expectedRecords(domain, config).map((record) => ({

@@ -239,6 +239,37 @@ test('a key of the allowlist sends like a member, unless the admins refused or b
   await expect(check('bob@example.com')).rejects.toThrow('This key is blocked on this server')
 })
 
+test('where only the admins send, the others send from the addresses they were given and those of their catch-all alone', async () => {
+  const { repo, domain, alice } = await setup()
+  const [bob, listed] = [signer().pubkey, signer().pubkey]
+  const closed = { ...domain, shared: 'everyone' as const, sending: 'admins' as const }
+  await repo.addMember(alice.pubkey, ADMIN, null)
+  await repo.addMember(bob, ADMIN, null)
+  repo.listedKeys.add(listed)
+  await repo.putCreatedAddress({ domain: 'example.com', localPart: 'bob', pubkeys: [bob], createdBy: bob })
+  const check = (pubkey: string, mailFrom: string, on: Domain = closed) =>
+    checkSender(repo, on, email(pubkey, mailFrom), [ADMIN])
+
+  for (const [pubkey, address] of [
+    [bob, 'bob@example.com'],
+    [bob, `${npubEncode(bob)}@example.com`],
+    [listed, `${npubEncode(listed)}@example.com`],
+    [signer().pubkey, 'bob@example.com'],
+  ]) {
+    await expect(check(pubkey, address)).rejects.toThrow(Refusal)
+  }
+  const refusal = 'bob@example.com only receives mail: only the admins send from example.com'
+  await expect(check(bob, 'bob@example.com')).rejects.toThrow(refusal)
+  await expect(
+    checkAuthor(repo, closed, bob, Buffer.from('From: bob@example.com\r\n\r\nHello\r\n'), [ADMIN]),
+  ).rejects.toThrow(refusal)
+
+  await expect(check(alice.pubkey, 'alice@example.com')).resolves.toBeUndefined()
+  await expect(check(ADMIN, 'hello@example.com')).resolves.toBeUndefined()
+  await expect(check(ADMIN, `${npubEncode(ADMIN)}@example.com`)).resolves.toBeUndefined()
+  await expect(check(bob, 'bob@example.com', { ...closed, shared: null, catchAllPubkey: bob })).resolves.toBeUndefined()
+})
+
 test('a blocked key sends nothing, whatever the address', async () => {
   const { repo, domain, alice } = await setup()
   await repo.blockKey(alice.pubkey)

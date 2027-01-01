@@ -11,6 +11,7 @@ const zh: Messages = {
     blockedKey: '此密钥已在本服务器上被屏蔽',
     oneFrom: '邮件需要一个只含一个地址的 From 字段',
     notMember: (address) => `在本服务器的成员邀请其密钥之前，${address} 只能接收邮件`,
+    receiveOnly: (address, domain) => `${address} 只能接收邮件：只有管理员能从 ${domain} 发送邮件`,
     noPublicAddress: (address, domain) => `${address} 不存在：${domain} 并不向所有人开放，且其密钥在那里没有公开地址`,
     notSenderAddress: (address) => `${address} 不是发件人的地址`,
     notRelayable: (value) => `${value} 不是可以中继邮件的地址`,

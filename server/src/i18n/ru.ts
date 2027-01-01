@@ -15,6 +15,8 @@ const ru: Messages = {
     blockedKey: 'Этот ключ заблокирован на этом сервере',
     oneFrom: 'В письме должно быть поле From с одним адресом',
     notMember: (address) => `${address} только принимает письма, пока участник этого сервера не пригласит его ключ`,
+    receiveOnly: (address, domain) =>
+      `${address} только принимает письма: отправлять с ${domain} могут только администраторы`,
     noPublicAddress: (address, domain) =>
       `${address} не существует: ${domain} открыт не для всех, и у его ключа там нет публичного адреса`,
     notSenderAddress: (address) => `${address} не является адресом отправителя`,

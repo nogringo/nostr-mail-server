@@ -12,6 +12,8 @@ const fr: Messages = {
     oneFrom: "L'e-mail doit avoir un champ From avec une seule adresse",
     notMember: (address) =>
       `${address} ne fait que recevoir des e-mails, jusqu'à ce qu'un membre de ce serveur invite sa clé`,
+    receiveOnly: (address, domain) =>
+      `${address} ne fait que recevoir des e-mails : seuls les admins envoient depuis ${domain}`,
     noPublicAddress: (address, domain) =>
       `${address} n'existe pas : ${domain} n'est pas ouvert à tous, et sa clé n'y a pas d'adresse publique`,
     notSenderAddress: (address) => `${address} n'est pas une adresse de l'expéditeur`,

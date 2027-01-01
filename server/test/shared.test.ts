@@ -57,6 +57,28 @@ test('only an admin shares a domain, with the allowlist or everyone', async () =
   await app.close()
 })
 
+test('an admin picks who sends from the domain', async () => {
+  const { repo, app, admin, member } = await setup()
+  const put = (from: typeof admin, body: object) => request(app, from, 'PUT', '/domains/example.com/sending', body)
+  expect((await repo.findDomain('example.com'))?.sending).toBe('members')
+
+  for (const sending of ['admins', 'members']) {
+    const changed = await put(admin, { sending })
+    expect(changed.statusCode).toBe(200)
+    expect(changed.json().domain).toMatchObject({ sending, shared: 'everyone' })
+  }
+
+  for (const body of [{}, { sending: null }, { sending: 'everyone' }]) {
+    const invalid = await put(admin, body)
+    expect(invalid.statusCode).toBe(400)
+    expect(invalid.json()).toEqual({ error: 'invalid_sending' })
+  }
+  expect((await put(member, { sending: 'admins' })).statusCode).toBe(403)
+  expect((await repo.findDomain('example.com'))?.sending).toBe('members')
+
+  await app.close()
+})
+
 test('a key creates an address for itself on a shared domain', async () => {
   const { repo, app, member } = await setup()
 

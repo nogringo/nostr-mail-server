@@ -43,6 +43,7 @@ test('a key sees the shared domains, the addresses it created and its quotas', a
     membership: null,
     request: null,
     sharedDomains: ['example.com'],
+    receiveOnlyDomains: [],
     addresses: [
       expect.objectContaining({ address: 'alice@example.com', pubkeys: [alice.pubkey] }),
       expect.objectContaining({ address: 'zoe@example.com' }),
@@ -63,6 +64,22 @@ test('a key sees the addresses an admin gave it by name only', async () => {
 
   expect(response.json()).toMatchObject({ addresses: [], givenAddresses: ['team@example.com'] })
   expect(response.body).not.toContain(bob.pubkey)
+
+  await app.close()
+})
+
+test('a key sees which of its domains only receive, and no other', async () => {
+  const { repo, app, admin, alice } = await setup()
+  for (const domain of ['private.example', 'old.example', 'caught.example']) await connectDomain(repo, domain)
+  for (const { domain } of await repo.listDomains()) await repo.setSending(domain, 'admins')
+  await repo.setShared('example.com', 'everyone')
+  await repo.setCatchAll('caught.example', alice.pubkey)
+  for (const domain of ['old.example', 'caught.example']) await repo.claimAddress(domain, 'alice', alice.pubkey)
+  const receiveOnly = async (key: typeof alice) =>
+    (await request(app, key, 'GET', '/account')).json().receiveOnlyDomains
+
+  expect(await receiveOnly(alice)).toEqual(['example.com', 'old.example'])
+  expect(await receiveOnly(admin)).toEqual([])
 
   await app.close()
 })
