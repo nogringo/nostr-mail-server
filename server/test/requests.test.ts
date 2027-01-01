@@ -13,7 +13,9 @@ import {
   MemoryDomainRepository,
   openWrap,
   request,
+  SENDING,
   type Signer,
+  sendingDomain,
   settingsStore,
   signer,
 } from './helpers.js'
@@ -31,7 +33,7 @@ async function setup(quotas: Partial<Quotas> = {}) {
     pushed.push({ ...notice, published: network.published.length })
   }
   const app = buildApp(repo, config, new FakeDns(), network, settings, { notify })
-  await connectDomain(repo, 'example.com')
+  await sendingDomain(repo, 'example.com')
 
   // A key with an address it created.
   const user = async () => {
@@ -276,7 +278,7 @@ test('a key that tried to send writes to the admins once, without an address it 
 test('a key that tried to send is told at the address it used, unless that one is no longer its own', async () => {
   const { repo, app, network, admin } = await setup()
   const [alice, bob] = [signer(), signer()]
-  const shared = [await connectDomain(repo, 'a.example'), await connectDomain(repo, 'b.example')]
+  const shared = [await sendingDomain(repo, 'a.example'), await sendingDomain(repo, 'b.example')]
   for (const { domain } of shared) await repo.setShared(domain, 'everyone')
   await repo.addAttempt(alice.pubkey, `${npubEncode(alice.pubkey)}@b.example`)
   await repo.addAttempt(bob.pubkey, 'deleted@b.example')
@@ -301,13 +303,32 @@ test('a new member is told at no address of a domain where only the admins send'
   await repo.setSending('example.com', 'admins')
 
   await request(app, admin, 'PUT', `/members/${alice.pubkey}`)
-  const { domain } = await connectDomain(repo, 'open.example')
+  const { domain } = await sendingDomain(repo, 'open.example')
   await repo.setShared(domain, 'everyone')
   await request(app, admin, 'PUT', `/members/${bob.pubkey}`)
   await vi.waitFor(() => expect(emailsTo(bob)).toHaveLength(1))
 
   expect(emailsTo(alice)).toEqual([])
   expect(emailsTo(bob)[0].rumor.content).toContain(`\r\nTo: <${npubEncode(bob.pubkey)}@open.example>\r\n`)
+
+  await app.close()
+})
+
+test('a new member is told at no address of a domain whose SPF and DKIM records are missing', async () => {
+  const { repo, app, admin, user, ask, emailsTo } = await setup()
+  const [alice, bob] = [await user(), await user()]
+  for (const from of [alice, bob]) await ask(from)
+  await repo.recordChecks('example.com', { ...SENDING, dkim: { status: 'missing', found: [] } })
+
+  await request(app, admin, 'PUT', `/members/${alice.pubkey}`)
+  await connectDomain(repo, 'a.example')
+  await sendingDomain(repo, 'b.example')
+  for (const domain of ['a.example', 'b.example']) await repo.setShared(domain, 'everyone')
+  await request(app, admin, 'PUT', `/members/${bob.pubkey}`)
+  await vi.waitFor(() => expect(emailsTo(bob)).toHaveLength(1))
+
+  expect(emailsTo(alice)).toEqual([])
+  expect(emailsTo(bob)[0].rumor.content).toContain(`\r\nTo: <${npubEncode(bob.pubkey)}@b.example>\r\n`)
 
   await app.close()
 })

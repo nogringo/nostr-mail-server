@@ -9,6 +9,8 @@ import {
   FakeRelayNetwork,
   MemoryDomainRepository,
   request,
+  SENDING,
+  sendingDomain,
   settingsStore,
   signer,
 } from './helpers.js'
@@ -19,7 +21,7 @@ async function setup() {
   const settings = settingsStore(repo, { quotas: { ...NO_QUOTAS, addressesPerHour: 10 } })
   const config = { ...apiConfig, adminPubkeys: [admin.pubkey] }
   const app = buildApp(repo, config, new FakeDns(), new FakeRelayNetwork(), settings)
-  await connectDomain(repo, 'example.com')
+  await sendingDomain(repo, 'example.com')
   return { repo, app, admin, alice: signer() }
 }
 
@@ -84,7 +86,7 @@ test('a key sees on which of its shared domains it creates no address', async ()
 
 test('a key sees which of its domains only receive, and no other', async () => {
   const { repo, app, admin, alice } = await setup()
-  for (const domain of ['private.example', 'old.example', 'caught.example']) await connectDomain(repo, domain)
+  for (const domain of ['private.example', 'old.example', 'caught.example']) await sendingDomain(repo, domain)
   for (const { domain } of await repo.listDomains()) await repo.setSending(domain, 'admins')
   await repo.setShared('example.com', 'everyone')
   await repo.setCatchAll('caught.example', alice.pubkey)
@@ -94,6 +96,19 @@ test('a key sees which of its domains only receive, and no other', async () => {
 
   expect(await receiveOnly(alice)).toEqual(['example.com', 'old.example'])
   expect(await receiveOnly(admin)).toEqual([])
+
+  await app.close()
+})
+
+test('a domain only receives until its SPF and DKIM records are found', async () => {
+  const { repo, app, alice } = await setup()
+  await connectDomain(repo, 'new.example')
+  for (const domain of ['example.com', 'new.example']) await repo.setShared(domain, 'everyone')
+  const receiveOnly = async () => (await request(app, alice, 'GET', '/account')).json().receiveOnlyDomains
+
+  expect(await receiveOnly()).toEqual(['new.example'])
+  await repo.recordChecks('new.example', SENDING)
+  expect(await receiveOnly()).toEqual([])
 
   await app.close()
 })

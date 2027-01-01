@@ -10,6 +10,7 @@ import { generateDkimKeyPair } from '../src/dkim.js'
 import { NIP98_KIND, sha256Hex } from '../src/nip98.js'
 import { generateKeyPair } from '../src/nostr.js'
 import { NO_QUOTAS } from '../src/quotas.js'
+import { sendsMail } from '../src/records.js'
 import type { Inbox, PublishResult, RelayNetwork } from '../src/relays.js'
 import { SettingsStore } from '../src/settings.js'
 import { readTls, type TlsCredentials } from '../src/tls.js'
@@ -212,7 +213,7 @@ export class MemoryDomainRepository implements DomainRepository {
 
   async listReceiveOnlyDomains(pubkey: string): Promise<string[]> {
     return [...this.domains.values()]
-      .filter(({ sending, catchAllPubkey }) => sending === 'admins' && catchAllPubkey !== pubkey)
+      .filter((domain) => !sendsMail(domain) || (domain.sending === 'admins' && domain.catchAllPubkey !== pubkey))
       .map((domain) => domain.domain)
       .sort()
   }

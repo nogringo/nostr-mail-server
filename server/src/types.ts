@@ -309,7 +309,8 @@ export interface DomainRepository {
   listSharedDomains(pubkey: string): Promise<string[]>
   // Those where only the admins create addresses, shared or not.
   listNpubOnlyDomains(): Promise<string[]>
-  // Those where only the admins send, without those whose catch-all is this key.
+  // Those where only the admins send, without those whose catch-all is this key, and those without SPF and DKIM, where
+  // nobody does.
   listReceiveOnlyDomains(pubkey: string): Promise<string[]>
   // Also drops its addresses and the mail it has to send.
   deleteDomain(domain: string): Promise<boolean>

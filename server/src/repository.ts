@@ -265,9 +265,16 @@ export class PgDomainRepository implements DomainRepository {
     return result.rows.map((row) => row.domain)
   }
 
+  // The checks are those of sendsMail in records.ts.
   async listReceiveOnlyDomains(pubkey: string): Promise<string[]> {
     const result = await this.pool.query<{ domain: string }>(
-      "select domain from domains where sending = 'admins' and catch_all_pubkey is distinct from $1 order by domain asc",
+      `
+        select domain from domains
+        where (sending = 'admins' and catch_all_pubkey is distinct from $1)
+          or checks #>> '{spf,status}' is distinct from 'ok'
+          or checks #>> '{dkim,status}' is distinct from 'ok'
+        order by domain asc
+      `,
       [pubkey],
     )
     return result.rows.map((row) => row.domain)

@@ -38,7 +38,7 @@ export default function Dashboard({ signer }: { signer: Signer }) {
 
   const hasNone =
     account && !account.sharedDomains.length && !account.addresses.length && !account.givenAddresses.length
-  // Being a member changes nothing for the addresses an admin gave the key, which send, nor where only the admins send.
+  // Being a member changes nothing for the addresses an admin gave the key, which send, nor on a domain that only receives.
   const sendsAsMember =
     account &&
     [...account.sharedDomains, ...account.addresses.map(({ domain }) => domain)].some(

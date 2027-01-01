@@ -734,6 +734,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
   test('lists the domains where only the admins send, without those whose catch-all is the key', async () => {
     for (const domain of ['receive.example', 'caught.example']) {
       await repo.createDomain(newDomain(domain))
+      await repo.recordChecks(domain, SENDING)
       expect((await repo.setSending(domain, 'admins'))?.sending).toBe('admins')
     }
     await repo.setCatchAll('caught.example', ALICE)
@@ -744,6 +745,21 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     await repo.setSending('receive.example', 'members')
     expect(await repo.listReceiveOnlyDomains(ALICE)).toEqual([])
     for (const domain of ['receive.example', 'caught.example']) await repo.deleteDomain(domain)
+  })
+
+  test('lists the domains whose SPF and DKIM records were not found, whoever their catch-all is', async () => {
+    await repo.createDomain(newDomain('unchecked.example'))
+    await repo.setCatchAll('unchecked.example', ALICE)
+    expect(await repo.listReceiveOnlyDomains(ALICE)).toEqual(['unchecked.example'])
+
+    for (const record of ['spf', 'dkim']) {
+      await repo.recordChecks('unchecked.example', { ...SENDING, [record]: { status: 'mismatch', found: [] } })
+      expect(await repo.listReceiveOnlyDomains(ALICE), record).toEqual(['unchecked.example'])
+    }
+
+    await repo.recordChecks('unchecked.example', SENDING)
+    expect(await repo.listReceiveOnlyDomains(ALICE)).toEqual([])
+    await repo.deleteDomain('unchecked.example')
   })
 
   test('on a shared domain a key changes only the addresses it created, until an admin gives them other keys', async () => {

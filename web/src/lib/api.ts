@@ -88,7 +88,7 @@ export interface Account {
   sharedDomains: string[]
   // Among them, those where only the admins create others.
   npubOnlyDomains: string[]
-  // Among its domains, those where only the admins send.
+  // Among its domains, those where only the admins send, or nobody until SPF and DKIM are found.
   receiveOnlyDomains: string[]
   // Those that deliver to this key and that it manages.
   addresses: Address[]
