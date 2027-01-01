@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
-import { isReservedLocalPart, isSharedWith, normalizeDotAtom, normalizeLocalPart, randomLocalPart } from '../address.js'
+import { createsOn, isReservedLocalPart, normalizeDotAtom, normalizeLocalPart, randomLocalPart } from '../address.js'
 import { normalizeDomain } from '../domain.js'
 import { speaksForDomain } from '../names.js'
 import { parsePubkey } from '../nostr.js'
@@ -24,7 +24,7 @@ type SenderRequest = FastifyRequest<{ Params: { domain: string; localPart: strin
 // The addresses of the domains, managed with NIP-98 by the admins, and each one by the key that created it too.
 // Each one points a local part at pubkeys. NIP-05 then serves the pubkey of an address with one, unless it is
 // private or disabled.
-// Only an admin picks the pubkeys: the other keys create addresses for themselves, on the domains shared with them.
+// Only an admin picks the pubkeys: the other keys create addresses for themselves, on the domains that let them.
 // A disabled address takes its mail and drops it.
 // A deleted address is kept aside, and nothing creates it again until an admin allows it.
 // A new address counts in the quotas of the key that creates it, and of the IP address it comes from.
@@ -126,7 +126,7 @@ export function registerAddressRoutes(
     const settings = parseSettings(request.body)
     if ('error' in settings) return reply.code(400).send(settings)
 
-    if (!isManager && !(await isSharedWith(repo, domain, pubkey))) {
+    if (!isManager && !(await createsOn(repo, domain, pubkey))) {
       return reply.code(403).send({ error: 'domain_not_shared' })
     }
     if (!isManager && existing) return reply.code(409).send({ error: 'address_taken' })
@@ -149,7 +149,7 @@ export function registerAddressRoutes(
     const domain = await findDomain(repo, request, reply)
     if (!domain) return reply
     const isAdmin = admins.includes(pubkey)
-    if (!isAdmin && !(await isSharedWith(repo, domain, pubkey))) {
+    if (!isAdmin && !(await createsOn(repo, domain, pubkey))) {
       return reply.code(403).send({ error: 'domain_not_shared' })
     }
 

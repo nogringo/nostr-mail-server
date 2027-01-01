@@ -1,10 +1,15 @@
 import type { Tone } from '../components/ui'
 import { type Locale, localize } from '../i18n'
 import type { Messages } from '../i18n/en'
-import type { Domain, RecordId } from './api'
+import type { Account, Domain, RecordId } from './api'
 
 export function domainHref(name: string, locale: Locale): string {
   return `${localize('/domain', locale)}?name=${encodeURIComponent(name)}`
+}
+
+// Where the key creates addresses for itself.
+export function openDomains({ sharedDomains, npubOnlyDomains }: Account): string[] {
+  return sharedDomains.filter((domain) => !npubOnlyDomains.includes(domain))
 }
 
 export function domainStatus(domain: Domain, messages: Messages['domainStatus']): { tone: Tone; text: string } {

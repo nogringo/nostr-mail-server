@@ -80,8 +80,9 @@ export interface Domain {
   // Where the domain's large mail is stored, published as the kind 10063 of its key.
   blossomServers: string[]
   nip05: Nip05Host
-  // The keys that create addresses on it for themselves, and have an npub address there. Null for none.
+  // The keys that have an npub address on it. Null for none.
   shared: SharedWith | null
+  creating: Creating
   sending: Sending
   // Mail to an address it does not know creates that address for this key, or is refused when null.
   catchAllPubkey: string | null
@@ -95,6 +96,9 @@ export interface Domain {
 export type Nip05Host = 'server' | 'owner'
 
 export type SharedWith = 'allowlist' | 'everyone'
+
+// Who creates addresses on a domain for itself: the keys it is shared with, or the admins alone.
+export type Creating = 'users' | 'admins'
 
 // Who sends from the addresses it creates on a domain, and from its npub address there: the members and the keys of the
 // allowlist, or the admins alone.
@@ -298,10 +302,13 @@ export interface DomainRepository {
   recordChecks(domain: string, checks: DomainChecks): Promise<Domain | null>
   setNip05Host(domain: string, nip05: Nip05Host): Promise<Domain | null>
   setShared(domain: string, shared: SharedWith | null): Promise<Domain | null>
+  setCreating(domain: string, creating: Creating): Promise<Domain | null>
   setSending(domain: string, sending: Sending): Promise<Domain | null>
   setCatchAll(domain: string, pubkey: string | null): Promise<Domain | null>
   // Those shared with this key.
   listSharedDomains(pubkey: string): Promise<string[]>
+  // Those where only the admins create addresses, shared or not.
+  listNpubOnlyDomains(): Promise<string[]>
   // Those where only the admins send, without those whose catch-all is this key.
   listReceiveOnlyDomains(pubkey: string): Promise<string[]>
   // Also drops its addresses and the mail it has to send.

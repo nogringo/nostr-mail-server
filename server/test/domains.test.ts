@@ -108,6 +108,7 @@ test.each([
   ['POST', '/check'],
   ['PUT', '/nip05'],
   ['PUT', '/shared'],
+  ['PUT', '/creating'],
   ['PUT', '/sending'],
   ['PUT', '/catch-all'],
   ['GET', '/key'],

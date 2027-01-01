@@ -13,6 +13,7 @@ const domain: Domain = {
   blossomServers: [],
   nip05: 'server',
   shared: null,
+  creating: 'users',
   sending: 'members',
   catchAllPubkey: null,
   checks: null,

@@ -10,6 +10,7 @@ import type { RelayNetwork } from '../relays.js'
 import type { SettingsStore } from '../settings.js'
 import type {
   ApiConfig,
+  Creating,
   DnsLookup,
   Domain,
   DomainConfig,
@@ -21,6 +22,7 @@ import type {
 import { authenticateAdmin } from './auth.js'
 
 const SHARED_WITH: unknown[] = ['allowlist', 'everyone', null] satisfies (SharedWith | null)[]
+const CREATING: unknown[] = ['users', 'admins'] satisfies Creating[]
 const SENDING: unknown[] = ['members', 'admins'] satisfies Sending[]
 
 interface DomainParams {
@@ -34,6 +36,8 @@ type KeyRequest = FastifyRequest<{ Params: DomainParams; Body: { nsec?: unknown 
 type Nip05Request = FastifyRequest<{ Params: DomainParams; Body: { nip05?: unknown } | undefined }>
 
 type SharedRequest = FastifyRequest<{ Params: DomainParams; Body: { shared?: unknown } | undefined }>
+
+type CreatingRequest = FastifyRequest<{ Params: DomainParams; Body: { creating?: unknown } | undefined }>
 
 type SendingRequest = FastifyRequest<{ Params: DomainParams; Body: { sending?: unknown } | undefined }>
 
@@ -145,6 +149,16 @@ export function registerDomainRoutes(
     return sendDomain(reply, await repo.setShared(domain.domain, shared))
   })
 
+  app.put('/domains/:domain/creating', async (request: CreatingRequest, reply) => {
+    const domain = await findManagedDomain(request, reply)
+    if (!domain) return reply
+
+    const creating = request.body?.creating
+    if (!isCreating(creating)) return reply.code(400).send({ error: 'invalid_creating' })
+
+    return sendDomain(reply, await repo.setCreating(domain.domain, creating))
+  })
+
   app.put('/domains/:domain/sending', async (request: SendingRequest, reply) => {
     const domain = await findManagedDomain(request, reply)
     if (!domain) return reply
@@ -207,6 +221,10 @@ function isAudience(value: unknown): value is SharedWith | null {
   return SHARED_WITH.includes(value)
 }
 
+function isCreating(value: unknown): value is Creating {
+  return CREATING.includes(value)
+}
+
 function isSending(value: unknown): value is Sending {
   return SENDING.includes(value)
 }
@@ -220,6 +238,7 @@ export function presentDomain(domain: Domain, config: DomainConfig) {
     blossomServers: domain.blossomServers,
     nip05: domain.nip05,
     shared: domain.shared,
+    creating: domain.creating,
     sending: domain.sending,
     catchAllPubkey: domain.catchAllPubkey,
     createdAt: domain.createdAt,

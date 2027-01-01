@@ -18,6 +18,7 @@ import type {
   Address,
   ApiConfig,
   BlockedKey,
+  Creating,
   DeletedAddress,
   DnsLookup,
   Domain,
@@ -166,6 +167,7 @@ export class MemoryDomainRepository implements DomainRepository {
       ...input,
       nip05: 'server',
       shared: null,
+      creating: 'users',
       sending: 'members',
       catchAllPubkey: null,
       checks: null,
@@ -189,12 +191,23 @@ export class MemoryDomainRepository implements DomainRepository {
     return this.updateDomain(domain, { shared })
   }
 
+  async setCreating(domain: string, creating: Creating): Promise<Domain | null> {
+    return this.updateDomain(domain, { creating })
+  }
+
   async setSending(domain: string, sending: Sending): Promise<Domain | null> {
     return this.updateDomain(domain, { sending })
   }
 
   async setCatchAll(domain: string, pubkey: string | null): Promise<Domain | null> {
     return this.updateDomain(domain, { catchAllPubkey: pubkey })
+  }
+
+  async listNpubOnlyDomains(): Promise<string[]> {
+    return [...this.domains.values()]
+      .filter(({ creating }) => creating === 'admins')
+      .map((domain) => domain.domain)
+      .sort()
   }
 
   async listReceiveOnlyDomains(pubkey: string): Promise<string[]> {

@@ -98,6 +98,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       '046_share_with_allowlist.sql',
       '047_replace_media_blossom_server.sql',
       '048_add_domain_sending.sql',
+      '049_add_domain_creating.sql',
     ])
     expect(await migrate(url)).toEqual([])
   })
@@ -112,6 +113,7 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
       blossomServers: ['https://blossom.example.org'],
       nip05: 'server',
       shared: null,
+      creating: 'users',
       sending: 'members',
       catchAllPubkey: null,
       checks: null,
@@ -715,6 +717,18 @@ describe.skipIf(!databaseUrl)('PgDomainRepository', () => {
     expect(await repo.deleteAbuseReport(listed[1].id)).toBe(false)
     expect(await repo.findAbuseMessage(listed[1].id)).toBeNull()
     expect(await repo.listAbuseReports()).toEqual([listed[0]])
+  })
+
+  test('lists the domains where only the admins create addresses', async () => {
+    await repo.createDomain(newDomain('npub.example'))
+    expect(await repo.listNpubOnlyDomains()).toEqual([])
+
+    expect((await repo.setCreating('npub.example', 'admins'))?.creating).toBe('admins')
+    expect(await repo.listNpubOnlyDomains()).toEqual(['npub.example'])
+
+    await repo.setCreating('npub.example', 'users')
+    expect(await repo.listNpubOnlyDomains()).toEqual([])
+    await repo.deleteDomain('npub.example')
   })
 
   test('lists the domains where only the admins send, without those whose catch-all is the key', async () => {

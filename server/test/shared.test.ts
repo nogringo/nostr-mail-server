@@ -1,5 +1,6 @@
 import { npubEncode } from 'nostr-tools/nip19'
 import { expect, test } from 'vitest'
+import { findMailbox } from '../src/address.js'
 import { buildApp } from '../src/app.js'
 import type { SharedWith } from '../src/types.js'
 import {
@@ -75,6 +76,54 @@ test('an admin picks who sends from the domain', async () => {
   }
   expect((await put(member, { sending: 'admins' })).statusCode).toBe(403)
   expect((await repo.findDomain('example.com'))?.sending).toBe('members')
+
+  await app.close()
+})
+
+test('an admin picks who creates addresses on the domain', async () => {
+  const { repo, app, admin, member } = await setup()
+  const put = (from: typeof admin, body: object) => request(app, from, 'PUT', '/domains/example.com/creating', body)
+  expect((await repo.findDomain('example.com'))?.creating).toBe('users')
+
+  for (const creating of ['admins', 'users']) {
+    const changed = await put(admin, { creating })
+    expect(changed.statusCode).toBe(200)
+    expect(changed.json().domain).toMatchObject({ creating, shared: 'everyone' })
+  }
+
+  for (const body of [{}, { creating: null }, { creating: 'everyone' }]) {
+    const invalid = await put(admin, body)
+    expect(invalid.statusCode).toBe(400)
+    expect(invalid.json()).toEqual({ error: 'invalid_creating' })
+  }
+  expect((await put(member, { creating: 'admins' })).statusCode).toBe(403)
+  expect((await repo.findDomain('example.com'))?.creating).toBe('users')
+
+  await app.close()
+})
+
+test('on a shared domain where only the admins create addresses, a key has its npub address and those it created', async () => {
+  const { repo, app, admin, member } = await setup()
+  const path = '/domains/example.com/addresses'
+  await request(app, member, 'PUT', `${path}/alice`)
+  await repo.setCreating('example.com', 'admins')
+
+  const named = await request(app, member, 'PUT', `${path}/alice2`)
+  const random = await request(app, member, 'POST', path, {})
+  for (const refused of [named, random]) {
+    expect(refused.statusCode).toBe(403)
+    expect(refused.json()).toEqual({ error: 'domain_not_shared' })
+  }
+
+  const stranger = npubEncode(signer().pubkey)
+  const nip05 = await app.inject({ method: 'GET', url: `/nip05/example.com?name=${stranger}` })
+  expect(Object.keys(nip05.json().names)).toEqual([stranger])
+  const domain = await repo.findDomain('example.com')
+  expect(domain && (await findMailbox(repo, domain, stranger))?.enabled).toBe(true)
+
+  expect((await request(app, member, 'PUT', `${path}/alice`, { private: true })).statusCode).toBe(200)
+  expect((await request(app, admin, 'PUT', `${path}/contact`)).statusCode).toBe(201)
+  expect((await request(app, admin, 'POST', path, {})).statusCode).toBe(201)
 
   await app.close()
 })

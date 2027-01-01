@@ -4,6 +4,7 @@ import type {
   AbuseReport,
   Address,
   BlockedKey,
+  Creating,
   DeletedAddress,
   Domain,
   DomainChecks,
@@ -34,7 +35,7 @@ const PIN_BLOB =
 
 const DOMAIN_COLUMNS = `
   domain, dkim_selector, dkim_public_key, dkim_private_key, bridge_pubkey, bridge_private_key, blossom_servers,
-  nip05, shared, sending, catch_all_pubkey, checks, checked_at, created_at
+  nip05, shared, creating, sending, catch_all_pubkey, checks, checked_at, created_at
 `
 
 const ADDRESS_COLUMNS = `
@@ -66,6 +67,7 @@ interface DomainRow {
   blossom_servers: string[]
   nip05: Nip05Host
   shared: SharedWith | null
+  creating: Creating
   sending: Sending
   catch_all_pubkey: string | null
   checks: DomainChecks | null
@@ -235,6 +237,10 @@ export class PgDomainRepository implements DomainRepository {
     return this.updateDomain(domain, 'shared = $2', [shared])
   }
 
+  setCreating(domain: string, creating: Creating): Promise<Domain | null> {
+    return this.updateDomain(domain, 'creating = $2', [creating])
+  }
+
   setSending(domain: string, sending: Sending): Promise<Domain | null> {
     return this.updateDomain(domain, 'sending = $2', [sending])
   }
@@ -248,6 +254,13 @@ export class PgDomainRepository implements DomainRepository {
     const result = await this.pool.query<{ domain: string }>(
       'select domain from domains where shared = any($1) order by domain asc',
       [audiences],
+    )
+    return result.rows.map((row) => row.domain)
+  }
+
+  async listNpubOnlyDomains(): Promise<string[]> {
+    const result = await this.pool.query<{ domain: string }>(
+      "select domain from domains where creating = 'admins' order by domain asc",
     )
     return result.rows.map((row) => row.domain)
   }
@@ -937,6 +950,7 @@ function toDomain(row: DomainRow): Domain {
     blossomServers: row.blossom_servers,
     nip05: row.nip05,
     shared: row.shared,
+    creating: row.creating,
     sending: row.sending,
     catchAllPubkey: row.catch_all_pubkey,
     checks: row.checks,

@@ -3,6 +3,7 @@ import { localize, useLocale, useMessages } from '../i18n'
 import {
   type Api,
   ApiError,
+  type Creating,
   createApi,
   type DnsRecord,
   type Domain,
@@ -27,6 +28,8 @@ type Tab = 'addresses' | 'dns' | 'settings'
 const TABS: Tab[] = ['addresses', 'dns', 'settings']
 
 const AUDIENCES: (SharedWith | null)[] = [null, 'allowlist', 'everyone']
+
+const CREATORS: Creating[] = ['users', 'admins']
 
 const SENDERS: Sending[] = ['members', 'admins']
 
@@ -92,6 +95,7 @@ function DomainView({ initial, api, ownPubkey }: { initial: Domain; api: Api; ow
           onChange={setDomain}
         />
         <SharedChoice domain={domain} api={api} onChange={setDomain} />
+        <CreatingChoice domain={domain} api={api} onChange={setDomain} />
         <SendingChoice domain={domain} api={api} onChange={setDomain} />
       </div>
     ),
@@ -227,6 +231,21 @@ function SharedChoice({ domain, api, onChange }: { domain: Domain; api: Api; onC
       current={domain.shared}
       disabled={blocked}
       onChoose={async (shared) => onChange(await api.setShared(domain.domain, shared))}
+    />
+  )
+}
+
+function CreatingChoice({ domain, api, onChange }: { domain: Domain; api: Api; onChange: (domain: Domain) => void }) {
+  const t = useMessages().domainPage.creating
+
+  return (
+    <Choice
+      name="creating"
+      title={t.title}
+      note={t.note}
+      options={CREATORS.map((value) => ({ value, label: t.creators[value] }))}
+      current={domain.creating}
+      onChoose={async (creating) => onChange(await api.setCreating(domain.domain, creating))}
     />
   )
 }

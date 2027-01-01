@@ -9,6 +9,8 @@ export type Nip05Host = 'server' | 'owner'
 
 export type SharedWith = 'allowlist' | 'everyone'
 
+export type Creating = 'users' | 'admins'
+
 export type Sending = 'members' | 'admins'
 
 export type CheckStatus = 'ok' | 'missing' | 'mismatch' | 'error'
@@ -45,8 +47,10 @@ export interface Domain {
   checkedAt: string | null
   blossomServers: string[]
   nip05: Nip05Host
-  // The keys that create addresses on it for themselves, besides the admins. Null for none.
+  // The keys that have an npub address on it. Null for none.
   shared: SharedWith | null
+  // Who creates addresses there: the keys it is shared with, or the admins alone.
+  creating: Creating
   // Who sends from the addresses it creates there: the members and the keys of the allowlist, or the admins alone.
   sending: Sending
   // Mail to an address it does not know creates that address for this key. Null while the catch-all is off.
@@ -80,8 +84,10 @@ export interface Account {
   membership: Membership | null
   // What it asked the admins, until it is a member.
   request: JoinRequest | null
-  // Where the key creates addresses for itself.
+  // Where the key has its npub address.
   sharedDomains: string[]
+  // Among them, those where only the admins create others.
+  npubOnlyDomains: string[]
   // Among its domains, those where only the admins send.
   receiveOnlyDomains: string[]
   // Those that deliver to this key and that it manages.
@@ -292,6 +298,8 @@ export function createApi(
       (await call('PUT', `${domainPath(name)}/nip05`, { nip05 })).domain,
     setShared: async (name: string, shared: SharedWith | null): Promise<Domain> =>
       (await call('PUT', `${domainPath(name)}/shared`, { shared })).domain,
+    setCreating: async (name: string, creating: Creating): Promise<Domain> =>
+      (await call('PUT', `${domainPath(name)}/creating`, { creating })).domain,
     setSending: async (name: string, sending: Sending): Promise<Domain> =>
       (await call('PUT', `${domainPath(name)}/sending`, { sending })).domain,
     // An npub or hex key, or null to turn it off.

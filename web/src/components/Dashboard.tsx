@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMessages } from '../i18n'
 import { rememberAdmin } from '../lib/admins'
 import { type Account, createApi, type QuotaName, type Quotas } from '../lib/api'
+import { openDomains } from '../lib/domain'
 import { describeError } from '../lib/errors'
 import { npubOf } from '../lib/format'
 import type { Signer } from '../lib/signer'
@@ -48,7 +49,7 @@ export default function Dashboard({ signer }: { signer: Signer }) {
   return (
     <div className="pt-10 sm:pt-16">
       <h1 className="font-semibold text-3xl tracking-tight">{t.common.yourAddresses}</h1>
-      {account && account.sharedDomains.length > 0 && <p className="mt-2 max-w-xl text-muted">{t.dashboard.intro}</p>}
+      {account && openDomains(account).length > 0 && <p className="mt-2 max-w-xl text-muted">{t.dashboard.intro}</p>}
       {error && (
         <div className="mt-6">
           <ErrorText>{error}</ErrorText>

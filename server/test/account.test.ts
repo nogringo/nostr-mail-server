@@ -43,6 +43,7 @@ test('a key sees the shared domains, the addresses it created and its quotas', a
     membership: null,
     request: null,
     sharedDomains: ['example.com'],
+    npubOnlyDomains: [],
     receiveOnlyDomains: [],
     addresses: [
       expect.objectContaining({ address: 'alice@example.com', pubkeys: [alice.pubkey] }),
@@ -64,6 +65,19 @@ test('a key sees the addresses an admin gave it by name only', async () => {
 
   expect(response.json()).toMatchObject({ addresses: [], givenAddresses: ['team@example.com'] })
   expect(response.body).not.toContain(bob.pubkey)
+
+  await app.close()
+})
+
+test('a key sees on which of its shared domains it creates no address', async () => {
+  const { repo, app, admin, alice } = await setup()
+  await connectDomain(repo, 'closed.example')
+  for (const domain of ['example.com', 'closed.example']) await repo.setCreating(domain, 'admins')
+  await repo.setShared('example.com', 'everyone')
+  const account = async (key: typeof alice) => (await request(app, key, 'GET', '/account')).json()
+
+  expect(await account(alice)).toMatchObject({ sharedDomains: ['example.com'], npubOnlyDomains: ['example.com'] })
+  expect(await account(admin)).toMatchObject({ sharedDomains: ['example.com'], npubOnlyDomains: [] })
 
   await app.close()
 })

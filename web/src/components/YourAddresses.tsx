@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { useMessages } from '../i18n'
 import { type Account, type Address, type AddressSettings, type Api, ApiError } from '../lib/api'
+import { openDomains } from '../lib/domain'
 import { describeError } from '../lib/errors'
 import { AddressForm, AddressRow, type NewAddress, type RandomAddress, type Senders, withoutSender } from './Addresses'
 import { ErrorText } from './ui'
 
-// The addresses that deliver to this key, and the form to create more on the shared domains.
+// The addresses that deliver to this key, and the form to create more where it can.
 export default function YourAddresses({ api, account, npub }: { api: Api; account: Account; npub: string }) {
   const t = useMessages()
   const { sharedDomains, receiveOnlyDomains, givenAddresses } = account
+  const creatable = openDomains(account)
   const [addresses, setAddresses] = useState(account.addresses)
   const [error, setError] = useState<string | null>(null)
 
@@ -107,9 +109,9 @@ export default function YourAddresses({ api, account, npub }: { api: Api; accoun
         ))}
       </ul>
       <ErrorText>{error}</ErrorText>
-      {sharedDomains.length > 0 && (
+      {creatable.length > 0 && (
         <AddressForm
-          domains={sharedDomains}
+          domains={creatable}
           minNameLength={account.quotas.minNameLength ?? 0}
           onAdd={add}
           onAddRandom={addRandom}
