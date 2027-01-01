@@ -53,6 +53,7 @@ export default function Dashboard({ signer }: { signer: Signer }) {
           <ErrorText>{error}</ErrorText>
         </div>
       )}
+      {!account && !error && <p className="mt-6 text-sm">{t.common.loading}</p>}
       {hasNone && (
         <div className="mt-6">
           {account.admin ? (

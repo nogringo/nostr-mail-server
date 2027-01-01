@@ -50,6 +50,7 @@ export default function Admin({ signer }: { signer: Signer }) {
   return (
     <div className="pt-10 sm:pt-16">
       <ErrorText>{error}</ErrorText>
+      {!overview && !error && <p className="text-sm">{t.common.loading}</p>}
       {overview && <Overview initial={overview} api={api} />}
     </div>
   )

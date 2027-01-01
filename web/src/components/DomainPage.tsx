@@ -48,6 +48,7 @@ export default function DomainPage({ signer }: { signer: Signer }) {
           <ErrorText>{error}</ErrorText>
         </div>
       )}
+      {!domain && !missing && !error && <p className="mt-6 text-sm">{t.common.loading}</p>}
       {domain && <DomainView initial={domain} api={api} ownPubkey={signer.pubkey} />}
     </div>
   )
